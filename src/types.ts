@@ -6,10 +6,17 @@ export type CosmeticSlot = 'hat' | 'scarf' | 'outfit' | 'trail';
 
 export type CharacterId =
   | 'lofi_yeti'
-  | 'frost_fox'
-  | 'cryo_penguin'
+  | 'glacier_ronin'
+  | 'street_yeti'
+  | 'neon_yeti'
   | 'mecha_bot'
-  | 'glacier_ronin';
+  | 'mint_yeti'
+  | 'sui_walrus'
+  | 'sui_axolotl'
+  | 'sui_spark'
+  | 'sui_blob'
+  | 'frost_fox'
+  | 'cryo_penguin';
 
 export interface PlayableCharacterSpec {
   id: CharacterId;

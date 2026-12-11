@@ -1,5 +1,5 @@
 import type { CharacterId, CustomCharacterColors, YetiColorId } from '../types';
-import { getYetiColorway, resolveCharacterPalette } from '../data/gameCatalog';
+import { resolveCharacterId, resolveCharacterPalette } from '../data/gameCatalog';
 import { COSMETICS_CATALOG } from '../data/moveContracts';
 
 export type StickmanPose =
@@ -50,90 +50,7 @@ export interface StickmanDrawOptions {
   flashHit?: boolean;
 }
 
-const LOFI_FACE_URL = '/src/assets/images/lofi_yeti_face_1794999269515.jpg';
-
-let cachedLofiFaceCanvas: HTMLCanvasElement | null = null;
-let faceLoadStarted = false;
-
-function getLofiFaceSprite(): HTMLCanvasElement | null {
-  if (cachedLofiFaceCanvas) return cachedLofiFaceCanvas;
-  if (faceLoadStarted || typeof window === 'undefined') return null;
-  faceLoadStarted = true;
-
-  const img = new Image();
-  img.crossOrigin = 'anonymous';
-  img.onload = () => {
-    const w = img.naturalWidth || 256;
-    const h = img.naturalHeight || 256;
-    const off = document.createElement('canvas');
-    off.width = w;
-    off.height = h;
-    const octx = off.getContext('2d');
-    if (!octx) return;
-    octx.drawImage(img, 0, 0, w, h);
-
-    // Flood-fill remove outer solid dark-navy (#061224) border up to the black ink outline
-    const imgData = octx.getImageData(0, 0, w, h);
-    const data = imgData.data;
-    const visited = new Uint8Array(w * h);
-    const queue = new Int32Array(w * h);
-    let qHead = 0;
-    let qTail = 0;
-
-    const isOuterBg = (idx: number) => {
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      // Background is dark navy (~#061224): low red/green, higher blue, brightness low, NOT pure black ink
-      const distSq = (r - 8) * (r - 8) + (g - 20) * (g - 20) + (b - 38) * (b - 38);
-      return distSq < 2100 && r < 42 && g < 55 && b < 78;
-    };
-
-    const seed = (sx: number, sy: number) => {
-      const p = sy * w + sx;
-      if (!visited[p] && isOuterBg(p * 4)) {
-        visited[p] = 1;
-        queue[qTail++] = p;
-      }
-    };
-
-    for (let x = 0; x < w; x++) {
-      seed(x, 0);
-      seed(x, h - 1);
-    }
-    for (let y = 0; y < h; y++) {
-      seed(0, y);
-      seed(w - 1, y);
-    }
-
-    while (qHead < qTail) {
-      const p = queue[qHead++];
-      data[p * 4 + 3] = 0;
-      const px = p % w;
-      const py = (p - px) / w;
-      if (px > 0) seed(px - 1, py);
-      if (px < w - 1) seed(px + 1, py);
-      if (py > 0) seed(px, py - 1);
-      if (py < h - 1) seed(px, py + 1);
-    }
-
-    // Soften 1px fringe on pixels adjacent to transparent background
-    for (let y = 1; y < h - 1; y++) {
-      for (let x = 1; x < w - 1; x++) {
-        const p = y * w + x;
-        const idx = p * 4;
-        if (data[idx + 3] > 0 && isOuterBg(idx)) {
-          data[idx + 3] = 40;
-        }
-      }
-    }
-
-    octx.putImageData(imgData, 0, 0);
-    cachedLofiFaceCanvas = off;
-  };
-  img.src = LOFI_FACE_URL;
-  return null;
-}
+// Clean vector Sui mascots rendered inline per frame without legacy raster stickers
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -360,8 +277,33 @@ export function drawStickmanCharacter(
     flashHit = false,
   } = opts;
 
-  const colorway = getYetiColorway(colorwayId);
+  const resolvedChar = resolveCharacterId(characterId);
   const resolvedPalette = resolveCharacterPalette(colorwayId, customColors);
+  const hasCustomColorway = Boolean(colorwayId && colorwayId !== 'classic_lofi');
+  const charDefaultFur =
+    resolvedChar === 'glacier_ronin' && !hasCustomColorway
+      ? '#1e293b'
+      : resolvedChar === 'street_yeti' && !hasCustomColorway
+      ? '#f5f0e6'
+      : resolvedChar === 'neon_yeti' && !hasCustomColorway
+      ? '#f472b6'
+      : resolvedChar === 'mecha_bot' && !hasCustomColorway
+      ? '#94a3b8'
+      : resolvedChar === 'mint_yeti' && !hasCustomColorway
+      ? '#34d399'
+      : resolvedPalette.furHex;
+
+  const charDefaultSkin =
+    resolvedChar === 'glacier_ronin' && !hasCustomColorway
+      ? '#64748b'
+      : resolvedChar === 'neon_yeti' && !hasCustomColorway
+      ? '#fbcfe8'
+      : resolvedChar === 'mecha_bot' && !hasCustomColorway
+      ? '#60a5fa'
+      : resolvedChar === 'mint_yeti' && !hasCustomColorway
+      ? '#99f6e4'
+      : '#7ab8e8'; // authentic @lofitheyeti frost-blue skin & feet
+
   const outfitMeta = COSMETICS_CATALOG.find((c) => c.id === outfitId);
   const outfitColor = customColors?.outfitHex || outfitMeta?.colorHex || resolvedPalette.accentHex;
   const scarfMeta = COSMETICS_CATALOG.find((c) => c.id === scarfId);
@@ -370,12 +312,10 @@ export function drawStickmanCharacter(
   const bodyStroke = flashHit
     ? '#ffffff'
     : isLofiYeti
-    ? resolvedPalette.furHex
+    ? (customColors?.furHex || charDefaultFur)
     : customStroke;
+  const skinStroke = customColors?.skinHex || charDefaultSkin;
   const accentColor = isLofiYeti ? resolvedPalette.accentHex : customAccent;
-  const lofiFace = isLofiYeti && characterId === 'lofi_yeti' && !customColors?.furHex && !customColors?.skinHex
-    ? getLofiFaceSprite()
-    : null;
 
   ctx.save();
   ctx.translate(x, y);
@@ -643,6 +583,162 @@ export function drawStickmanCharacter(
   const leftArm = limbPos(shoulderX, shoulderY, lUpperArm, upperArmLen, lForearm, forearmLen);
   const rightArm = limbPos(shoulderX, shoulderY, rUpperArm, upperArmLen, rForearm, forearmLen);
 
+  // Cool comic shadow fur color (matches lofi_character_orig.png cel shading)
+  const furShadowHex = flashHit
+    ? '#e2e8f0'
+    : resolvedChar === 'glacier_ronin' && !hasCustomColorway
+    ? '#0f172a'
+    : resolvedChar === 'neon_yeti' && !hasCustomColorway
+    ? '#db2777'
+    : resolvedChar === 'mecha_bot' && !hasCustomColorway
+    ? '#64748b'
+    : resolvedChar === 'mint_yeti' && !hasCustomColorway
+    ? '#059669'
+    : '#cbd5e1';
+
+  const drawShaggyYetiLimb = (
+    sx: number,
+    sy: number,
+    mx: number,
+    my: number,
+    ex: number,
+    ey: number,
+    baseWidth: number,
+    isLeg: boolean
+  ) => {
+    const drawFurSegment = (x1: number, y1: number, x2: number, y2: number, w1: number, w2: number) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = -dy / len;
+      const ny = dx / len;
+
+      // Dark comic ink silhouette with shaggy jagged fur barbs along edges
+      ctx.fillStyle = bodyStroke;
+      ctx.strokeStyle = '#071324';
+      ctx.lineWidth = 2.6;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(x1 + nx * w1, y1 + ny * w1);
+      const steps = 4;
+      for (let i = 1; i <= steps; i++) {
+        const u = i / steps;
+        const w = lerp(w1, w2, u);
+        const tuft = i < steps ? 2.6 : 0;
+        const px = lerp(x1, x2, u) + nx * (w + tuft);
+        const py = lerp(y1, y2, u) + ny * (w + tuft);
+        ctx.lineTo(px, py);
+        if (i < steps) {
+          const uMid = (i + 0.38) / steps;
+          const wMid = lerp(w1, w2, uMid);
+          ctx.lineTo(lerp(x1, x2, uMid) + nx * (wMid - 1.2), lerp(y1, y2, uMid) + ny * (wMid - 1.2));
+        }
+      }
+      ctx.lineTo(x2 - nx * w2, y2 - ny * w2);
+      for (let i = steps - 1; i >= 0; i--) {
+        const u = i / steps;
+        const w = lerp(w1, w2, u);
+        const tuft = i > 0 ? 2.4 : 0;
+        ctx.lineTo(lerp(x1, x2, u) - nx * (w + tuft), lerp(y1, y2, u) - ny * (w + tuft));
+        if (i > 0) {
+          const uMid = (i - 0.35) / steps;
+          const wMid = lerp(w1, w2, uMid);
+          ctx.lineTo(lerp(x1, x2, uMid) - nx * (wMid - 1.0), lerp(y1, y2, uMid) - ny * (wMid - 1.0));
+        }
+      }
+      ctx.closePath();
+      ctx.fill();
+
+      // Cool cel shadow stripe along inner/back edge
+      ctx.save();
+      ctx.clip();
+      ctx.fillStyle = furShadowHex;
+      ctx.beginPath();
+      ctx.moveTo(x1 - nx * (w1 + 4), y1 - ny * (w1 + 4));
+      ctx.lineTo(x2 - nx * (w2 + 4), y2 - ny * (w2 + 4));
+      ctx.lineTo(x2 - nx * (w2 * 0.12), y2 - ny * (w2 * 0.12));
+      ctx.lineTo(x1 - nx * (w1 * 0.12), y1 - ny * (w1 * 0.12));
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+
+      ctx.stroke();
+    };
+
+    const wShoulder = isLeg ? baseWidth * 1.48 : baseWidth * 1.24;
+    const wKnee = isLeg ? baseWidth * 1.38 : baseWidth * 1.15;
+    const wAnkle = isLeg ? baseWidth * 1.52 : baseWidth * 1.26;
+
+    drawFurSegment(sx, sy, mx, my, wShoulder, wKnee);
+    drawFurSegment(mx, my, ex, ey, wKnee, wAnkle);
+
+    // Jagged fur cuff zig-zag + Frost-Blue Bare 4-Toed Yeti Foot or Yeti Hand
+    if (isLeg) {
+      ctx.save();
+      ctx.translate(ex, ey);
+      // Bare 4-toed Yeti foot matching lofi_character_orig.png
+      ctx.fillStyle = skinStroke;
+      ctx.strokeStyle = '#071324';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-6, -2);
+      ctx.lineTo(7, -1);
+      ctx.quadraticCurveTo(15, 2, 14, 7.5);
+      ctx.quadraticCurveTo(5, 9, -6.5, 7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 4 distinct rounded toes at front edge
+      for (let ti = 0; ti < 4; ti++) {
+        ctx.beginPath();
+        ctx.arc(3.5 + ti * 3.1, 6.2 - ti * 0.35, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+
+      // Shaggy ankle cuff overlapping top of foot
+      ctx.fillStyle = bodyStroke;
+      ctx.beginPath();
+      ctx.moveTo(-8, -4);
+      ctx.lineTo(-4, 0.5);
+      ctx.lineTo(0, -3);
+      ctx.lineTo(4, 1);
+      ctx.lineTo(8, -3.5);
+      ctx.lineTo(6, -8);
+      ctx.lineTo(-6, -8);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.translate(ex, ey);
+      // Shaggy wrist cuff + frost-blue Yeti hand
+      ctx.fillStyle = skinStroke;
+      ctx.strokeStyle = '#071324';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(2, 1, 5.8, 4.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = bodyStroke;
+      ctx.beginPath();
+      ctx.moveTo(-6.5, -3);
+      ctx.lineTo(-3, 0.5);
+      ctx.lineTo(0, -2.5);
+      ctx.lineTo(3.5, 0.5);
+      ctx.lineTo(6.5, -3);
+      ctx.lineTo(5, -7);
+      ctx.lineTo(-5, -7);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+    }
+  };
+
   const drawNormalStickLimb = (
     sx: number,
     sy: number,
@@ -659,21 +755,7 @@ export function drawStickmanCharacter(
     ctx.lineJoin = 'round';
 
     if (isLofiYeti) {
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = width + 3.5;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(mx, my);
-      ctx.lineTo(ex, ey);
-      ctx.stroke();
-
-      ctx.strokeStyle = mainColor;
-      ctx.lineWidth = width;
-      ctx.beginPath();
-      ctx.moveTo(sx, sy);
-      ctx.lineTo(mx, my);
-      ctx.lineTo(ex, ey);
-      ctx.stroke();
+      drawShaggyYetiLimb(sx, sy, mx, my, ex, ey, width, isLeg);
       return;
     }
 
@@ -775,32 +857,14 @@ export function drawStickmanCharacter(
     ctx.restore();
   }
 
-  // Playable Character Dorsal Gear (Fox Tail / Astronaut Pack)
-  if (isLofiYeti && characterId === 'frost_fox') {
-    const wag = Math.sin(animTime * 7) * 5;
+  // Playable Character Dorsal Gear (Astronaut Pack)
+  if (isLofiYeti && outfitId === 'outfit_astronaut') {
     ctx.save();
-    ctx.fillStyle = resolvedPalette.furHex;
-    ctx.strokeStyle = '#071324';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(hipX - 4, hipY - 2);
-    ctx.quadraticCurveTo(hipX - 24, hipY - 12 + wag, hipX - 32, hipY + 4 + wag);
-    ctx.quadraticCurveTo(hipX - 18, hipY + 14, hipX - 3, hipY + 3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(hipX - 29, hipY + 4 + wag, 5.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  } else if (isLofiYeti && outfitId === 'outfit_astronaut') {
-    ctx.save();
-    ctx.translate(shoulderX - 8, shoulderY + 4);
+    ctx.translate(shoulderX - 10, shoulderY + 4);
     ctx.rotate(torsoLean);
     ctx.fillStyle = '#e2e8f0';
     ctx.strokeStyle = '#071324';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
     ctx.roundRect(-10, -2, 11, 22, 4);
     ctx.fill();
@@ -810,22 +874,63 @@ export function drawStickmanCharacter(
     ctx.restore();
   }
 
-  // Torso Spine OR Dressed Wearable Outfit
+  // Torso: Full-bodied Shaggy Comic Yeti OR Dressed Wearable Outfit
   if (isLofiYeti) {
-    ctx.lineCap = 'round';
+    // Bulky shaggy Yeti torso silhouette matching lofi_character_orig.png
+    ctx.save();
+    ctx.translate(hipX, hipY);
+    ctx.rotate(torsoLean);
+    ctx.fillStyle = bodyStroke;
     ctx.strokeStyle = '#071324';
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 2.8;
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    ctx.moveTo(hipX, hipY);
-    ctx.lineTo(neckX, neckY);
+    ctx.moveTo(-11, 4);
+    ctx.lineTo(-14.5, -spineLen * 0.25);
+    ctx.lineTo(-12.5, -spineLen * 0.45);
+    ctx.lineTo(-16, -spineLen * 0.72);
+    ctx.lineTo(-14, -spineLen);
+    ctx.lineTo(-4, -spineLen - 3);
+    ctx.lineTo(5, -spineLen - 3);
+    ctx.lineTo(14.5, -spineLen + 1);
+    ctx.lineTo(16, -spineLen * 0.68);
+    ctx.lineTo(12.5, -spineLen * 0.42);
+    ctx.lineTo(14, -spineLen * 0.22);
+    ctx.lineTo(11, 4);
+    ctx.closePath();
+    ctx.fill();
+
+    // Cool comic shadow on back torso + under collar
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = furShadowHex;
+    ctx.beginPath();
+    ctx.moveTo(-18, 5);
+    ctx.lineTo(-18, -spineLen - 6);
+    ctx.lineTo(15, -spineLen - 6);
+    ctx.lineTo(15, -spineLen + 6);
+    ctx.lineTo(-3, -spineLen + 5);
+    ctx.lineTo(-4, 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
     ctx.stroke();
 
-    ctx.strokeStyle = bodyStroke;
-    ctx.lineWidth = 6;
+    // Jagged collar fur ring under Yeti chin
+    ctx.fillStyle = bodyStroke;
     ctx.beginPath();
-    ctx.moveTo(hipX, hipY);
-    ctx.lineTo(neckX, neckY);
+    ctx.moveTo(-12, -spineLen - 1);
+    ctx.lineTo(-7, -spineLen + 5);
+    ctx.lineTo(-2, -spineLen);
+    ctx.lineTo(2, -spineLen + 5.5);
+    ctx.lineTo(7, -spineLen);
+    ctx.lineTo(12, -spineLen - 2);
+    ctx.lineTo(9, -spineLen - 6);
+    ctx.lineTo(-9, -spineLen - 6);
+    ctx.closePath();
+    ctx.fill();
     ctx.stroke();
+    ctx.restore();
 
     // Wearable Clothes Overlay when outfit != outfit_none
     if (outfitId && outfitId !== 'outfit_none') {
@@ -834,69 +939,76 @@ export function drawStickmanCharacter(
       ctx.rotate(torsoLean);
       ctx.fillStyle = flashHit ? '#ffffff' : outfitColor;
       ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.moveTo(-8.5, 2);
-      ctx.lineTo(-12.5, -spineLen + 1);
-      ctx.lineTo(0, -spineLen - 3);
-      ctx.lineTo(12.5, -spineLen + 1);
-      ctx.lineTo(8.5, 2);
+      ctx.moveTo(-11.5, 3);
+      ctx.lineTo(-15.5, -spineLen + 2);
+      ctx.lineTo(0, -spineLen - 2);
+      ctx.lineTo(15.5, -spineLen + 2);
+      ctx.lineTo(11.5, 3);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
 
       if (outfitId === 'outfit_hoodie') {
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+        // Signature LOFI Sui-Drop Jacket print
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '900 7.5px Oxanium, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('LOFI', 0, -spineLen + 11.5);
+
         ctx.beginPath();
-        ctx.roundRect(-6.5, -10, 13, 8, 2);
+        ctx.moveTo(0, -spineLen + 14);
+        ctx.bezierCurveTo(6.5, -spineLen + 20, 6.5, -spineLen + 27, 0, -spineLen + 29);
+        ctx.bezierCurveTo(-6.5, -spineLen + 27, -6.5, -spineLen + 20, 0, -spineLen + 14);
         ctx.fill();
-        ctx.strokeStyle = '#f8fafc';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        ctx.moveTo(-3, -spineLen + 3);
-        ctx.lineTo(-3, -spineLen + 13);
-        ctx.moveTo(3, -spineLen + 3);
-        ctx.lineTo(3, -spineLen + 13);
-        ctx.stroke();
       } else if (outfitId === 'outfit_parka') {
         ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(-12, -spineLen - 1, 24, 6);
+        ctx.fillRect(-14, -spineLen, 28, 6);
         ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
-        ctx.moveTo(0, -spineLen + 4);
-        ctx.lineTo(0, 0);
+        ctx.moveTo(0, -spineLen + 5);
+        ctx.lineTo(0, 1);
         ctx.stroke();
       } else if (outfitId === 'outfit_jersey') {
         ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(-10.5, -spineLen * 0.56, 21, 5);
+        ctx.fillRect(-12.5, -spineLen * 0.56, 25, 5.5);
         ctx.fillStyle = accentColor;
-        ctx.fillRect(-10, -spineLen * 0.42, 20, 3);
+        ctx.fillRect(-12, -spineLen * 0.42, 24, 3);
       } else if (outfitId === 'outfit_cyber') {
         ctx.fillStyle = '#09111f';
-        ctx.fillRect(-8, -spineLen + 5, 16, 18);
+        ctx.fillRect(-9.5, -spineLen + 5, 19, 19);
         ctx.fillStyle = accentColor;
         ctx.beginPath();
-        ctx.arc(0, -spineLen * 0.58, 4.2, 0, Math.PI * 2);
+        ctx.arc(0, -spineLen * 0.58, 4.5, 0, Math.PI * 2);
         ctx.fill();
       } else if (outfitId === 'outfit_astronaut') {
         ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(-6, -spineLen + 7, 12, 11);
+        ctx.fillRect(-7, -spineLen + 7, 14, 11);
         ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(-4, -spineLen + 9, 8, 4);
+        ctx.fillRect(-4.5, -spineLen + 9, 9, 4);
         ctx.fillStyle = '#ef4444';
-        ctx.fillRect(-4, -spineLen + 14.5, 3, 2);
+        ctx.fillRect(-4.5, -spineLen + 14.5, 3.5, 2.2);
       }
       ctx.restore();
-    } else if (characterId === 'cryo_penguin') {
-      // Penguin natural white belly patch
+    } else if (resolvedChar === 'glacier_ronin') {
+      // Dojo Yeti diagonal crimson/pink sash across shaggy torso
       ctx.save();
       ctx.translate(hipX, hipY);
       ctx.rotate(torsoLean);
-      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#071324';
+      ctx.lineWidth = 7.5;
       ctx.beginPath();
-      ctx.ellipse(2, -spineLen * 0.46, 6.5, 12, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(-12, -spineLen + 3);
+      ctx.lineTo(12, -2);
+      ctx.stroke();
+      ctx.strokeStyle = '#fb7185';
+      ctx.lineWidth = 4.6;
+      ctx.beginPath();
+      ctx.moveTo(-12, -spineLen + 3);
+      ctx.lineTo(12, -2);
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -1095,159 +1207,153 @@ export function drawStickmanCharacter(
   ctx.rotate(torsoLean * 0.35);
 
   if (isLofiYeti) {
-    if (characterId === 'frost_fox') {
-      // Fox Ears + Fur Head + Pointed Snout
-      ctx.fillStyle = resolvedPalette.furHex;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(-12, -10);
-      ctx.lineTo(-16, -30);
-      ctx.lineTo(-3, -16);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(3, -16);
-      ctx.lineTo(13, -30);
-      ctx.lineTo(14, -9);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+    // All 6 playable heroes share @lofitheyeti's iconic shaggy comic Yeti hood + chill face silhouette!
+    ctx.fillStyle = bodyStroke;
+    ctx.strokeStyle = '#071324';
+    ctx.lineWidth = 2.8;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2;
+      // Characteristic ear notch on back-top left + spiky crown fur tufts
+      const earDip = ang > Math.PI * 0.9 && ang < Math.PI * 1.25 ? -3.5 : 0;
+      const r = (i % 2 === 0 ? 22.5 : 17.5) + earDip;
+      const px = Math.cos(ang) * r;
+      const py = -1 + Math.sin(ang) * r;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
 
-      ctx.beginPath();
-      ctx.arc(0, -1, 17, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+    // Cool cel shadow crescent along back of shaggy hood
+    ctx.save();
+    ctx.clip();
+    ctx.fillStyle = furShadowHex;
+    ctx.beginPath();
+    ctx.arc(-8, -1, 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    ctx.stroke();
 
-      // White Cheek & Snout
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.ellipse(6, 4, 12, 8.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.arc(16, 2, 2.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = resolvedPalette.accentHex;
-      ctx.fillRect(-3, -6, 4, 3);
-      ctx.fillRect(6, -6, 4, 3);
-    } else if (characterId === 'cryo_penguin') {
-      // Penguin Rounded Head + White Face Mask + Golden Beak
-      ctx.fillStyle = resolvedPalette.furHex;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.arc(0, -1, 17.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.ellipse(4, 1, 12, 11, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#0f172a';
-      ctx.beginPath();
-      ctx.arc(1, -3, 2.3, 0, Math.PI * 2);
-      ctx.arc(9, -3, 2.3, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#f59e0b';
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(9, 0);
-      ctx.lineTo(22, 3.5);
-      ctx.lineTo(9, 7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else if (characterId === 'mecha_bot') {
-      // Cyber Mech Box Head + Antenna + LED Visor
-      ctx.fillStyle = resolvedPalette.furHex;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.roundRect(-16, -17, 32, 31, 6);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(0, -17);
-      ctx.lineTo(0, -27);
-      ctx.stroke();
-      ctx.fillStyle = resolvedPalette.accentHex;
-      ctx.beginPath();
-      ctx.arc(0, -28, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#09111f';
-      ctx.beginPath();
-      ctx.roundRect(-5, -8, 19, 10, 3);
-      ctx.fill();
-      ctx.fillStyle = resolvedPalette.accentHex;
-      ctx.fillRect(-2, -4.5, 13, 3);
-    } else if (characterId === 'glacier_ronin') {
-      // Shadow Ronin Hood + Glowing Eyes + Headband Ribbons
-      ctx.fillStyle = resolvedPalette.furHex;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.8;
-      ctx.beginPath();
-      ctx.arc(0, -1, 17, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#09111f';
-      ctx.beginPath();
-      ctx.roundRect(-3, -7, 17, 11, 4);
-      ctx.fill();
-
-      ctx.fillStyle = resolvedPalette.accentHex;
-      ctx.fillRect(-15, -10, 30, 4.2);
-      ctx.beginPath();
-      ctx.moveTo(-15, -8);
-      ctx.lineTo(-26 - Math.sin(animTime * 9) * 3, -12);
-      ctx.lineTo(-23 - Math.sin(animTime * 9) * 3, -4);
-      ctx.closePath();
-      ctx.fill();
-
-      ctx.fillStyle = '#38bdf8';
-      ctx.fillRect(2, -3.5, 4.2, 2.2);
-      ctx.fillRect(9.5, -3.5, 4.2, 2.2);
-    } else if (lofiFace) {
-      // Composite original Lofi the Yeti X mascot face cleanly onto normal stickman neck
-      const headSize = 48;
-      if (flashHit) {
-        ctx.filter = 'brightness(1.8)';
-      }
-      ctx.drawImage(lofiFace, -headSize / 2, -headSize / 2 - 2, headSize, headSize);
-      ctx.filter = 'none';
-    } else {
-      // Dynamic Colorway/Custom-Colored Yeti Head matching @lofitheyeti chill face
-      ctx.fillStyle = resolvedPalette.furHex;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, -1, 19, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = resolvedPalette.skinHex || colorway.skinHex;
-      ctx.beginPath();
-      ctx.ellipse(2, 0.5, 13, 11.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(-4, -4, 4, 3);
-      ctx.fillRect(5, -4, 4, 3);
-      ctx.strokeStyle = '#0f172a';
+    if (resolvedChar === 'mecha_bot') {
+      // Cryo-Mech Yeti: Shaggy Yeti fur hood framing a sleek glowing CRT arcade visor (|  |)
+      ctx.fillStyle = '#090d16';
+      ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.arc(2.5, 3, 4.5, 0.15, Math.PI - 0.15);
+      ctx.roundRect(-10, -11, 25, 20, 5);
+      ctx.fill();
       ctx.stroke();
+
+      ctx.fillStyle = '#e0f2fe';
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 6;
+      ctx.beginPath();
+      ctx.roundRect(-2, -5.5, 3.6, 8.8, 1.5);
+      ctx.roundRect(7.5, -5.5, 3.6, 8.8, 1.5);
+      ctx.fill();
+      ctx.shadowBlur = 0;
+    } else {
+      // Authentic @lofitheyeti Wide Frost-Blue Chill Face Cutout
+      ctx.fillStyle = skinStroke;
+      ctx.strokeStyle = '#071324';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(3, 1.5, 13.8, 11.8, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Thick expressive curved eyebrows
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2.4;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-5.5, -6.2);
+      ctx.quadraticCurveTo(-1.5, -9.2, 2.2, -6.6);
+      ctx.moveTo(5.2, -6.6);
+      ctx.quadraticCurveTo(9.2, -9.2, 12.8, -6.2);
+      ctx.stroke();
+
+      if (resolvedChar === 'street_yeti') {
+        // Street Bucket Yeti: Cool rectangular black sunglasses with crisp diagonal shine
+        ctx.fillStyle = '#090d16';
+        ctx.fillRect(-5.5, -5.5, 10, 6.2);
+        ctx.fillRect(6, -5.5, 10, 6.2);
+        ctx.fillRect(4, -4, 3, 2);
+        ctx.strokeStyle = '#f8fafc';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-3, -1);
+        ctx.lineTo(0.5, -4.4);
+        ctx.moveTo(8.5, -1);
+        ctx.lineTo(12, -4.4);
+        ctx.stroke();
+      } else {
+        // Heavy-lidded chill Lofi eyes
+        [-1.2, 8.6].forEach((ex) => {
+          ctx.fillStyle = '#ffffff';
+          ctx.strokeStyle = '#090d16';
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.ellipse(ex, -2.2, 4.2, 2.7, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          ctx.fillStyle = '#090d16';
+          ctx.beginPath();
+          ctx.arc(ex + 0.6, -1.9, 1.65, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Chill upper lid droop
+          ctx.fillStyle = skinStroke;
+          ctx.beginPath();
+          ctx.ellipse(ex, -4.2, 4.3, 1.65, 0, Math.PI, Math.PI * 2);
+          ctx.fill();
+        });
+      }
+
+      // Nostril dots + wide two-tone chill smirk lips
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(1.8, 1.8, 1.6, 1.6);
+      ctx.fillRect(5.2, 1.8, 1.6, 1.6);
+
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2.1;
+      ctx.beginPath();
+      ctx.moveTo(-4, 5.8);
+      ctx.quadraticCurveTo(3.8, 9.6, 11.4, 5.4);
+      ctx.stroke();
+
+      if (resolvedChar === 'neon_yeti') {
+        // Neon Arcade Yeti: Glowing Cyan Ear-Cup Headphones over pink shaggy fur
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(-1, -4, 19.5, Math.PI * 1.05, Math.PI * 1.9);
+        ctx.stroke();
+        ctx.fillStyle = '#38bdf8';
+        ctx.strokeStyle = '#071324';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(-15, -2, 4.5, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else if (resolvedChar === 'glacier_ronin') {
+        // Dojo Yeti: Knotted crimson headband with fluttering tails
+        ctx.fillStyle = '#fb7185';
+        ctx.strokeStyle = '#071324';
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(-17, -12, 34, 4.8);
+        ctx.strokeRect(-17, -12, 34, 4.8);
+        ctx.beginPath();
+        ctx.moveTo(-17, -10);
+        ctx.lineTo(-29 - Math.sin(animTime * 9) * 3, -15);
+        ctx.lineTo(-26 - Math.sin(animTime * 9) * 3, -5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
     }
 
     // Hat Overlays for all Playable Characters
@@ -1301,6 +1407,33 @@ export function drawStickmanCharacter(
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.roundRect(-2, -9, 19, 7, 3);
+      ctx.fill();
+      ctx.stroke();
+    } else if (hatId === 'hat_bucket') {
+      // Classic Brown Fisherman Bucket Hat (foreground Yeti)
+      ctx.fillStyle = '#926239';
+      ctx.strokeStyle = '#071324';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-14, -25, 28, 13, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.ellipse(0, -12, 22, 4.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (hatId === 'hat_headband') {
+      // Tied Arcade Headband with fluttering ribbon tails
+      ctx.fillStyle = '#64748b';
+      ctx.strokeStyle = '#071324';
+      ctx.lineWidth = 1.6;
+      ctx.fillRect(-16, -13, 32, 4.5);
+      ctx.strokeRect(-16, -13, 32, 4.5);
+      ctx.beginPath();
+      ctx.moveTo(-16, -11);
+      ctx.lineTo(-27 - Math.sin(animTime * 9) * 3, -15);
+      ctx.lineTo(-24 - Math.sin(animTime * 9) * 3, -6);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
     }

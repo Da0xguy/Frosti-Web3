@@ -205,7 +205,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
               Create Your Playable Hero
             </h2>
             <p className="text-sm leading-relaxed text-slate-300">
-              Choose your fighter from 5 playable heroes (Lofi Yeti is one of 5!), dress them in wearable clothes and custom colors, and mint your owned <code className="font-mono text-sky-300">PlayerProfile</code> on Sui + Walrus.
+              Choose your hero from 6 Lofi Yeti fighters (Lofi Yeti, Dojo Yeti, Street Bucket Yeti, Neon Arcade Yeti, Cryo-Mech Yeti &amp; Emerald Mint Yeti), customize their clothes and colors, and mint your owned <code className="font-mono text-sky-300">PlayerProfile</code> on Sui + Walrus.
             </p>
 
             <form onSubmit={handleMint} className="space-y-4 pt-1">
@@ -213,7 +213,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
               <div>
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-2">
                   <Users className="h-3.5 w-3.5 text-sky-400" />
-                  1. Pick Playable Character (5 Heroes)
+                  1. Pick Playable Yeti Hero (6 Styles)
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {PLAYABLE_CHARACTERS.map((ch) => {
@@ -505,12 +505,12 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             </div>
           </div>
 
-          {/* Playable Character Switcher (Yeti is one of 5 Heroes!) */}
+          {/* Playable Character Switcher (6 Yeti Heroes) */}
           <div className="space-y-2">
             <span className="text-xs font-semibold text-slate-300 block">
-              Switch Playable Character (5 Heroes)
+              Switch Playable Yeti Hero (6 Styles)
             </span>
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {PLAYABLE_CHARACTERS.map((ch) => {
                 const selected = activeCharacterId === ch.id;
                 return (

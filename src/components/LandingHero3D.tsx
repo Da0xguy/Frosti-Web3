@@ -21,6 +21,7 @@ import {
 import type { GameModeId, MapId, YetiObject } from '../types';
 import { ARENA_MAPS, GAME_MODES } from '../data/gameCatalog';
 import { buildArcticEnvironment } from '../three/arenaEnvironment';
+import { buildSuiArcadeHall } from '../three/suiArcadeHall';
 import { animateYetiWalk, buildYetiRig } from '../three/yetiBuilder';
 import { animateYetiKart, buildYetiKartRig } from '../three/kartAndShooter';
 import {
@@ -48,7 +49,140 @@ interface LandingHero3DProps {
   onOpenMyYeti: () => void;
 }
 
-type HeroShotId = 'squad' | 'boss' | 'buggy';
+type HeroShotId = 'sanctuary' | 'arcade' | 'comic_2d';
+
+function buildGlacierWellLandmark(): {
+  group: THREE.Group;
+  update: (t: number, dt: number) => void;
+} {
+  const group = new THREE.Group();
+
+  const stoneMat = new THREE.MeshStandardMaterial({
+    color: '#1e3a5f',
+    roughness: 0.72,
+    metalness: 0.14,
+  });
+  const snowMat = new THREE.MeshStandardMaterial({
+    color: '#e0f2fe',
+    roughness: 0.42,
+    metalness: 0.05,
+  });
+  const runeGlowMat = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
+  const waterGlowMat = new THREE.MeshStandardMaterial({
+    color: '#0ea5e9',
+    emissive: '#38bdf8',
+    emissiveIntensity: 0.85,
+    roughness: 0.12,
+    transparent: true,
+    opacity: 0.9,
+  });
+  const crystalMat = new THREE.MeshPhysicalMaterial({
+    color: '#7dd3fc',
+    emissive: '#0284c7',
+    emissiveIntensity: 0.55,
+    roughness: 0.08,
+    clearcoat: 1,
+  });
+
+  // Frosty Island Plinth
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 3.25, 0.42, 24), stoneMat);
+  plinth.position.y = 0.21;
+  group.add(plinth);
+  const snowCap = new THREE.Mesh(new THREE.CylinderGeometry(2.72, 2.86, 0.14, 24), snowMat);
+  snowCap.position.y = 0.44;
+  group.add(snowCap);
+
+  // Runic Stone Well Wall & Rim
+  const wellWall = new THREE.Mesh(new THREE.CylinderGeometry(1.48, 1.62, 1.32, 16, 1, true), stoneMat);
+  wellWall.position.y = 1.08;
+  group.add(wellWall);
+
+  const wellRim = new THREE.Mesh(new THREE.TorusGeometry(1.5, 0.22, 10, 24), stoneMat);
+  wellRim.rotation.x = Math.PI / 2;
+  wellRim.position.y = 1.72;
+  group.add(wellRim);
+
+  // Glowing Runes around Well Body
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const rune = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.34, 0.08), runeGlowMat);
+    rune.position.set(Math.sin(a) * 1.56, 1.06 + (i % 2) * 0.16, Math.cos(a) * 1.56);
+    rune.rotation.y = a;
+    group.add(rune);
+  }
+
+  // Luminous Cyan Water Pool + Waterfall Cascade
+  const waterPool = new THREE.Mesh(new THREE.CircleGeometry(1.36, 24), waterGlowMat);
+  waterPool.rotation.x = -Math.PI / 2;
+  waterPool.position.y = 1.58;
+  group.add(waterPool);
+
+  const waterfall = new THREE.Mesh(new THREE.BoxGeometry(0.74, 1.28, 0.26), waterGlowMat);
+  waterfall.position.set(0, 1.02, 1.54);
+  group.add(waterfall);
+
+  // Twin Stone Pillars & Snow-Draped Pulley Arch
+  [-1.28, 1.28].forEach((px) => {
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.36, 2.15, 0.36), stoneMat);
+    pillar.position.set(px, 2.65, 0);
+    group.add(pillar);
+  });
+
+  const arch = new THREE.Mesh(new THREE.TorusGeometry(1.28, 0.2, 10, 24, Math.PI), stoneMat);
+  arch.position.set(0, 3.68, 0);
+  group.add(arch);
+
+  const snowArch = new THREE.Mesh(new THREE.TorusGeometry(1.36, 0.15, 8, 20, Math.PI * 0.86), snowMat);
+  snowArch.position.set(0, 3.74, 0);
+  snowArch.rotation.z = Math.PI * 0.07;
+  group.add(snowArch);
+
+  // Wooden Crystal Bucket on Rim + Pulley Wheel
+  const pulleyWheel = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.28, 0.16, 14),
+    new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.7 })
+  );
+  pulleyWheel.rotation.z = Math.PI / 2;
+  pulleyWheel.position.set(0, 4.18, 0);
+  group.add(pulleyWheel);
+
+  const bucket = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.32, 0.24, 0.48, 12),
+    new THREE.MeshStandardMaterial({ color: '#b45309', roughness: 0.75 })
+  );
+  bucket.position.set(0.85, 1.98, 0.75);
+  group.add(bucket);
+
+  // Surrounding Ice Crystal Clusters
+  const crystalGeo = new THREE.OctahedronGeometry(0.36, 0);
+  crystalGeo.scale(0.65, 1.75, 0.65);
+  const crystals: { mesh: THREE.Mesh; baseY: number; phase: number }[] = [];
+  [
+    [-2.05, 0.82, 1.25],
+    [2.1, 0.78, 1.15],
+    [1.65, 0.85, -1.65],
+    [-1.75, 0.9, -1.5],
+    [0.85, 2.26, 0.75],
+  ].forEach(([cx, cy, cz], idx) => {
+    const c = new THREE.Mesh(crystalGeo, crystalMat);
+    c.position.set(cx, cy, cz);
+    c.rotation.set((idx % 2) * 0.25, idx * 0.9, -0.2 + (idx % 3) * 0.2);
+    group.add(c);
+    crystals.push({ mesh: c, baseY: cy, phase: idx * 1.1 });
+  });
+
+  return {
+    group,
+    update: (t: number, dt: number) => {
+      pulleyWheel.rotation.x += dt * 0.65;
+      waterGlowMat.emissiveIntensity = 0.75 + Math.sin(t * 2.8) * 0.22;
+      crystals.forEach((c) => {
+        c.mesh.position.y = c.baseY + Math.sin(t * 2.1 + c.phase) * 0.08;
+        c.mesh.rotation.y += dt * 0.45;
+      });
+    },
+  };
+}
 
 const FEATURE_SPOTLIGHTS: {
   id: FeatureSpotlightId;
@@ -128,6 +262,66 @@ const NPC_ROSTER: {
   accent: string;
 }[] = [
   {
+    id: 'lofi_hero',
+    faction: 'Sui Hero · 01 (@lofitheyeti)',
+    name: 'Lofi the Yeti',
+    threat: 'Hero · Main Guardian',
+    arena: 'All 3D & 2D Modes',
+    bio: 'The iconic jagged shaggy-fur Lofi Yeti with heavy-lidded chill gaze, bare 4-toed frost-blue feet, and cobalt LOFI Sui-drop varsity jacket.',
+    abilities: ['LOFI Sui-Drop Varsity Jacket', '10s Frost Shield Deflect', 'Full Custom Fur & Outfits'],
+    accent: '#38bdf8',
+  },
+  {
+    id: 'glacier_ronin_hero',
+    faction: 'Sui Hero · 02',
+    name: 'Dojo Yeti',
+    threat: 'Hero · Shadow Brawler',
+    arena: 'Sui Arcade & All Modes',
+    bio: 'Deep-midnight shaggy Yeti wearing a knotted crimson headband with fluttering tails and diagonal dojo chest sash.',
+    abilities: ['Fluttering Crimson Headband', 'Diagonal Dojo Chest Sash', 'Relentless Blade Combos'],
+    accent: '#fb7185',
+  },
+  {
+    id: 'street_hero',
+    faction: 'Sui Hero · 03',
+    name: 'Street Bucket Yeti',
+    threat: 'Hero · Chill Drifter',
+    arena: 'Sui Arcade & All Modes',
+    bio: 'Warm cream-coat Yeti rocking the classic brown fisherman bucket hat, rectangular black shades, and signature LOFI varsity jacket.',
+    abilities: ['Rectangular Black Shades', 'Wide-Brim Bucket Hat', 'Snow Buggy Precision Drift'],
+    accent: '#f59e0b',
+  },
+  {
+    id: 'neon_hero',
+    faction: 'Sui Hero · 04',
+    name: 'Neon Arcade Yeti',
+    threat: 'Hero · Synth Striker',
+    arena: 'Sui Arcade & All Modes',
+    bio: 'Electric pink shaggy Yeti straight from the glowing arcade cabinets, fitted with neon cyan headphones and striped jersey.',
+    abilities: ['Glowing Cyan Headphones', 'High-Agility Dash Combos', 'Slow-Mo Gun-Fu Accuracy'],
+    accent: '#f472b6',
+  },
+  {
+    id: 'mecha_bot_hero',
+    faction: 'Sui Hero · 05',
+    name: 'Cryo-Mech Yeti',
+    threat: 'Hero · Cybernetic Unit',
+    arena: 'Sui Arcade & All Modes',
+    bio: 'Shaggy silver-slate Yeti fitted with a sleek CRT arcade visor displaying glowing cyan eyes (|  |) and exo-chest armor.',
+    abilities: ['Glowing CRT Visor Eyes', 'Precision Blaster Lock', 'Verifiable Move State Anchor'],
+    accent: '#22d3ee',
+  },
+  {
+    id: 'mint_hero',
+    faction: 'Sui Hero · 06',
+    name: 'Emerald Mint Yeti',
+    threat: 'Hero · Wellkeeper Scout',
+    arena: 'Glacier Well & All Modes',
+    bio: 'Vibrant glacier-mint shaggy Yeti crowned with frost goggles, turquoise shadow fur, and winter expedition parka.',
+    abilities: ['Glacier Expedition Parka', 'Arctic Frost Goggles', 'Runic Well Drop Bonus'],
+    accent: '#10b981',
+  },
+  {
     id: 'dread_boss',
     faction: 'Quest Apex Boss',
     name: 'Dread Frost Warden',
@@ -168,56 +362,6 @@ const NPC_ROSTER: {
     accent: '#38bdf8',
   },
   {
-    id: 'lofi_hero',
-    faction: 'Playable Hero · Character 01',
-    name: 'Lofi the Yeti',
-    threat: 'Hero · Chill Guardian',
-    arena: 'All 6 2D & 3D Modes',
-    bio: 'Chill yet unstoppable frost guardian equipped with custom Sui colorways, wearable hoodies/parkas, hats, and a 10-second Frost Shield.',
-    abilities: ['10s Frost Shield Deflect', 'Wearable Outfits & Colors', 'Slow-Mo Gun-Fu & Dash'],
-    accent: '#22d3ee',
-  },
-  {
-    id: 'frost_fox_hero',
-    faction: 'Playable Hero · Character 02',
-    name: 'Kitsune Frost',
-    threat: 'Hero · Agile Scout',
-    arena: 'All 6 2D & 3D Modes',
-    bio: 'Swift Arctic fox fighter with pointed ears, fluffy wagging tail, and winter explorer parka. Built for high-speed evasion and drifts.',
-    abilities: ['Custom Coat & Outfit Slots', 'High-Agility Drifting & Jumps', 'On-Chain Sui Profile'],
-    accent: '#fb923c',
-  },
-  {
-    id: 'cryo_penguin_hero',
-    faction: 'Playable Hero · Character 03',
-    name: 'Emperor Pip',
-    threat: 'Hero · Tanky Brawler',
-    arena: 'All 6 2D & 3D Modes',
-    bio: 'Regal crested penguin clad in a pro racing jersey and crown. Excels at snowball suppression, kart bumps, and Waystone defense.',
-    abilities: ['Emperor Crest & Tuxedo', 'Full Colorway Customization', 'Walrus Match Replay Archive'],
-    accent: '#60a5fa',
-  },
-  {
-    id: 'mecha_bot_hero',
-    faction: 'Playable Hero · Character 04',
-    name: 'Cryo-Mech BMO',
-    threat: 'Hero · Tech Specialist',
-    arena: 'All 6 2D & 3D Modes',
-    bio: 'Modular Cryo-Mech unit with glowing LED visor and neon cyber-jacket armor. Syncs telemetry and combat logs straight to Walrus.',
-    abilities: ['Glowing LED Visor Array', 'Cyber-Jacket & Suit Upgrades', 'Verifiable Sui State Anchor'],
-    accent: '#34d399',
-  },
-  {
-    id: 'glacier_ronin_hero',
-    faction: 'Playable Hero · Character 05',
-    name: 'Shadow Ronin',
-    threat: 'Hero · Blade Striker',
-    arena: 'All 6 2D & 3D Modes',
-    bio: 'Hooded frost swordsman with trailing headband ribbons and orbital astronaut gear. Strikes relentlessly with frost-steel blades.',
-    abilities: ['Flowing Headband Ribbons', 'Orbital Suit & Katana Style', 'Zero-Gas Sponsored Progression'],
-    accent: '#f43f5e',
-  },
-  {
     id: 'syndicate_2d',
     faction: '2D Raid Faction',
     name: 'Syndicate & Vault Gate Boss',
@@ -248,14 +392,14 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
-  const activeShotRef = useRef<HeroShotId>('squad');
+  const activeShotRef = useRef<HeroShotId>('sanctuary');
   const pointerRef = useRef({ x: 0, y: 0 });
 
   const [webglUnavailable, setWebglUnavailable] = useState(false);
-  const [heroShot, setHeroShot] = useState<HeroShotId>('squad');
+  const [heroShot, setHeroShot] = useState<HeroShotId>('sanctuary');
   const [activeWorldId, setActiveWorldId] = useState<MapId>('glacier_well');
   const [activeFeatureId, setActiveFeatureId] = useState<FeatureSpotlightId>('frost_shield');
-  const [activeNpcId, setActiveNpcId] = useState<NpcRosterId>('dread_boss');
+  const [activeNpcId, setActiveNpcId] = useState<NpcRosterId>('lofi_hero');
   const [activeModeIndex, setActiveModeIndex] = useState<number>(0);
   const [carouselPaused, setCarouselPaused] = useState(false);
 
@@ -270,15 +414,16 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
     activeShotRef.current = heroShot;
   }, [heroShot]);
 
-  // Automatic GTA V-style Hero Camera Director cycling 01 -> 02 -> 03 -> 01
+  // Automatic 1 -> 2 -> 3 Hero Background Sequence:
+  // 01 Glacier Well Sanctuary (3D) -> 02 Sui Neon Arcade Hall (3D) -> 03 Comic Lofi Yeti World (2D)
   useEffect(() => {
-    const order: HeroShotId[] = ['squad', 'boss', 'buggy'];
+    const order: HeroShotId[] = ['sanctuary', 'arcade', 'comic_2d'];
     const timer = window.setInterval(() => {
       setHeroShot((prev) => {
         const nextIdx = (order.indexOf(prev) + 1) % order.length;
         return order[nextIdx];
       });
-    }, 4800);
+    }, 5200);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -375,68 +520,93 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
     const env = buildArcticEnvironment(maxAniso, isSoftwareGl, 'glacier_well', 'survival', 0);
     scene.add(env.group);
 
-    // 1. Hero Character + Frost Shield + Weapon + 2 Squad Allies (Diverse Playable Characters!)
+    const arcadeHall = buildSuiArcadeHall(maxAniso, isSoftwareGl);
+    scene.add(arcadeHall.group);
+
+    const outdoorGroup = new THREE.Group();
+    scene.add(outdoorGroup);
+
+    // Sculpted 3D Runic Glacier Frost Well centerpiece for Shot 01 ('sanctuary')
+    const wellLandmark = buildGlacierWellLandmark();
+    wellLandmark.group.position.set(5.4, 0, -2.8);
+    wellLandmark.group.scale.setScalar(1.05);
+    outdoorGroup.add(wellLandmark.group);
+
+    // Glowing Aurora Sky Ribbons curving over mountain ridge
+    const auroraMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.26,
+      side: THREE.DoubleSide,
+    });
+    const auroraRibbon = new THREE.Mesh(new THREE.TorusGeometry(22, 0.85, 6, 48, Math.PI * 0.72), auroraMat);
+    auroraRibbon.position.set(3, 8.5, -24);
+    auroraRibbon.rotation.x = 0.45;
+    auroraRibbon.rotation.z = 0.42;
+    outdoorGroup.add(auroraRibbon);
+
+    // 1. Main Lofi Hero Yeti + Frost Shield + Yeti Crew Allies
     const heroRig = buildYetiRig({
       characterId: yeti?.characterId || 'lofi_yeti',
       colorwayId: yeti?.colorway || 'classic_lofi',
       customColors: yeti?.customColors,
-      hatId: yeti?.equipped.hat || 'hat_goggles',
-      scarfId: yeti?.equipped.scarf || 'scarf_lofi',
+      hatId: yeti?.equipped.hat || 'hat_none',
+      scarfId: yeti?.equipped.scarf || 'scarf_none',
       outfitId: yeti?.equipped.outfit || 'outfit_hoodie',
       isPlayer: true,
-      scale: 1.18,
+      scale: 1.24,
       weapon: 'sword',
     });
     heroRig.shieldMesh.visible = true;
-    scene.add(heroRig.root);
+    outdoorGroup.add(heroRig.root);
 
     const allies = [
-      { rig: buildYetiRig({ characterId: 'frost_fox', colorwayId: 'glacier_mint', hatId: 'hat_beanie', scarfId: 'scarf_aurora', outfitId: 'outfit_parka', isPlayer: false, weapon: 'blaster' }), offset: 2.1, phase: 0.5 },
-      { rig: buildYetiRig({ characterId: 'mecha_bot', colorwayId: 'aurora_violet', hatId: 'hat_visor', scarfId: 'scarf_lofi', outfitId: 'outfit_cyber', isPlayer: false }), offset: -2.2, phase: 2.3 },
+      { rig: buildYetiRig({ characterId: 'street_yeti', colorwayId: 'classic_lofi', hatId: 'hat_bucket', scarfId: 'scarf_none', outfitId: 'outfit_hoodie', isPlayer: false, weapon: 'blaster' }), offset: 2.35, phase: 0.5 },
+      { rig: buildYetiRig({ characterId: 'glacier_ronin', colorwayId: 'obsidian_stealth', hatId: 'hat_headband', scarfId: 'scarf_none', outfitId: 'outfit_none', isPlayer: false, weapon: 'sword' }), offset: -2.4, phase: 2.3 },
     ];
-    allies.forEach((a) => scene.add(a.rig.root));
+    allies.forEach((a) => outdoorGroup.add(a.rig.root));
 
     // 2. Sculpted 3D Monster NPCs (Dread Frost Boss, Cryo Brute, Abyssal Wraith, Stalker)
     const bossRig = buildQuestMonsterMesh('boss', '#f59e0b');
     bossRig.hpBar.group.visible = false;
-    scene.add(bossRig.root);
+    outdoorGroup.add(bossRig.root);
 
     const wraithRig = buildQuestMonsterMesh('wraith', '#e879f9');
     wraithRig.hpBar.group.visible = false;
-    scene.add(wraithRig.root);
+    outdoorGroup.add(wraithRig.root);
 
     const bruteRig = buildQuestMonsterMesh('brute', '#fb7185');
     bruteRig.hpBar.group.visible = false;
-    scene.add(bruteRig.root);
+    outdoorGroup.add(bruteRig.root);
 
     const stalkerRig = buildQuestMonsterMesh('stalker', '#38bdf8');
     stalkerRig.hpBar.group.visible = false;
-    scene.add(stalkerRig.root);
+    outdoorGroup.add(stalkerRig.root);
 
     // 3. Waystone Relic + 2 Weapon Loot Pods
     const waystone = buildWaystoneRelicMesh('#38bdf8');
-    waystone.root.position.set(4.8, 0, -2.2);
+    waystone.root.position.set(1.9, 0, -3.4);
     waystone.root.scale.setScalar(0.85);
-    scene.add(waystone.root);
+    outdoorGroup.add(waystone.root);
 
     const podAxe = buildWeaponPodMesh('ice_axe');
     podAxe.root.position.set(1.4, 0, 3.8);
-    scene.add(podAxe.root);
+    outdoorGroup.add(podAxe.root);
 
     const podSpear = buildWeaponPodMesh('frost_spear');
     podSpear.root.position.set(7.4, 0, 2.2);
-    scene.add(podSpear.root);
+    outdoorGroup.add(podSpear.root);
 
-    // 4. Drifting Snow Buggy on Outer Loop
+    // 4. Drifting Snow Buggy piloted by Cryo-Mech Yeti on Outer Loop
     const kartRig = buildYetiKartRig({
-      characterId: 'cryo_penguin',
-      colorwayId: 'sunset_ember',
-      hatId: 'hat_crown',
-      scarfId: 'scarf_crimson',
-      outfitId: 'outfit_jersey',
+      characterId: 'mecha_bot',
+      colorwayId: 'midnight_cyan',
+      hatId: 'hat_none',
+      scarfId: 'scarf_none',
+      outfitId: 'outfit_cyber',
       isPlayer: false,
     });
-    scene.add(kartRig.root);
+    outdoorGroup.add(kartRig.root);
 
     const dropGeo = new THREE.OctahedronGeometry(0.3, 0);
     dropGeo.scale(0.85, 1.35, 0.85);
@@ -451,7 +621,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
     for (let i = 0; i < 8; i++) {
       const m = new THREE.Mesh(dropGeo, dropMat);
       m.castShadow = !isSoftwareGl;
-      scene.add(m);
+      outdoorGroup.add(m);
       floatingItems.push({
         mesh: m,
         radius: 3.1 + (i % 3) * 1.4,
@@ -591,22 +761,42 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
         fi.mesh.rotation.y += dt * 2.1;
       }
 
-      // Interactive GTA V Camera Shot Switching + Mouse Parallax
+      // Update 3D Glacier Well & Aurora Ribbon in Sanctuary Shot
+      wellLandmark.update(t, dt);
+      auroraRibbon.rotation.z = 0.42 + Math.sin(t * 0.35) * 0.08;
+
+      // Interactive 1 -> 2 -> 3 Camera Shot Switching + Mouse Parallax
       const shot = activeShotRef.current;
+      const isArcade = shot === 'arcade';
+      arcadeHall.group.visible = isArcade;
+      env.group.visible = !isArcade;
+      outdoorGroup.visible = !isArcade;
+
+      if (isArcade) {
+        scene.background = new THREE.Color('#210b45');
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.set('#210b45');
+          scene.fog.density = 0.011;
+        }
+        arcadeHall.update(t, dt);
+      } else {
+        scene.background = new THREE.Color('#071324');
+        if (scene.fog instanceof THREE.FogExp2) {
+          scene.fog.color.set('#071324');
+          scene.fog.density = 0.0135;
+        }
+      }
+
       const px = pointerRef.current.x;
       const py = pointerRef.current.y;
 
-      if (shot === 'boss') {
-        desiredCamPos.set(0.8 + Math.sin(t * 0.35) * 0.9 + px * 1.1, 4.1 + py * 0.6, 5.2);
-        desiredLook.set(bx * 0.85 + 0.6, 2.2, bz * 0.85);
-      } else if (shot === 'buggy') {
-        const behindX = kx - (kvx / 4.8) * 5.6;
-        const behindZ = kz - (kvz / 4.8) * 5.6;
-        desiredCamPos.set(behindX + px * 0.9, 3.3 + py * 0.5, behindZ);
-        desiredLook.set(kx, 1.0, kz);
+      if (shot === 'arcade') {
+        desiredCamPos.set(-2.2 + Math.sin(t * 0.42) * 0.9 + px * 1.1, 3.55 + Math.cos(t * 0.28) * 0.25 + py * 0.5, 8.6);
+        desiredLook.set(0.35, 2.2, -1.7);
       } else {
-        desiredCamPos.set(-2.6 + Math.sin(t * 0.26) * 1.1 + px * 1.2, 4.9 + Math.cos(t * 0.2) * 0.35 + py * 0.6, 11.8);
-        desiredLook.set(2.3, 1.25, 0.1);
+        // Shot 01: Glacier Well Sanctuary framing Main Lofi Yeti & Runic Well cleanly on right half
+        desiredCamPos.set(-2.8 + Math.sin(t * 0.26) * 1.0 + px * 1.15, 4.45 + Math.cos(t * 0.2) * 0.3 + py * 0.55, 11.4);
+        desiredLook.set(2.85, 1.45, -0.35);
       }
 
       camera.position.x = THREE.MathUtils.damp(camera.position.x, desiredCamPos.x, 3.5, dt);
@@ -677,11 +867,13 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
         <motion.div
           ref={mountRef}
           style={{ y: heroY, scale: heroScale }}
-          className="absolute -inset-y-12 inset-x-0 w-full pointer-events-none"
+          className={`absolute -inset-y-12 inset-x-0 w-full pointer-events-none transition-opacity duration-700 ${
+            heroShot === 'comic_2d' ? 'opacity-0' : 'opacity-100'
+          }`}
           aria-hidden="true"
         />
 
-        {webglUnavailable && (
+        {webglUnavailable && heroShot !== 'comic_2d' && (
           <img
             src="/src/assets/images/frost_arena_banner_1794874871724.jpg"
             alt="Frozen lake arena"
@@ -690,27 +882,29 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
           />
         )}
 
-        {/* Integrated 2D Stickman Background Layer synced directly with 01 -> 02 -> 03 Director */}
+        {/* Full-Bleed 2D Comic Lofi Yeti World as Shot 03 of the 1 -> 2 -> 3 Hero Cycle */}
         <AnimatePresence mode="wait">
-          <motion.div
-            key={heroShot}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.92 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.45, ease: 'easeOut' }}
-            className="pointer-events-none absolute inset-0 z-[2]"
-            aria-hidden="true"
-          >
-            <Hero2DActionStage
-              shotId={heroShot}
-              characterId={yeti?.characterId}
-              colorway={yeti?.colorway}
-              customColors={yeti?.customColors}
-              hatId={yeti?.equipped.hat}
-              scarfId={yeti?.equipped.scarf}
-              outfitId={yeti?.equipped.outfit}
-            />
-          </motion.div>
+          {heroShot === 'comic_2d' && (
+            <motion.div
+              key="comic_2d"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.65, ease: 'easeOut' }}
+              className="pointer-events-none absolute inset-0 z-[2]"
+              aria-hidden="true"
+            >
+              <Hero2DActionStage
+                shotId={heroShot}
+                characterId={yeti?.characterId}
+                colorway={yeti?.colorway}
+                customColors={yeti?.customColors}
+                hatId={yeti?.equipped.hat}
+                scarfId={yeti?.equipped.scarf}
+                outfitId={yeti?.equipped.outfit}
+              />
+            </motion.div>
+          )}
         </AnimatePresence>
 
         {/* Measured Gradient Scrims */}
@@ -737,7 +931,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
             >
               <span className="h-[2px] w-10 bg-sky-400" aria-hidden="true" />
               <p className="text-xs font-bold uppercase tracking-[0.28em] text-sky-300">
-                Lofi&apos;s Frozen Arcade · 2D &amp; 3D
+                Lofi the Yeti · Sui Arcade 2D &amp; 3D
               </p>
             </motion.div>
 
@@ -756,7 +950,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
               transition={{ duration: 0.55, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
               className="max-w-md text-lg font-medium leading-snug text-slate-100 sm:text-xl"
             >
-              Awaken Waystones with a 5-Yeti squad, race scenic snow circuits, raid Syndicate compounds in 2D slow-mo, and escape 12-room side-view cryo stations.
+              Lead Lofi the Yeti and his custom-dressed Yeti crew across 3D Runic Frost Wells, Neon Arcades, Space tracks, and fast 2D slow-mo raids.
             </motion.p>
 
             <motion.div

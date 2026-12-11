@@ -272,13 +272,13 @@ export const FeatureShowcaseStage: React.FC<FeatureShowcaseStageProps> = ({
             animTime: t + 0.5,
             scale: 1.05,
             isLofiYeti: true,
-            characterId: 'frost_fox',
-            colorwayId: 'glacier_mint',
-            hatId: 'hat_beanie',
-            outfitId: 'outfit_parka',
+            characterId: 'street_yeti',
+            colorwayId: 'classic_lofi',
+            hatId: 'hat_bucket',
+            outfitId: 'outfit_hoodie',
             hp: 95,
             maxHp: 100,
-            label: 'Fox Ally',
+            label: 'Bucket Yeti',
             weapon: 'blaster',
           });
           drawStickmanCharacter(ctx, {
@@ -546,15 +546,16 @@ export const FeatureShowcaseStage: React.FC<FeatureShowcaseStageProps> = ({
 };
 
 export type NpcRosterId =
+  | 'lofi_hero'
+  | 'glacier_ronin_hero'
+  | 'street_hero'
+  | 'neon_hero'
+  | 'mecha_bot_hero'
+  | 'mint_hero'
   | 'dread_boss'
   | 'cryo_brute'
   | 'abyssal_wraith'
   | 'frost_stalker'
-  | 'lofi_hero'
-  | 'frost_fox_hero'
-  | 'cryo_penguin_hero'
-  | 'mecha_bot_hero'
-  | 'glacier_ronin_hero'
   | 'syndicate_2d'
   | 'warden_2d';
 
@@ -828,17 +829,19 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
 
     if (
       npcId === 'lofi_hero' ||
-      npcId === 'frost_fox_hero' ||
-      npcId === 'cryo_penguin_hero' ||
+      npcId === 'glacier_ronin_hero' ||
+      npcId === 'street_hero' ||
+      npcId === 'neon_hero' ||
       npcId === 'mecha_bot_hero' ||
-      npcId === 'glacier_ronin_hero'
+      npcId === 'mint_hero'
     ) {
-      const heroMap: Record<string, { char: CharacterId; cw: YetiColorId; hat: string; scarf: string; outfit: string; wep: 'sword' | 'blaster' }> = {
-        lofi_hero: { char: 'lofi_yeti', cw: colorway, hat: hatId, scarf: scarfId, outfit: outfitId, wep: 'sword' },
-        frost_fox_hero: { char: 'frost_fox', cw: 'sunset_ember', hat: 'hat_beanie', scarf: 'scarf_aurora', outfit: 'outfit_parka', wep: 'blaster' },
-        cryo_penguin_hero: { char: 'cryo_penguin', cw: 'midnight_cyan', hat: 'hat_crown', scarf: 'scarf_lofi', outfit: 'outfit_jersey', wep: 'sword' },
-        mecha_bot_hero: { char: 'mecha_bot', cw: 'toxic_neon', hat: 'hat_visor', scarf: 'scarf_obsidian', outfit: 'outfit_cyber', wep: 'blaster' },
-        glacier_ronin_hero: { char: 'glacier_ronin', cw: 'crimson_blaze', hat: 'hat_halo', scarf: 'scarf_crimson', outfit: 'outfit_astronaut', wep: 'sword' },
+      const heroMap: Record<string, { char: CharacterId; cw: YetiColorId; hat: string; scarf: string; outfit: string; wep?: 'sword' | 'blaster' }> = {
+        lofi_hero: { char: 'lofi_yeti', cw: colorway, hat: hatId === 'hat_goggles' ? 'hat_none' : hatId, scarf: scarfId, outfit: outfitId === 'outfit_none' ? 'outfit_hoodie' : outfitId, wep: 'sword' },
+        glacier_ronin_hero: { char: 'glacier_ronin', cw: 'obsidian_stealth', hat: 'hat_headband', scarf: 'scarf_none', outfit: 'outfit_none', wep: 'sword' },
+        street_hero: { char: 'street_yeti', cw: 'classic_lofi', hat: 'hat_bucket', scarf: 'scarf_none', outfit: 'outfit_hoodie', wep: 'blaster' },
+        neon_hero: { char: 'neon_yeti', cw: 'sakura_frost', hat: 'hat_none', scarf: 'scarf_none', outfit: 'outfit_jersey', wep: 'blaster' },
+        mecha_bot_hero: { char: 'mecha_bot', cw: 'midnight_cyan', hat: 'hat_none', scarf: 'scarf_none', outfit: 'outfit_cyber', wep: 'blaster' },
+        mint_hero: { char: 'mint_yeti', cw: 'glacier_mint', hat: 'hat_goggles', scarf: 'scarf_aurora', outfit: 'outfit_parka', wep: 'sword' },
       };
       const spec = heroMap[npcId];
       yetiRig = buildYetiRig({
@@ -852,7 +855,7 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
         scale: 1.28,
         weapon: spec.wep,
       });
-      yetiRig.shieldMesh.visible = true;
+      yetiRig.shieldMesh.visible = npcId === 'lofi_hero';
       heroStage.add(yetiRig.root);
 
       podRig = buildWeaponPodMesh('ice_axe');
@@ -987,7 +990,7 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
 };
 
 interface Hero2DActionStageProps {
-  shotId: 'squad' | 'boss' | 'buggy';
+  shotId: 'sanctuary' | 'arcade' | 'comic_2d';
   characterId?: CharacterId;
   colorway?: YetiColorId;
   customColors?: CustomCharacterColors;
@@ -1001,13 +1004,14 @@ export const Hero2DActionStage: React.FC<Hero2DActionStageProps> = ({
   characterId = 'lofi_yeti',
   colorway = 'classic_lofi',
   customColors,
-  hatId = 'hat_goggles',
-  scarfId = 'scarf_lofi',
+  hatId = 'hat_none',
+  scarfId = 'scarf_none',
   outfitId = 'outfit_hoodie',
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
+    if (shotId !== 'comic_2d') return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     let rafId = 0;
@@ -1040,205 +1044,212 @@ export const Hero2DActionStage: React.FC<Hero2DActionStageProps> = ({
         ctx.translate((canvas.width - W * s) * 0.5, (canvas.height - H * s) * 0.5);
         ctx.scale(s, s);
 
-        // Transparent sky: only draw a feathered translucent icy catwalk rail on the right-side horizon
-        // so the 2D fighters blend seamlessly into the 3D background across shots 01 -> 02 -> 03.
-        const floorY = 582;
-        const railStart = 590;
-        const railEnd = 1248;
+        // Full-Bleed Comic Arctic Aurora Night Sky (Shot 03 of 1->3 Hero Cycle)
+        const sky = ctx.createLinearGradient(0, 0, 0, H);
+        sky.addColorStop(0, '#040b18');
+        sky.addColorStop(0.55, '#0b1e3b');
+        sky.addColorStop(1, '#081427');
+        ctx.fillStyle = sky;
+        ctx.fillRect(0, 0, W, H);
 
-        const accentColor =
-          shotId === 'boss' ? '#2dd4bf' : shotId === 'buggy' ? '#38bdf8' : '#f59e0b';
-
-        const floorFade = ctx.createLinearGradient(railStart, 0, railEnd, 0);
-        floorFade.addColorStop(0, 'rgba(8, 21, 39, 0)');
-        floorFade.addColorStop(0.18, 'rgba(8, 21, 39, 0.52)');
-        floorFade.addColorStop(0.85, 'rgba(8, 21, 39, 0.58)');
-        floorFade.addColorStop(1, 'rgba(8, 21, 39, 0)');
-        ctx.fillStyle = floorFade;
-        ctx.fillRect(railStart, floorY, railEnd - railStart, 42);
-
-        const railGrad = ctx.createLinearGradient(railStart, 0, railEnd, 0);
-        railGrad.addColorStop(0, 'rgba(56, 189, 248, 0)');
-        railGrad.addColorStop(0.16, accentColor);
-        railGrad.addColorStop(0.88, accentColor);
-        railGrad.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.globalAlpha = 0.72;
-        ctx.fillStyle = railGrad;
-        ctx.fillRect(railStart, floorY, railEnd - railStart, 3);
-        ctx.globalAlpha = 1;
-
-        if (shotId === 'squad') {
-          // 01: 2D Shadow Bean Gun-Fu Raid along lower-right horizon
-          const c = t % 3.2;
-          const jump = c > 0.65 && c < 2.15;
-          const jy = jump ? floorY - Math.sin(((c - 0.65) / 1.5) * Math.PI) * 92 : floorY;
-          const hx = 745 + Math.sin(t * 1.45) * 42;
-
-          ctx.fillStyle = '#fde047';
-          const bx = hx + 52 + ((t * 580) % 270);
-          ctx.fillRect(bx, jy - 48, 26, 3.5);
-          ctx.fillRect(bx - 56, jy - 34, 20, 3.5);
-
-          drawStickmanCharacter(ctx, {
-            x: hx,
-            y: jy,
-            facing: 1,
-            pose: jump ? 'slide' : 'jab',
-            actionProgress: (t * 4) % 1,
-            animTime: t,
-            scale: 1.12,
-            isLofiYeti: true,
-            characterId,
-            colorwayId: colorway,
-            customColors,
-            hatId,
-            scarfId,
-            outfitId,
-            raged: jump,
-            hp: 100,
-            maxHp: 100,
-            label: jump ? 'SLOW-MO RAID' : 'Hero Bean',
-            weapon: 'pistols',
-          });
-
-          drawStickmanCharacter(ctx, {
-            x: 1010,
-            y: floorY,
-            facing: -1,
-            pose: jump ? 'hurt' : 'jab',
-            animTime: t + 0.5,
-            scale: 1.08,
-            isLofiYeti: false,
-            customStroke: '#fb7185',
-            customAccent: '#fbbf24',
-            hp: 70,
-            maxHp: 100,
-            label: 'Syndicate',
-            weapon: 'pistols',
-          });
-
-          drawStickmanCharacter(ctx, {
-            x: 1138,
-            y: floorY,
-            facing: -1,
-            pose: 'guard',
-            animTime: t + 1.0,
-            scale: 1.2,
-            isLofiYeti: false,
-            bossAura: true,
-            customStroke: '#f97316',
-            customAccent: '#fbbf24',
-            hp: 100,
-            maxHp: 100,
-            label: 'Gate Boss',
-            weapon: 'pistols',
-          });
-        } else if (shotId === 'boss') {
-          // 02: 2D Side-View Station Cutaway Escape + Airlock Warden Boss
-          const open = t % 4.0 > 2.2;
-          ctx.fillStyle = 'rgba(13, 34, 56, 0.36)';
-          ctx.strokeStyle = 'rgba(45, 212, 191, 0.52)';
-          ctx.lineWidth = 2;
-          ctx.strokeRect(675, floorY - 220, 520, 220);
-
-          // Ladder shaft connecting upper deck to lower deck
-          ctx.strokeStyle = 'rgba(148, 163, 184, 0.65)';
-          ctx.lineWidth = 2.5;
+        // Twinkling Arctic Stars
+        for (let i = 0; i < 48; i++) {
+          const sx = (i * 173) % W;
+          const sy = (i * 89) % 390;
+          const alpha = 0.25 + 0.5 * Math.abs(Math.sin(t * 1.4 + i));
+          ctx.fillStyle = `rgba(186, 230, 253, ${alpha})`;
           ctx.beginPath();
-          ctx.moveTo(735, floorY - 220);
-          ctx.lineTo(735, floorY);
-          ctx.moveTo(761, floorY - 220);
-          ctx.lineTo(761, floorY);
-          for (let ry = floorY - 205; ry < floorY; ry += 22) {
-            ctx.moveTo(735, ry);
-            ctx.lineTo(761, ry);
-          }
-          ctx.stroke();
-
-          // Blast Door
-          ctx.fillStyle = open ? 'rgba(52,211,153,0.18)' : 'rgba(244,63,94,0.48)';
-          ctx.strokeStyle = open ? '#34d399' : '#fb7185';
-          ctx.fillRect(975, floorY - 148, 16, 148);
-          ctx.strokeRect(975, floorY - 148, 16, 148);
-
-          drawStickmanCharacter(ctx, {
-            x: open ? 1045 : 830 + Math.sin(t * 2.2) * 38,
-            y: floorY,
-            facing: 1,
-            pose: 'run',
-            animTime: t,
-            scale: 1.08,
-            isLofiYeti: true,
-            characterId,
-            colorwayId: colorway,
-            customColors,
-            hatId,
-            scarfId,
-            outfitId,
-            hp: 100,
-            maxHp: 100,
-            label: open ? 'AIRLOCK OPEN!' : 'Scanning Clue',
-            weapon: 'scanner',
-          });
-
-          drawStickmanCharacter(ctx, {
-            x: 1135 + Math.cos(t * 2.1) * 20,
-            y: floorY,
-            facing: -1,
-            pose: 'heavy',
-            actionProgress: (t * 2.1) % 1,
-            animTime: t + 0.6,
-            scale: 1.18,
-            isLofiYeti: false,
-            imposterVisor: true,
-            bossAura: true,
-            customStroke: '#ef4444',
-            customAccent: '#fbbf24',
-            hp: 100,
-            maxHp: 100,
-            label: 'Airlock Warden',
-            weapon: 'blaster',
-          });
-        } else {
-          // 03: 2D Stickman Frost Run leaping over ice spikes with Frost Shield
-          const spikeX = 1230 - ((t * 280) % 620);
-          if (spikeX > railStart + 30) {
-            ctx.fillStyle = '#f43f5e';
-            ctx.strokeStyle = '#fecdd3';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(spikeX, floorY);
-            ctx.lineTo(spikeX + 16, floorY - 36);
-            ctx.lineTo(spikeX + 32, floorY);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-          }
-
-          const nearSpike = Math.abs(spikeX - 860) < 68;
-          const runnerY = nearSpike ? floorY - Math.cos(((spikeX - 860) / 68) * 1.4) * 78 : floorY;
-          drawPowerUpIcon(ctx, 'shield', 1085, floorY - 66, t);
-
-          drawStickmanCharacter(ctx, {
-            x: 860,
-            y: runnerY,
-            facing: 1,
-            pose: nearSpike ? 'jump' : 'run',
-            animTime: t * 1.5,
-            scale: 1.14,
-            isLofiYeti: true,
-            characterId,
-            colorwayId: colorway,
-            customColors,
-            hatId,
-            scarfId,
-            outfitId,
-            shielded: true,
-            hp: 100,
-            maxHp: 100,
-            label: 'FROST RUN 2D',
-          });
+          ctx.arc(sx, sy, (i % 3) * 0.6 + 0.9, 0, Math.PI * 2);
+          ctx.fill();
         }
+
+        // Flowing Aurora Borealis Curtains
+        const auroraCols = ['rgba(56, 189, 248, 0.16)', 'rgba(45, 212, 191, 0.14)', 'rgba(167, 139, 250, 0.12)'];
+        auroraCols.forEach((col, band) => {
+          ctx.fillStyle = col;
+          ctx.beginPath();
+          ctx.moveTo(0, 175 + band * 28);
+          for (let gx = 0; gx <= W; gx += 64) {
+            const wave = Math.sin(gx * 0.006 + t * 0.75 + band * 1.4) * 38;
+            ctx.lineTo(gx, 160 + band * 26 + wave);
+          }
+          ctx.lineTo(W, 330 + band * 22);
+          ctx.lineTo(0, 330 + band * 22);
+          ctx.closePath();
+          ctx.fill();
+        });
+
+        // Distant Snow-Capped Glacier Ridge
+        ctx.fillStyle = '#0d2240';
+        ctx.beginPath();
+        ctx.moveTo(0, 560);
+        ctx.lineTo(140, 445);
+        ctx.lineTo(310, 510);
+        ctx.lineTo(510, 405);
+        ctx.lineTo(680, 495);
+        ctx.lineTo(860, 388);
+        ctx.lineTo(1045, 475);
+        ctx.lineTo(1210, 410);
+        ctx.lineTo(W, 470);
+        ctx.lineTo(W, H);
+        ctx.lineTo(0, H);
+        ctx.closePath();
+        ctx.fill();
+
+        // Sculpted 2D Comic Glacier Well Silhouette on Right Horizon (matches lofi_well_emblem)
+        const wellX = 955;
+        const floorY = 568;
+        ctx.save();
+        ctx.translate(wellX, floorY);
+        // Well glow halo
+        const wellGlow = ctx.createRadialGradient(0, -68, 12, 0, -68, 160);
+        wellGlow.addColorStop(0, 'rgba(56, 189, 248, 0.34)');
+        wellGlow.addColorStop(1, 'rgba(56, 189, 248, 0)');
+        ctx.fillStyle = wellGlow;
+        ctx.beginPath();
+        ctx.arc(0, -68, 160, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Stone Arch + Pulley
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.fillStyle = '#10294a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, -108, 48, Math.PI, 0);
+        ctx.lineTo(54, -46);
+        ctx.lineTo(38, -46);
+        ctx.lineTo(38, -108);
+        ctx.arc(0, -108, 34, 0, Math.PI, true);
+        ctx.lineTo(-38, -46);
+        ctx.lineTo(-54, -46);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Well Cylinder + Glowing Runes
+        ctx.fillStyle = '#0f2848';
+        ctx.strokeStyle = '#38bdf8';
+        ctx.beginPath();
+        ctx.roundRect(-64, -52, 128, 54, 10);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = '#38bdf8';
+        [-38, -12, 14, 40].forEach((rx, rIdx) => {
+          ctx.fillRect(rx - 4, -34 + (rIdx % 2) * 5, 8, 13);
+        });
+        ctx.restore();
+
+        // Comic Snow Floor & Glowing Ice Edge
+        const groundGrad = ctx.createLinearGradient(0, floorY, 0, H);
+        groundGrad.addColorStop(0, '#133158');
+        groundGrad.addColorStop(0.25, '#0b1e38');
+        groundGrad.addColorStop(1, '#06101f');
+        ctx.fillStyle = groundGrad;
+        ctx.fillRect(0, floorY, W, H - floorY);
+
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(0, floorY, W, 3);
+
+        // Drifting Foreground Snowflakes
+        ctx.fillStyle = 'rgba(224, 242, 254, 0.55)';
+        for (let i = 0; i < 34; i++) {
+          const fx = ((i * 113 + t * (45 + (i % 5) * 14)) % (W + 40)) - 20;
+          const fy = ((i * 71 + t * (55 + (i % 4) * 16)) % (H + 20)) - 10;
+          ctx.beginPath();
+          ctx.arc(fx, fy, 1.5 + (i % 3) * 0.8, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        // 2D Yeti Squad Slow-Mo Comic Action Sequence on Right Side (keeping left clean for typography)
+        const cycle = t % 4.0;
+        const heroJump = cycle > 0.7 && cycle < 2.25;
+        const heroY = heroJump ? floorY - Math.sin(((cycle - 0.7) / 1.55) * Math.PI) * 98 : floorY;
+        const heroX = 760 + Math.sin(t * 1.1) * 44;
+
+        // Frost Tracer Bolts fired by Main Lofi Yeti during slow-mo leap
+        if (heroJump) {
+          ctx.fillStyle = '#7dd3fc';
+          const boltX = heroX + 44 + ((t * 540) % 240);
+          ctx.fillRect(boltX, heroY - 58, 28, 4.5);
+          ctx.fillRect(boltX - 64, heroY - 44, 22, 4.5);
+        }
+
+        // Back Crew: Street Bucket Yeti cheering near the Glacier Well
+        drawStickmanCharacter(ctx, {
+          x: 635,
+          y: floorY,
+          facing: 1,
+          pose: 'wave',
+          animTime: t + 0.6,
+          scale: 1.02,
+          isLofiYeti: true,
+          characterId: 'street_yeti',
+          hatId: 'hat_bucket',
+          outfitId: 'outfit_hoodie',
+          hp: 100,
+          maxHp: 100,
+          label: 'Bucket Yeti',
+        });
+
+        // Main Hero: @lofitheyeti Comic Yeti performing slow-mo Frost Shield & Blaster leap
+        drawStickmanCharacter(ctx, {
+          x: heroX,
+          y: heroY,
+          facing: 1,
+          pose: heroJump ? 'slide' : 'jab',
+          actionProgress: (t * 3.5) % 1,
+          animTime: t,
+          scale: 1.24,
+          isLofiYeti: true,
+          characterId,
+          colorwayId: colorway,
+          customColors,
+          hatId: hatId === 'hat_goggles' ? 'hat_none' : hatId,
+          scarfId,
+          outfitId: outfitId === 'outfit_none' ? 'outfit_hoodie' : outfitId,
+          shielded: heroJump,
+          hp: 100,
+          maxHp: 100,
+          label: 'Lofi the Yeti',
+          weapon: 'pistols',
+        });
+
+        // Dojo Yeti sparring on the right
+        drawStickmanCharacter(ctx, {
+          x: 1065 + Math.cos(t * 1.6) * 28,
+          y: floorY,
+          facing: -1,
+          pose: Math.sin(t * 2.2) > 0.25 ? 'heavy' : 'guard',
+          actionProgress: (t * 2.2) % 1,
+          animTime: t + 0.9,
+          scale: 1.16,
+          isLofiYeti: true,
+          characterId: 'glacier_ronin',
+          hatId: 'hat_headband',
+          outfitId: 'outfit_none',
+          hp: 100,
+          maxHp: 100,
+          label: 'Dojo Yeti',
+          weapon: 'sword',
+        });
+
+        // Neon Arcade Yeti dancing near right edge
+        drawStickmanCharacter(ctx, {
+          x: 1185,
+          y: floorY,
+          facing: -1,
+          pose: 'victory',
+          animTime: t + 1.4,
+          scale: 1.06,
+          isLofiYeti: true,
+          characterId: 'neon_yeti',
+          hatId: 'hat_none',
+          outfitId: 'outfit_jersey',
+          hp: 100,
+          maxHp: 100,
+          label: 'Neon Yeti',
+        });
 
         ctx.restore();
       }
@@ -1252,6 +1263,10 @@ export const Hero2DActionStage: React.FC<Hero2DActionStageProps> = ({
       window.removeEventListener('resize', resize);
     };
   }, [shotId, characterId, colorway, customColors, hatId, scarfId, outfitId]);
+
+  if (shotId !== 'comic_2d') {
+    return null;
+  }
 
   return (
     <canvas

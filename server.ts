@@ -300,9 +300,9 @@ const BOT_CONFIGS: {
   scarf: string;
   outfit: string;
 }[] = [
-  { name: 'Kitsune Mira', characterId: 'frost_fox', colorway: 'glacier_mint', hat: 'hat_beanie', scarf: 'scarf_aurora', outfit: 'outfit_parka' },
-  { name: 'Mech Taro', characterId: 'mecha_bot', colorway: 'sunset_ember', hat: 'hat_visor', scarf: 'scarf_crimson', outfit: 'outfit_cyber' },
-  { name: 'Emperor Pip', characterId: 'cryo_penguin', colorway: 'aurora_violet', hat: 'hat_crown', scarf: 'scarf_lofi', outfit: 'outfit_jersey' },
+  { name: 'Street Bucket Yeti', characterId: 'street_yeti', colorway: 'classic_lofi', hat: 'hat_bucket', scarf: 'scarf_none', outfit: 'outfit_hoodie' },
+  { name: 'Cryo-Mech Yeti', characterId: 'mecha_bot', colorway: 'midnight_cyan', hat: 'hat_none', scarf: 'scarf_none', outfit: 'outfit_cyber' },
+  { name: 'Emerald Mint Yeti', characterId: 'mint_yeti', colorway: 'glacier_mint', hat: 'hat_goggles', scarf: 'scarf_aurora', outfit: 'outfit_parka' },
 ];
 
 function spawnPickup(idPrefix: string, mapId: MapId): TunnelPickupSnapshot {

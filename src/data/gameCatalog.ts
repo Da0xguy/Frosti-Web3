@@ -102,73 +102,94 @@ export function getGameModeSpec(id?: GameModeId): GameModeSpec {
 export const PLAYABLE_CHARACTERS: PlayableCharacterSpec[] = [
   {
     id: 'lofi_yeti',
-    name: 'Lofi Yeti',
-    title: 'Himalayan Guardian',
-    species: 'Arctic Yeti',
+    name: 'Lofi the Yeti',
+    title: '@lofitheyeti · Main Hero',
+    species: 'Classic Frost Yeti',
     description:
-      'Iconic shaggy snow guardian with layered frosted fur, big snow-ready strides, and full outfit & colorway customization.',
-    defaultHat: 'hat_goggles',
-    defaultScarf: 'scarf_lofi',
+      'The iconic chill guardian: jagged Arctic white shaggy fur, frost-blue wide smirk, bare 4-toed Yeti feet, and cobalt LOFI Sui-drop jacket.',
+    defaultHat: 'hat_none',
+    defaultScarf: 'scarf_none',
     defaultOutfit: 'outfit_hoodie',
     defaultColorway: 'classic_lofi',
     accentHex: '#38bdf8',
   },
   {
-    id: 'frost_fox',
-    name: 'Kitsune Frost',
-    title: 'Alpine Striker',
-    species: 'Arctic Fox',
+    id: 'glacier_ronin',
+    name: 'Dojo Yeti',
+    title: 'Headband & Sash',
+    species: 'Shadow Arcade Yeti',
     description:
-      'Swift twin-eared polar fox with a sweeping snow-tipped tail, razor reflexes, and sleek tailored winter streetwear.',
-    defaultHat: 'hat_beanie',
-    defaultScarf: 'scarf_aurora',
-    defaultOutfit: 'outfit_parka',
-    defaultColorway: 'aurora_violet',
-    accentHex: '#c084fc',
+      'Deep-midnight shaggy Yeti wearing a knotted crimson headband with fluttering tails and diagonal dojo chest sash.',
+    defaultHat: 'hat_headband',
+    defaultScarf: 'scarf_none',
+    defaultOutfit: 'outfit_none',
+    defaultColorway: 'obsidian_stealth',
+    accentHex: '#fb7185',
   },
   {
-    id: 'cryo_penguin',
-    name: 'Emperor Pip',
-    title: 'Glacier Racer',
-    species: 'Cryo Penguin',
+    id: 'street_yeti',
+    name: 'Street Bucket Yeti',
+    title: 'Shades & Bucket Hat',
+    species: 'Sui Arcade Yeti',
     description:
-      'Dapper alpine penguin with a gilded crest, sculpted orange beak, paddle flippers, and Grand Prix track energy.',
-    defaultHat: 'hat_goggles',
-    defaultScarf: 'scarf_crimson',
+      'Chill cream-coat Yeti rocking the classic wide-brim brown fisherman bucket hat, rectangular black shades, and frost blue toes.',
+    defaultHat: 'hat_bucket',
+    defaultScarf: 'scarf_none',
+    defaultOutfit: 'outfit_hoodie',
+    defaultColorway: 'classic_lofi',
+    accentHex: '#f59e0b',
+  },
+  {
+    id: 'neon_yeti',
+    name: 'Neon Arcade Yeti',
+    title: 'Headphones & Pink Fur',
+    species: 'Synth Cabinet Yeti',
+    description:
+      'Electric pink shaggy Yeti straight from the arcade cabinets, equipped with glowing ear-cup headphones and chill smirk.',
+    defaultHat: 'hat_none',
+    defaultScarf: 'scarf_none',
     defaultOutfit: 'outfit_jersey',
+    defaultColorway: 'sakura_frost',
+    accentHex: '#f472b6',
+  },
+  {
+    id: 'mecha_bot',
+    name: 'Cryo-Mech Yeti',
+    title: 'CRT Visor Cyborg',
+    species: 'Cybernetic Yeti',
+    description:
+      'Shaggy silver-slate Yeti fitted with a sleek CRT arcade visor displaying glowing cyan eyes (|  |) and titanium exo-armor.',
+    defaultHat: 'hat_none',
+    defaultScarf: 'scarf_none',
+    defaultOutfit: 'outfit_cyber',
     defaultColorway: 'midnight_cyan',
     accentHex: '#22d3ee',
   },
   {
-    id: 'mecha_bot',
-    name: 'Cryo-Mech BMO',
-    title: 'Orbital Sentinel',
-    species: 'Arctic Droid',
+    id: 'mint_yeti',
+    name: 'Emerald Mint Yeti',
+    title: 'Wellkeeper Scout',
+    species: 'Glacier Emerald Yeti',
     description:
-      'Armored zero-g robotics unit built with an expressive LED visor screen, dorsal thrusters, and modular exo-plating.',
-    defaultHat: 'hat_visor',
-    defaultScarf: 'scarf_obsidian',
-    defaultOutfit: 'outfit_cyber',
-    defaultColorway: 'toxic_neon',
-    accentHex: '#34d399',
-  },
-  {
-    id: 'glacier_ronin',
-    name: 'Shadow Ronin',
-    title: 'Frost Blade',
-    species: 'Arctic Shinobi',
-    description:
-      'Masked blizzard blade-runner sporting a windswept headband ribbon, glowing stealth optics, and tactical coats.',
-    defaultHat: 'hat_ushanka',
-    defaultScarf: 'scarf_crimson',
-    defaultOutfit: 'outfit_astronaut',
-    defaultColorway: 'crimson_blaze',
-    accentHex: '#fb7185',
+      'Vibrant glacier-mint shaggy Yeti crowned with frost goggles, turquoise shadow fur, and alpine expedition coat.',
+    defaultHat: 'hat_goggles',
+    defaultScarf: 'scarf_aurora',
+    defaultOutfit: 'outfit_parka',
+    defaultColorway: 'glacier_mint',
+    accentHex: '#10b981',
   },
 ];
 
+export function resolveCharacterId(id?: CharacterId): CharacterId {
+  if (id === 'frost_fox' || id === 'sui_walrus') return 'street_yeti';
+  if (id === 'cryo_penguin' || id === 'sui_axolotl' || id === 'sui_blob') return 'mint_yeti';
+  if (id === 'sui_spark') return 'neon_yeti';
+  return id || 'lofi_yeti';
+}
+
 export function getCharacterSpec(id?: CharacterId): PlayableCharacterSpec {
-  return PLAYABLE_CHARACTERS.find((c) => c.id === id) || PLAYABLE_CHARACTERS[0];
+  const resolved = resolveCharacterId(id);
+  return PLAYABLE_CHARACTERS.find((c) => c.id === resolved) || PLAYABLE_CHARACTERS[0];
 }
 
 export const YETI_COLORWAYS: YetiColorway[] = [

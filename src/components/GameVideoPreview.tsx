@@ -215,19 +215,19 @@ class Shared3DPreviewManager {
         isPlayer: true,
       });
       const rivalKartA: YetiKartRigParts = buildYetiKartRig({
-        characterId: 'frost_fox',
-        colorwayId: 'sunset_ember',
-        hatId: 'hat_crown',
-        scarfId: 'scarf_crimson',
-        outfitId: 'outfit_jersey',
+        characterId: 'street_yeti',
+        colorwayId: 'classic_lofi',
+        hatId: 'hat_bucket',
+        scarfId: 'scarf_none',
+        outfitId: 'outfit_hoodie',
         isPlayer: false,
       });
       const rivalKartB: YetiKartRigParts = buildYetiKartRig({
-        characterId: 'mecha_bot',
-        colorwayId: 'glacier_mint',
-        hatId: 'hat_visor',
-        scarfId: 'scarf_aurora',
-        outfitId: 'outfit_cyber',
+        characterId: 'neon_yeti',
+        colorwayId: 'sakura_frost',
+        hatId: 'hat_none',
+        scarfId: 'scarf_none',
+        outfitId: 'outfit_jersey',
         isPlayer: false,
       });
       scene.add(playerKart.root, rivalKartA.root, rivalKartB.root);
@@ -394,8 +394,8 @@ class Shared3DPreviewManager {
       scene.add(heroRig.root);
 
       const rivals = [
-        { rig: buildYetiRig({ characterId: 'frost_fox', colorwayId: 'glacier_mint', hatId: 'hat_goggles', scarfId: 'scarf_aurora', outfitId: 'outfit_parka', isPlayer: false }), radius: 6.2, speed: 0.72, phase: 0.4 },
-        { rig: buildYetiRig({ characterId: 'cryo_penguin', colorwayId: 'aurora_violet', hatId: 'hat_crown', scarfId: 'scarf_lofi', outfitId: 'outfit_astronaut', isPlayer: false }), radius: 7.4, speed: 0.58, phase: 2.9 },
+        { rig: buildYetiRig({ characterId: 'street_yeti', colorwayId: 'classic_lofi', hatId: 'hat_bucket', scarfId: 'scarf_none', outfitId: 'outfit_hoodie', isPlayer: false }), radius: 6.2, speed: 0.72, phase: 0.4 },
+        { rig: buildYetiRig({ characterId: 'mint_yeti', colorwayId: 'glacier_mint', hatId: 'hat_goggles', scarfId: 'scarf_aurora', outfitId: 'outfit_parka', isPlayer: false }), radius: 7.4, speed: 0.58, phase: 2.9 },
       ];
       rivals.forEach((rv) => scene.add(rv.rig.root));
 

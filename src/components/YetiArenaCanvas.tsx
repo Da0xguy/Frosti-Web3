@@ -862,7 +862,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       });
     });
 
-    const rivalSpecies: CharacterId[] = ['glacier_ronin', 'frost_fox', 'mecha_bot', 'cryo_penguin'];
+    const rivalSpecies: CharacterId[] = ['glacier_ronin', 'street_yeti', 'mecha_bot', 'neon_yeti'];
     const rivalTotal = waveNum >= 2 ? Math.min(3, 1 + Math.floor(waveNum / 2)) : 1;
     for (let r = 0; r < rivalTotal; r++) {
       const perch = gallery.rivalPoints[r % gallery.rivalPoints.length];
@@ -1191,40 +1191,40 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             rowBack: 22,
           },
           {
-            id: 'kart_mira',
-            name: 'Mira Fox',
+            id: 'kart_bucket',
+            name: 'Street Bucket Yeti',
             isBot: true,
-            characterId: 'frost_fox',
+            characterId: 'street_yeti',
             colorway: colorwayRef.current === 'glacier_mint' ? 'midnight_cyan' : 'glacier_mint',
-            hat: 'hat_beanie',
-            scarf: 'scarf_aurora',
-            outfit: 'outfit_jersey',
+            hat: 'hat_bucket',
+            scarf: 'scarf_none',
+            outfit: 'outfit_hoodie',
             bias: 0.99,
             lane: 26,
             rowBack: 22,
           },
           {
-            id: 'kart_taro',
-            name: 'Taro Mech',
+            id: 'kart_neon',
+            name: 'Neon Yeti',
             isBot: true,
-            characterId: 'mecha_bot',
+            characterId: 'neon_yeti',
             colorway: colorwayRef.current === 'sunset_ember' ? 'golden_frost' : 'sunset_ember',
-            hat: 'hat_visor',
-            scarf: 'scarf_crimson',
-            outfit: 'outfit_cyber',
+            hat: 'hat_none',
+            scarf: 'scarf_none',
+            outfit: 'outfit_jersey',
             bias: 0.95,
             lane: -26,
             rowBack: 64,
           },
           {
-            id: 'kart_pip',
-            name: 'Pip Penguin',
+            id: 'kart_mint',
+            name: 'Emerald Mint Yeti',
             isBot: true,
-            characterId: 'cryo_penguin',
+            characterId: 'mint_yeti',
             colorway: colorwayRef.current === 'aurora_violet' ? 'classic_lofi' : 'aurora_violet',
-            hat: 'hat_crown',
-            scarf: 'scarf_lofi',
-            outfit: 'outfit_astronaut',
+            hat: 'hat_goggles',
+            scarf: 'scarf_aurora',
+            outfit: 'outfit_parka',
             bias: 0.91,
             lane: 26,
             rowBack: 64,
@@ -1379,10 +1379,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           offX: number;
           offY: number;
         }[] = [
-          { id: 'ally_mira', name: 'Mira Fox', characterId: 'frost_fox', hat: 'hat_beanie', scarf: 'scarf_aurora', outfit: 'outfit_parka', colorway: 'glacier_mint', offX: -54, offY: 68 },
-          { id: 'ally_taro', name: 'Taro Ronin', characterId: 'glacier_ronin', hat: 'hat_visor', scarf: 'scarf_crimson', outfit: 'outfit_cyber', colorway: 'sunset_ember', offX: 54, offY: 68 },
-          { id: 'ally_pip', name: 'Pip Penguin', characterId: 'cryo_penguin', hat: 'hat_crown', scarf: 'scarf_lofi', outfit: 'outfit_jersey', colorway: 'aurora_violet', offX: -62, offY: 132 },
-          { id: 'ally_kael', name: 'Kael Mech', characterId: 'mecha_bot', hat: 'hat_goggles', scarf: 'scarf_obsidian', outfit: 'outfit_astronaut', colorway: 'golden_frost', offX: 62, offY: 132 },
+          { id: 'ally_bucket', name: 'Street Bucket Yeti', characterId: 'street_yeti', hat: 'hat_bucket', scarf: 'scarf_none', outfit: 'outfit_hoodie', colorway: 'classic_lofi', offX: -54, offY: 68 },
+          { id: 'ally_dojo', name: 'Dojo Yeti', characterId: 'glacier_ronin', hat: 'hat_headband', scarf: 'scarf_none', outfit: 'outfit_none', colorway: 'obsidian_stealth', offX: 54, offY: 68 },
+          { id: 'ally_mint', name: 'Emerald Mint Yeti', characterId: 'mint_yeti', hat: 'hat_goggles', scarf: 'scarf_aurora', outfit: 'outfit_parka', colorway: 'glacier_mint', offX: -62, offY: 132 },
+          { id: 'ally_neon', name: 'Neon Arcade Yeti', characterId: 'neon_yeti', hat: 'hat_none', scarf: 'scarf_none', outfit: 'outfit_jersey', colorway: 'sakura_frost', offX: 62, offY: 132 },
         ];
 
         const allies: LocalYeti[] = allySpecs.map((b) => {
@@ -5305,7 +5305,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           if (!sm) {
             if (en.kind === 'yeti_rival' || en.kind === 'boss_yeti') {
               sm = buildYetiRig({
-                characterId: en.characterId || (en.kind === 'boss_yeti' ? 'glacier_ronin' : 'frost_fox'),
+                characterId: en.characterId || (en.kind === 'boss_yeti' ? 'glacier_ronin' : 'street_yeti'),
                 colorwayId: en.colorway,
                 hatId: en.kind === 'boss_yeti' ? 'hat_crown' : 'hat_visor',
                 scarfId: 'scarf_crimson',
