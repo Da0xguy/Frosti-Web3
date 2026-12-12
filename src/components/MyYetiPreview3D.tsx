@@ -26,6 +26,7 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
   const propsRef = useRef({ characterId, colorwayId, customColors, hatId, scarfId, outfitId });
   const dirtyRef = useRef(true);
   const [previewEmote, setPreviewEmote] = useState<YetiEmoteKind>('none');
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
   const emoteRef = useRef<YetiEmoteKind>('none');
 
   useEffect(() => {
@@ -62,6 +63,7 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
         powerPreference: 'high-performance',
       });
     } catch {
+      setWebglUnavailable(true);
       return;
     }
 
@@ -77,6 +79,16 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
     renderer.domElement.style.height = '100%';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglUnavailable(true);
+    };
+    const onContextRestored = () => {
+      setWebglUnavailable(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#09192e');
@@ -180,16 +192,26 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
     const clock = new THREE.Clock();
 
     function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const gl = renderer.getContext() as Partial<WebGL2RenderingContext> | null;
+      if (
+        !gl ||
+        typeof gl.fenceSync !== 'function' ||
+        typeof gl.getSyncParameter !== 'function' ||
+        typeof gl.deleteSync !== 'function' ||
+        gl.SYNC_GPU_COMMANDS_COMPLETE === undefined
+      ) {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
+      gl.flush?.();
       const poll = () => {
         if (disposed) return;
-        const st = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        const st = sync && gl.getSyncParameter!(sync, gl.SYNC_STATUS!);
         if (st === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
         } else {
-          if (sync) gl.deleteSync(sync);
+          if (sync) gl.deleteSync!(sync);
           frameId = window.setTimeout(cb, 80);
         }
       };
@@ -241,9 +263,18 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       renderer.domElement.removeEventListener('pointerdown', onDown);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('resize', onResize);
+      scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = mesh.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else if (mat) mat.dispose();
+      });
       envTex.dispose();
       renderer.dispose();
     };
@@ -253,7 +284,16 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
 
   return (
     <div className="relative h-64 w-full overflow-hidden rounded-xl border border-slate-800 bg-[#09192e]">
-      <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+      {webglUnavailable ? (
+        <img
+          src="/src/assets/images/frost_arena_banner_1794874871724.jpg"
+          alt={`${charSpec.name} preview`}
+          referrerPolicy="no-referrer"
+          className="h-full w-full object-cover opacity-80"
+        />
+      ) : (
+        <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+      )}
       <div className="pointer-events-none absolute top-2.5 left-2.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] font-semibold text-sky-300">
         {charSpec.name} · {charSpec.species}
       </div>

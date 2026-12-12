@@ -49,6 +49,7 @@ interface Preview3DSubscriber {
   mapId: MapId;
   canvas: HTMLCanvasElement;
   visible: boolean;
+  onUnavailable?: () => void;
 }
 
 interface Preview3DSceneRig {
@@ -77,18 +78,41 @@ class Shared3DPreviewManager {
   private hatId = 'hat_goggles';
   private scarfId = 'scarf_lofi';
 
+  private disposeScenes() {
+    for (const rig of this.scenes.values()) {
+      rig.scene.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+        const mat = mesh.material;
+        if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+        else if (mat) mat.dispose();
+      });
+    }
+    this.scenes.clear();
+  }
+
+  private notifyUnavailable() {
+    for (const sub of this.subscribers) {
+      sub.onUnavailable?.();
+    }
+  }
+
   setCustomization(colorway: YetiColorId, hatId: string, scarfId: string) {
     if (this.colorway === colorway && this.hatId === hatId && this.scarfId === scarfId) return;
     this.colorway = colorway;
     this.hatId = hatId;
     this.scarfId = scarfId;
     // Rebuild scenes with updated mascot appearance on next draw
-    this.scenes.clear();
+    this.disposeScenes();
   }
 
   subscribe(sub: Preview3DSubscriber): () => void {
     this.subscribers.add(sub);
-    this.ensureLoop();
+    if (this.failed) {
+      sub.onUnavailable?.();
+    } else {
+      this.ensureLoop();
+    }
     return () => {
       this.subscribers.delete(sub);
       if (this.subscribers.size === 0) {
@@ -142,12 +166,14 @@ class Shared3DPreviewManager {
         e.preventDefault();
         this.failed = true;
         this.stopLoop();
+        this.notifyUnavailable();
       });
 
       this.renderer = r;
       return true;
     } catch {
       this.failed = true;
+      this.notifyUnavailable();
       return false;
     }
   }
@@ -512,7 +538,10 @@ class Shared3DPreviewManager {
 
   private ensureLoop() {
     if (this.rafId || this.timeoutId || this.subscribers.size === 0 || this.failed) return;
-    if (!this.initRenderer()) return;
+    if (!this.initRenderer()) {
+      this.notifyUnavailable();
+      return;
+    }
     this.startMs = performance.now();
     this.lastTickMs = this.startMs;
 
@@ -556,7 +585,7 @@ class Shared3DPreviewManager {
     clearTimeout(this.timeoutId);
     this.rafId = 0;
     this.timeoutId = 0;
-    this.scenes.clear();
+    this.disposeScenes();
     if (this.envTex) {
       this.envTex.dispose();
       this.envTex = null;
@@ -1239,15 +1268,31 @@ export const GameVideoPreview: React.FC<GameVideoPreviewProps> = ({
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const targetW = Math.max(320, Math.round((rect.width || 480) * dpr));
-      const targetH = Math.max(180, Math.round((rect.height || 270) * dpr));
+      const cw = Math.max(1, Math.round(rect.width || 480));
+      const ch = Math.max(1, Math.round(rect.height || 270));
+      const dpr = Math.min(window.devicePixelRatio || 1, cw < 640 ? 1.75 : 2);
+      const targetW = Math.max(1, Math.round(cw * dpr));
+      const targetH = Math.max(1, Math.round(ch * dpr));
       if (canvas.width !== targetW || canvas.height !== targetH) {
         canvas.width = targetW;
         canvas.height = targetH;
       }
     };
+    let subRef: Preview3DSubscriber | null = null;
+    let rafId = 0;
+    let resizeRaf = 0;
+    let disposed = false;
+
+    const scheduleResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        if (!disposed) resize();
+      });
+    };
     resize();
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
+    ro?.observe(canvas);
 
     let isVisible = true;
     const observer =
@@ -1262,10 +1307,6 @@ export const GameVideoPreview: React.FC<GameVideoPreviewProps> = ({
         : null;
     observer?.observe(canvas);
 
-    let subRef: Preview3DSubscriber | null = null;
-    let rafId = 0;
-    let disposed = false;
-
     if (!is2D) {
       shared3DManager.setCustomization(colorway, hatId, scarfId);
       subRef = {
@@ -1273,18 +1314,18 @@ export const GameVideoPreview: React.FC<GameVideoPreviewProps> = ({
         mapId,
         canvas,
         visible: isVisible,
+        onUnavailable: () => setFallback3D(true),
       };
       const unsub = shared3DManager.subscribe(subRef);
-      if (shared3DManager.isUnavailable()) {
-        setFallback3D(true);
-      }
 
-      window.addEventListener('resize', resize);
+      window.addEventListener('resize', scheduleResize);
       return () => {
         disposed = true;
+        ro?.disconnect();
         observer?.disconnect();
+        cancelAnimationFrame(resizeRaf);
         unsub();
-        window.removeEventListener('resize', resize);
+        window.removeEventListener('resize', scheduleResize);
       };
     }
 
@@ -1311,12 +1352,14 @@ export const GameVideoPreview: React.FC<GameVideoPreviewProps> = ({
     };
 
     rafId = requestAnimationFrame(tick2D);
-    window.addEventListener('resize', resize);
+    window.addEventListener('resize', scheduleResize);
     return () => {
       disposed = true;
+      ro?.disconnect();
       observer?.disconnect();
+      cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', scheduleResize);
     };
   }, [mode, mapId, is2D, colorway, hatId, scarfId]);
 

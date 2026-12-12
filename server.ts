@@ -438,6 +438,40 @@ function stepRaceRoom(room: TunnelRoom, dt: number): void {
   const wps = getRaceTrackWaypoints(room.mapId);
   const mapSpec = getMapSpec(room.mapId);
 
+  if (room.timeLeft <= 0) {
+    room.timeLeft = 180;
+    const raceStart = wps[0];
+    const raceNext = wps[1];
+    const raceAngle = raceStart && raceNext
+      ? Math.atan2(raceNext.y - raceStart.y, raceNext.x - raceStart.x)
+      : 0;
+    let idx = 0;
+    for (const p of room.players.values()) {
+      p.x = raceStart ? raceStart.x - Math.cos(raceAngle) * (24 + idx * 42) : ARENA_CENTER_X;
+      p.y = raceStart ? raceStart.y - Math.sin(raceAngle) * (24 + idx * 42) : ARENA_CENTER_Y;
+      p.vx = 0;
+      p.vy = 0;
+      p.angle = raceAngle;
+      p.speed = 0;
+      p.hp = 100;
+      p.maxHp = 100;
+      p.lap = 1;
+      p.nextWp = 1;
+      p.nextCheckpoint = 1;
+      p.checkpointsCleared = 0;
+      p.totalProgress = 0;
+      p.nitro = 100;
+      p.boostUntilRace = 0;
+      p.finished = false;
+      p.finishTime = 0;
+      p.score = 0;
+      p.dropsCollected = 0;
+      p.gemsCollected = 0;
+      idx += 1;
+    }
+    return;
+  }
+
   for (const p of room.players.values()) {
     if (p.finished) continue;
     let throttle = p.isBot ? 1 : p.inputY;
@@ -1123,7 +1157,7 @@ async function startServer() {
   });
 
   app.post('/api/well/ritual', (req, res) => {
-    const { kind } = req.body as { kind?: 'wave' | 'dance' };
+    const { kind } = (req.body || {}) as { kind?: 'wave' | 'dance' };
     const bonusDrops = kind === 'dance' ? 30 : 25;
     const permDrops = kind === 'dance' ? 4 : 3;
     const wellImpact = triggerServerWellBlessing(15000, bonusDrops, permDrops);
@@ -1140,7 +1174,7 @@ async function startServer() {
 
   app.post('/api/yeti/mint', (req, res) => {
     const { ownerAddress, yetiName, authMethod, colorway, characterId, customColors, outfit } =
-      req.body as {
+      (req.body || {}) as {
         ownerAddress?: string;
         yetiName?: string;
         authMethod?: YetiObject['authMethod'];
@@ -1227,9 +1261,9 @@ async function startServer() {
       customColors,
       blockchain,
       questId,
-    } = req.body as {
-      ownerAddress: string;
-      action:
+    } = (req.body || {}) as {
+      ownerAddress?: string;
+      action?:
         | 'evolve'
         | 'unlock_cosmetic'
         | 'equip_cosmetic'
@@ -1247,6 +1281,10 @@ async function startServer() {
       blockchain?: Partial<BlockchainSyncState>;
       questId?: string;
     };
+
+    if (!ownerAddress || typeof ownerAddress !== 'string') {
+      return res.status(400).json({ error: 'ownerAddress is required' });
+    }
 
     const rawYeti = state.yetis[ownerAddress];
     if (!rawYeti) {
@@ -1387,7 +1425,7 @@ async function startServer() {
       characterId,
       walrusBlobId,
       txDigest,
-    } = req.body as {
+    } = (req.body || {}) as {
       ownerAddress?: string;
       playerName?: string;
       score: number;

@@ -522,6 +522,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   const [playMode, setPlayMode] = useState<PlayMode>('solo');
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isTheaterFullscreen, setIsTheaterFullscreen] = useState(false);
+  const activeFullscreen = isFullscreen || isTheaterFullscreen;
   const [tunnelConnected, setTunnelConnected] = useState(false);
   const [tunnelPlayersCount, setTunnelPlayersCount] = useState(1);
   const [summary, setSummary] = useState<RunSummary | null>(null);
@@ -1592,8 +1594,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 totalProgress: p.totalProgress || 0,
                 score: p.score,
                 colorway: p.colorway,
+                characterId: p.characterId,
                 hat: p.hat,
                 scarf: p.scarf,
+                outfit: p.outfit,
                 finished: p.finished || false,
                 finishTime: p.finishTime || 0,
                 dropsCollected: p.dropsCollected || 0,
@@ -2527,9 +2531,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       gameStateRef.current = 'PLAYING';
       const viewport = viewportRef.current;
       if (viewport && document.fullscreenEnabled && !document.fullscreenElement) {
-        void viewport.requestFullscreen().catch(() => {
-          flashBanner('Fullscreen unavailable — continuing in windowed mode');
-        });
+        void viewport.requestFullscreen().catch(() => {});
       }
       if (gm === 'car_racing') {
         flashBanner('Beach Buggy Circuit! Clear Checkpoints 1–4 & Grab Orbs');
@@ -2544,33 +2546,57 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
   const toggleFullscreen = useCallback(() => {
     const viewport = viewportRef.current;
-    if (!viewport || !document.fullscreenEnabled) return;
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
-    } else {
-      void viewport.requestFullscreen().catch(() => {
-        flashBanner('Fullscreen unavailable in this browser window');
-      });
+      setIsTheaterFullscreen(false);
+      return;
     }
-  }, [flashBanner]);
+    if (isTheaterFullscreen) {
+      setIsTheaterFullscreen(false);
+      return;
+    }
+    if (viewport && document.fullscreenEnabled) {
+      void viewport.requestFullscreen().catch(() => {
+        setIsTheaterFullscreen(true);
+      });
+    } else {
+      setIsTheaterFullscreen(true);
+    }
+  }, [isTheaterFullscreen]);
 
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const fs = Boolean(document.fullscreenElement);
+      setIsFullscreen(fs);
+      if (fs) setIsTheaterFullscreen(false);
     };
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const clearArenaInputs = useCallback(() => {
+    keysRef.current = {};
+    pointerDownRef.current = false;
+    touchDirRef.current = { dx: 0, dy: 0 };
+  }, []);
+
+  useEffect(() => {
+    if (gameState !== 'PLAYING') {
+      clearArenaInputs();
+    }
+  }, [gameState, clearArenaInputs]);
+
   const openGameMapLauncher = useCallback((step: LauncherStep = 'choose_game') => {
     disconnectTunnel();
+    clearArenaInputs();
+    setIsTheaterFullscreen(false);
     if (document.fullscreenElement) {
       void document.exitFullscreen().catch(() => {});
     }
     setLauncherStep(step);
     setGameState('TITLE_MENU');
     gameStateRef.current = 'TITLE_MENU';
-  }, [disconnectTunnel]);
+  }, [clearArenaInputs, disconnectTunnel]);
 
   // Keyboard Listeners
   useEffect(() => {
@@ -2603,13 +2629,21 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       keysRef.current[e.key.toLowerCase()] = false;
     };
 
+    const onVis = () => {
+      if (document.hidden) clearArenaInputs();
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearArenaInputs);
+    document.addEventListener('visibilitychange', onVis);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearArenaInputs);
+      document.removeEventListener('visibilitychange', onVis);
     };
-  }, [triggerDashOrSpecial, triggerEmote, triggerMelee, triggerThrowOrFire]);
+  }, [clearArenaInputs, triggerDashOrSpecial, triggerEmote, triggerMelee, triggerThrowOrFire]);
 
   // Send Tunnel inputs at 20Hz
   useEffect(() => {
@@ -3024,6 +3058,22 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         snowballMat.emissive.set('#2dd4bf');
         bRingMat.color.set('#2dd4bf');
         bBeamMat.color.set('#a855f7');
+      } else if (mId === 'orbital_rift') {
+        crateMat.color.set('#312e81');
+        crateMat.emissive.set('#6366f1');
+        crateMat.emissiveIntensity = 0.34;
+        crateTrimMat.color.set('#a855f7');
+        pillarMat.color.set('#4338ca');
+        pillarMat.emissive.set('#818cf8');
+        pillarMat.emissiveIntensity = 0.42;
+        barrelMat.color.set('#1e1b4b');
+        barrelMat.emissive.set('#6366f1');
+        barrelGlowMat.color.set('#c084fc');
+        barrelGlowMat.emissive.set('#a855f7');
+        snowballMat.color.set('#e0e7ff');
+        snowballMat.emissive.set('#818cf8');
+        bRingMat.color.set('#818cf8');
+        bBeamMat.color.set('#c084fc');
       } else {
         crateMat.color.set('#bae6fd');
         crateMat.emissive.set('#0284c7');
@@ -3091,25 +3141,49 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
     renderer.domElement.addEventListener('pointermove', onCanvasPointerMove);
     renderer.domElement.addEventListener('pointerdown', onCanvasPointerDown);
+    renderer.domElement.addEventListener('pointercancel', onCanvasPointerUp);
     window.addEventListener('pointerup', onCanvasPointerUp);
+    window.addEventListener('pointercancel', onCanvasPointerUp);
+    window.addEventListener('blur', onCanvasPointerUp);
+
+    let frameId = 0;
+    let resizeRaf = 0;
+    let disposed = false;
 
     const onResize = () => {
-      if (!container) return;
+      if (!container || disposed) return;
       const cw = container.clientWidth || 960;
       const ch = container.clientHeight || 540;
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
-      renderer.setSize(cw, ch);
+      renderer.setSize(cw, ch, false);
     };
-    window.addEventListener('resize', onResize);
+    const scheduleResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        onResize();
+      });
+    };
+    window.addEventListener('resize', scheduleResize);
+    const resizeObserver =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
+    resizeObserver?.observe(container);
 
-    let frameId = 0;
-    let disposed = false;
     const clock = new THREE.Clock();
     let hudSyncAccum = 0;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (
+        typeof gl.fenceSync !== 'function' ||
+        typeof gl.getSyncParameter !== 'function' ||
+        typeof gl.deleteSync !== 'function' ||
+        gl.SYNC_GPU_COMMANDS_COMPLETE === undefined
+      ) {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
@@ -5821,12 +5895,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
     return () => {
       disposed = true;
+      cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', scheduleResize);
+      resizeObserver?.disconnect();
       renderer.domElement.removeEventListener('pointermove', onCanvasPointerMove);
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
+      renderer.domElement.removeEventListener('pointercancel', onCanvasPointerUp);
       window.removeEventListener('pointerup', onCanvasPointerUp);
+      window.removeEventListener('pointercancel', onCanvasPointerUp);
+      window.removeEventListener('blur', onCanvasPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       crateBoxGeo.dispose();
@@ -5923,11 +6002,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   };
 
   const handleExitToLanding = useCallback(async () => {
+    clearArenaInputs();
+    setIsTheaterFullscreen(false);
     if (document.fullscreenElement) {
       await document.exitFullscreen().catch(() => {});
     }
     onReturnHome();
-  }, [onReturnHome]);
+  }, [clearArenaInputs, onReturnHome]);
 
   useEffect(() => {
     if (autoLaunchMode === 'tunnel') {
@@ -5947,11 +6028,23 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   const activeGame = getGameModeSpec(selectedGameMode);
 
   return (
-    <div className="space-y-3">
+    <div
+      className={
+        isTheaterFullscreen
+          ? 'fixed inset-0 z-50 flex flex-col justify-between gap-2 bg-[#040B16] p-2 sm:p-3 overflow-hidden'
+          : 'space-y-3'
+      }
+    >
       {/* Main 3D WebGL Game Viewport */}
       <div
         ref={viewportRef}
-        className="relative overflow-hidden rounded-2xl border-2 border-sky-400/30 bg-[#050E1C] shadow-[0_24px_60px_rgba(2,8,20,0.75)] aspect-[16/9]"
+        className={`relative overflow-hidden rounded-2xl border-2 border-sky-400/30 bg-[#050E1C] shadow-[0_24px_60px_rgba(2,8,20,0.75)] ${
+          isTheaterFullscreen
+            ? 'flex-1 min-h-0'
+            : gameState === 'TITLE_MENU'
+            ? 'min-h-[480px] sm:min-h-0 sm:aspect-[16/9]'
+            : 'aspect-[16/9]'
+        }`}
       >
         <div ref={mountRef} className="w-full h-full cursor-crosshair select-none touch-none" />
 
@@ -5959,7 +6052,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         {gameState === 'PLAYING' && (
           <>
             {/* Top-Left: Life Bar + Nitro/Ability + Power-Ups + Mission Pips */}
-            <div className="pointer-events-none absolute left-3 top-3 z-20 flex flex-col gap-1.5 arcade-hud px-3 py-2.5 min-w-[218px]">
+            <div className="pointer-events-none absolute left-2 top-2 sm:left-3 sm:top-3 z-20 flex flex-col gap-1.5 arcade-hud px-2.5 py-2 sm:px-3 sm:py-2.5 min-w-[165px] sm:min-w-[218px] origin-top-left scale-90 sm:scale-100">
               <div className="flex items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-wider text-slate-100">
                 <span className="inline-flex items-center gap-1.5">
                   <Heart className="h-3.5 w-3.5 text-rose-400 fill-rose-400" />
@@ -6150,14 +6243,15 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             </div>
 
             {/* Top-Right: Arcade Quick Controls */}
-            <div className="absolute right-3 top-3 z-20 flex items-center gap-1.5">
+            <div className="absolute right-2 top-2 sm:right-3 sm:top-3 z-20 flex items-center gap-1 sm:gap-1.5">
               <button
                 type="button"
                 onClick={handleExitToLanding}
-                className="arcade-hud inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label="Return Home"
+                className="arcade-hud inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Home className="h-3.5 w-3.5 text-sky-400" />
-                Home
+                <span className="hidden sm:inline">Home</span>
               </button>
 
               <button
@@ -6166,10 +6260,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   if (playMode === 'solo') setGameState('PAUSED');
                   else openGameMapLauncher('choose_game');
                 }}
-                className="arcade-hud inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-sky-200 hover:border-sky-300 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                aria-label="Game Menu"
+                className="arcade-hud inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-sky-200 hover:border-sky-300 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Menu className="h-3.5 w-3.5 text-sky-400" />
-                Menu
+                <span className="hidden sm:inline">Menu</span>
               </button>
 
               {playMode === 'solo' && (
@@ -6186,10 +6281,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               <button
                 type="button"
                 onClick={toggleFullscreen}
-                aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+                aria-label={activeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                 className="arcade-hud inline-flex items-center justify-center p-1.5 text-slate-100 hover:border-sky-400 cursor-pointer"
               >
-                {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                {activeFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
               </button>
 
               <button
@@ -6203,17 +6298,19 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             </div>
 
             {/* Bottom-Left: Real-Time Mini-Map Overlay Component */}
-            <ArenaMiniMap
-              gameMode={selectedGameMode}
-              mapId={selectedMapId}
-              layoutSeed={layoutSeed}
-              dots={minimapData.dots}
-              ringRadius={minimapData.ringRadius}
-              playerAngle={minimapData.playerAngle}
-              nextCheckpoint={minimapData.nextCheckpoint}
-              checkpointsCleared={minimapData.checkpointsCleared}
-              totalCheckpoints={hud.totalCheckpoints}
-            />
+            <div className={activeFullscreen ? 'block' : 'hidden sm:block'}>
+              <ArenaMiniMap
+                gameMode={selectedGameMode}
+                mapId={selectedMapId}
+                layoutSeed={layoutSeed}
+                dots={minimapData.dots}
+                ringRadius={minimapData.ringRadius}
+                playerAngle={minimapData.playerAngle}
+                nextCheckpoint={minimapData.nextCheckpoint}
+                checkpointsCleared={minimapData.checkpointsCleared}
+                totalCheckpoints={hud.totalCheckpoints}
+              />
+            </div>
           </>
         )}
 
@@ -6293,10 +6390,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   <button
                     type="button"
                     onClick={toggleFullscreen}
-                    aria-label={isFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
+                    aria-label={activeFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
                     className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:border-sky-400 cursor-pointer"
                   >
-                    {isFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                    {activeFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                   </button>
                   {launcherStep === 'choose_map' && (
                     <button
@@ -6568,8 +6665,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   onClick={toggleFullscreen}
                   className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-bold text-slate-200 hover:bg-slate-700 transition-colors cursor-pointer"
                 >
-                  {isFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                  {isFullscreen ? 'Window' : 'Fullscreen'}
+                  {activeFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                  {activeFullscreen ? 'Window' : 'Fullscreen'}
                 </button>
                 <button
                   type="button"
@@ -6610,44 +6707,80 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       {/* Compact Single-Row Arcade Console Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 arcade-hud px-3.5 py-2">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 select-none touch-none">
             <button
               type="button"
               aria-label="Move Left"
-              onPointerDown={() => (touchDirRef.current.dx = -1)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // noop
+                }
+                touchDirRef.current.dx = -1;
+              }}
               onPointerUp={() => (touchDirRef.current.dx = 0)}
-              onPointerLeave={() => (touchDirRef.current.dx = 0)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950"
+              onPointerCancel={() => (touchDirRef.current.dx = 0)}
+              onLostPointerCapture={() => (touchDirRef.current.dx = 0)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
             >
               <ArrowLeft className="h-4 w-4" />
             </button>
             <button
               type="button"
               aria-label="Move Up"
-              onPointerDown={() => (touchDirRef.current.dy = -1)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // noop
+                }
+                touchDirRef.current.dy = -1;
+              }}
               onPointerUp={() => (touchDirRef.current.dy = 0)}
-              onPointerLeave={() => (touchDirRef.current.dy = 0)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950"
+              onPointerCancel={() => (touchDirRef.current.dy = 0)}
+              onLostPointerCapture={() => (touchDirRef.current.dy = 0)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
             >
               <ArrowUp className="h-4 w-4" />
             </button>
             <button
               type="button"
               aria-label="Move Down"
-              onPointerDown={() => (touchDirRef.current.dy = 1)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // noop
+                }
+                touchDirRef.current.dy = 1;
+              }}
               onPointerUp={() => (touchDirRef.current.dy = 0)}
-              onPointerLeave={() => (touchDirRef.current.dy = 0)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950"
+              onPointerCancel={() => (touchDirRef.current.dy = 0)}
+              onLostPointerCapture={() => (touchDirRef.current.dy = 0)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
             >
               <ArrowDown className="h-4 w-4" />
             </button>
             <button
               type="button"
               aria-label="Move Right"
-              onPointerDown={() => (touchDirRef.current.dx = 1)}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // noop
+                }
+                touchDirRef.current.dx = 1;
+              }}
               onPointerUp={() => (touchDirRef.current.dx = 0)}
-              onPointerLeave={() => (touchDirRef.current.dx = 0)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950"
+              onPointerCancel={() => (touchDirRef.current.dx = 0)}
+              onLostPointerCapture={() => (touchDirRef.current.dx = 0)}
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
             >
               <ArrowRight className="h-4 w-4" />
             </button>

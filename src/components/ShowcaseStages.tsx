@@ -48,16 +48,28 @@ export const FeatureShowcaseStage: React.FC<FeatureShowcaseStageProps> = ({
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(480, Math.round((rect.width || 680) * dpr));
-      const h = Math.max(270, Math.round((rect.height || 380) * dpr));
+      const cw = Math.max(1, Math.round(rect.width || 680));
+      const ch = Math.max(1, Math.round(rect.height || 380));
+      const dpr = Math.min(window.devicePixelRatio || 1, cw < 640 ? 1.75 : 2);
+      const w = Math.max(1, Math.round(cw * dpr));
+      const h = Math.max(1, Math.round(ch * dpr));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
       }
     };
+    let resizeRaf = 0;
+    const scheduleResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        if (!disposed) resize();
+      });
+    };
     resize();
-    window.addEventListener('resize', resize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
+    ro?.observe(canvas);
+    window.addEventListener('resize', scheduleResize);
 
     const tick = (now: number) => {
       if (disposed) return;
@@ -68,39 +80,39 @@ export const FeatureShowcaseStage: React.FC<FeatureShowcaseStageProps> = ({
         const H = 450;
         ctx.save();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const s = Math.max(canvas.width / W, canvas.height / H);
+        const s = Math.min(canvas.width / W, canvas.height / H);
         ctx.translate((canvas.width - W * s) * 0.5, (canvas.height - H * s) * 0.5);
         ctx.scale(s, s);
 
-        // Backdrop grid & atmospheric sky
-        const bg = ctx.createLinearGradient(0, 0, 0, H);
+        // Backdrop grid & atmospheric sky (extended so any aspect fits seamlessly)
+        const bg = ctx.createLinearGradient(0, -180, 0, H + 180);
         bg.addColorStop(0, '#050e1c');
         bg.addColorStop(1, '#0c223c');
         ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, W, H);
+        ctx.fillRect(-300, -300, W + 600, H + 600);
 
         ctx.strokeStyle = 'rgba(56, 189, 248, 0.08)';
         ctx.lineWidth = 1;
         const gridShift = (t * 40) % 44;
-        for (let gx = -gridShift; gx < W; gx += 44) {
+        for (let gx = -220 - gridShift; gx < W + 220; gx += 44) {
           ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, H);
+          ctx.moveTo(gx, -220);
+          ctx.lineTo(gx, H + 220);
           ctx.stroke();
         }
-        for (let gy = 0; gy < H; gy += 44) {
+        for (let gy = -220; gy < H + 220; gy += 44) {
           ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(W, gy);
+          ctx.moveTo(-220, gy);
+          ctx.lineTo(W + 220, gy);
           ctx.stroke();
         }
 
         // Arena Floor
         const floorY = 358;
         ctx.fillStyle = '#09192e';
-        ctx.fillRect(0, floorY, W, H - floorY);
+        ctx.fillRect(-300, floorY, W + 600, H - floorY + 300);
         ctx.fillStyle = featureId === 'gun_fu' ? '#f59e0b' : featureId === 'room_escape' ? '#2dd4bf' : '#38bdf8';
-        ctx.fillRect(0, floorY, W, 4);
+        ctx.fillRect(-300, floorY, W + 600, 4);
 
         // Snowflakes
         ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
@@ -531,8 +543,10 @@ export const FeatureShowcaseStage: React.FC<FeatureShowcaseStageProps> = ({
     rafId = requestAnimationFrame(tick);
     return () => {
       disposed = true;
+      ro?.disconnect();
+      cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', scheduleResize);
     };
   }, [featureId, characterId, colorway, customColors, hatId, scarfId, outfitId]);
 
@@ -593,16 +607,28 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(420, Math.round((rect.width || 620) * dpr));
-      const h = Math.max(280, Math.round((rect.height || 400) * dpr));
+      const cw = Math.max(1, Math.round(rect.width || 620));
+      const ch = Math.max(1, Math.round(rect.height || 400));
+      const dpr = Math.min(window.devicePixelRatio || 1, cw < 640 ? 1.75 : 2);
+      const w = Math.max(1, Math.round(cw * dpr));
+      const h = Math.max(1, Math.round(ch * dpr));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
       }
     };
+    let resizeRaf = 0;
+    const scheduleResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        if (!disposed) resize();
+      });
+    };
     resize();
-    window.addEventListener('resize', resize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
+    ro?.observe(canvas);
+    window.addEventListener('resize', scheduleResize);
 
     const tick = (now: number) => {
       if (disposed) return;
@@ -613,21 +639,21 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
         const H = 440;
         ctx.save();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const s = Math.max(canvas.width / W, canvas.height / H);
+        const s = Math.min(canvas.width / W, canvas.height / H);
         ctx.translate((canvas.width - W * s) * 0.5, (canvas.height - H * s) * 0.5);
         ctx.scale(s, s);
 
-        const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 30, W * 0.5, H * 0.48, 420);
+        const bg = ctx.createRadialGradient(W * 0.5, H * 0.48, 30, W * 0.5, H * 0.48, 520);
         bg.addColorStop(0, npcId === 'warden_2d' ? '#102e3a' : '#1f162b');
         bg.addColorStop(1, '#06101f');
         ctx.fillStyle = bg;
-        ctx.fillRect(0, 0, W, H);
+        ctx.fillRect(-260, -260, W + 520, H + 520);
 
         // Floor Deck
         ctx.fillStyle = '#09192e';
-        ctx.fillRect(0, 355, W, 90);
+        ctx.fillRect(-260, 355, W + 520, 300);
         ctx.fillStyle = npcId === 'warden_2d' ? '#2dd4bf' : '#f59e0b';
-        ctx.fillRect(0, 355, W, 3);
+        ctx.fillRect(-260, 355, W + 520, 3);
 
         if (npcId === 'warden_2d') {
           // Station Imposter Scout (Left)
@@ -715,8 +741,10 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
     rafId = requestAnimationFrame(tick);
     return () => {
       disposed = true;
+      ro?.disconnect();
+      cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', scheduleResize);
     };
   }, [is2D, npcId]);
 
@@ -753,15 +781,21 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, (container.clientWidth || 600) < 640 ? 1.75 : 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setSize(container.clientWidth || 600, container.clientHeight || 400);
+    renderer.setSize(container.clientWidth || 600, container.clientHeight || 400, false);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
+
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglUnavailable(true);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#071324');
@@ -774,7 +808,8 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
 
     const cw = container.clientWidth || 600;
     const ch = container.clientHeight || 400;
-    const camera = new THREE.PerspectiveCamera(40, cw / ch, 0.2, 80);
+    const initAspect = cw / Math.max(1, ch);
+    const camera = new THREE.PerspectiveCamera(initAspect < 1.0 ? 48 : 40, initAspect, 0.2, 80);
 
     // 3-Point Studio Lighting Rig
     scene.add(new THREE.HemisphereLight('#bae6fd', '#0b1c34', 0.85));
@@ -888,31 +923,53 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
       renderer.compile(scene, camera);
     }
 
+    let disposed = false;
+    let resizeRaf = 0;
     const onResize = () => {
-      if (!container) return;
+      if (!container || disposed) return;
       const w = container.clientWidth || 600;
       const h = container.clientHeight || 400;
-      camera.aspect = w / h;
+      const aspect = w / Math.max(1, h);
+      camera.fov = aspect < 1.0 ? 48 : 40;
+      camera.aspect = aspect;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
     };
-    window.addEventListener('resize', onResize);
+    const scheduleResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        onResize();
+      });
+    };
+    const ro3D = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
+    ro3D?.observe(container);
+    window.addEventListener('resize', scheduleResize);
 
     let frameId = 0;
-    let disposed = false;
     const clock = new THREE.Clock();
 
     function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const gl = renderer.getContext() as Partial<WebGL2RenderingContext> | null;
+      if (
+        !gl ||
+        typeof gl.fenceSync !== 'function' ||
+        typeof gl.getSyncParameter !== 'function' ||
+        typeof gl.deleteSync !== 'function' ||
+        gl.SYNC_GPU_COMMANDS_COMPLETE === undefined
+      ) {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
+      gl.flush?.();
       const poll = () => {
         if (disposed) return;
-        const st = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        const st = sync && gl.getSyncParameter!(sync, gl.SYNC_STATUS!);
         if (st === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
         } else {
-          if (sync) gl.deleteSync(sync);
+          if (sync) gl.deleteSync!(sync);
           frameId = window.setTimeout(cb, 80);
         }
       };
@@ -957,9 +1014,12 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
 
     return () => {
       disposed = true;
+      ro3D?.disconnect();
+      cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', scheduleResize);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       envTex.dispose();
       renderer.dispose();
     };
@@ -1020,16 +1080,28 @@ export const Hero2DActionStage: React.FC<Hero2DActionStageProps> = ({
 
     const resize = () => {
       const rect = canvas.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = Math.max(640, Math.round((rect.width || 1280) * dpr));
-      const h = Math.max(360, Math.round((rect.height || 720) * dpr));
+      const cw = Math.max(1, Math.round(rect.width || 1280));
+      const ch = Math.max(1, Math.round(rect.height || 720));
+      const dpr = Math.min(window.devicePixelRatio || 1, cw < 640 ? 1.75 : 2);
+      const w = Math.max(1, Math.round(cw * dpr));
+      const h = Math.max(1, Math.round(ch * dpr));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
       }
     };
+    let resizeRaf = 0;
+    const scheduleResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        if (!disposed) resize();
+      });
+    };
     resize();
-    window.addEventListener('resize', resize);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
+    ro?.observe(canvas);
+    window.addEventListener('resize', scheduleResize);
 
     const tick = (now: number) => {
       if (disposed) return;
@@ -1038,19 +1110,27 @@ export const Hero2DActionStage: React.FC<Hero2DActionStageProps> = ({
         const t = (now - startMs) / 1000;
         const W = 1280;
         const H = 720;
+        const aspect = canvas.width / Math.max(1, canvas.height);
+        const isPortrait = aspect < 1.0;
+        const s = isPortrait
+          ? Math.max(canvas.width / 660, canvas.height / 940)
+          : Math.max(canvas.width / W, canvas.height / H);
+        const focusWorldX = isPortrait ? 845 : W * 0.5;
         ctx.save();
         ctx.clearRect(0, 0, canvas.width, canvas.height);
-        const s = Math.max(canvas.width / W, canvas.height / H);
-        ctx.translate((canvas.width - W * s) * 0.5, (canvas.height - H * s) * 0.5);
+        ctx.translate(
+          canvas.width * 0.5 - focusWorldX * s,
+          isPortrait ? canvas.height * 0.42 - 390 * s : (canvas.height - H * s) * 0.5
+        );
         ctx.scale(s, s);
 
         // Full-Bleed Comic Arctic Aurora Night Sky (Shot 03 of 1->3 Hero Cycle)
-        const sky = ctx.createLinearGradient(0, 0, 0, H);
+        const sky = ctx.createLinearGradient(0, -350, 0, H + 350);
         sky.addColorStop(0, '#040b18');
         sky.addColorStop(0.55, '#0b1e3b');
         sky.addColorStop(1, '#081427');
         ctx.fillStyle = sky;
-        ctx.fillRect(0, 0, W, H);
+        ctx.fillRect(-350, -350, W + 700, H + 700);
 
         // Twinkling Arctic Stars
         for (let i = 0; i < 48; i++) {
@@ -1140,16 +1220,16 @@ export const Hero2DActionStage: React.FC<Hero2DActionStageProps> = ({
         });
         ctx.restore();
 
-        // Comic Snow Floor & Glowing Ice Edge
-        const groundGrad = ctx.createLinearGradient(0, floorY, 0, H);
+        // Comic Snow Floor & Glowing Ice Edge (extended downward for tall portrait viewports)
+        const groundGrad = ctx.createLinearGradient(0, floorY, 0, H + 350);
         groundGrad.addColorStop(0, '#133158');
         groundGrad.addColorStop(0.25, '#0b1e38');
         groundGrad.addColorStop(1, '#06101f');
         ctx.fillStyle = groundGrad;
-        ctx.fillRect(0, floorY, W, H - floorY);
+        ctx.fillRect(-350, floorY, W + 700, H - floorY + 450);
 
         ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(0, floorY, W, 3);
+        ctx.fillRect(-350, floorY, W + 700, 3);
 
         // Drifting Foreground Snowflakes
         ctx.fillStyle = 'rgba(224, 242, 254, 0.55)';
@@ -1259,8 +1339,10 @@ export const Hero2DActionStage: React.FC<Hero2DActionStageProps> = ({
     rafId = requestAnimationFrame(tick);
     return () => {
       disposed = true;
+      ro?.disconnect();
+      cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', scheduleResize);
     };
   }, [shotId, characterId, colorway, customColors, hatId, scarfId, outfitId]);
 

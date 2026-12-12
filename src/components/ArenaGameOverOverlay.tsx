@@ -40,13 +40,13 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
 
   return (
     <div
-      className="absolute inset-0 z-30 flex items-center justify-center bg-[#040c1a]/88 p-4 sm:p-6 overflow-y-auto"
+      className="absolute inset-0 z-30 flex items-start sm:items-center justify-center bg-[#040c1a]/88 p-3 sm:p-6 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="arena-gameover-title"
     >
       <div
-        className={`w-full max-w-md rounded-2xl arcade-panel p-5 sm:p-6 space-y-4 ${
+        className={`w-full max-w-md rounded-2xl arcade-panel p-4 sm:p-6 space-y-4 ${
           lifeDepleted ? '!border-rose-500/60' : ''
         }`}
       >
@@ -141,7 +141,7 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
           <button
             type="button"
             onClick={onRestart}
-            className="arcade-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap shrink-0"
+            className="arcade-btn-primary inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="h-4 w-4" />
             Play Again
@@ -150,7 +150,7 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
           <button
             type="button"
             onClick={onReturnToMenu}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-600 bg-slate-800/90 px-4 py-2 text-sm font-semibold text-white hover:border-sky-400 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-600 bg-slate-800/90 px-4 py-2 text-sm font-semibold text-white hover:border-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             Modes
           </button>
@@ -159,7 +159,7 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
             <button
               type="button"
               onClick={onReturnHome}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Home className="h-4 w-4 text-sky-400" />
               Home
@@ -170,7 +170,7 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
             type="button"
             onClick={onClaimSummary}
             disabled={claimStatus !== 'idle'}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-cyan-400/45 bg-cyan-500/15 px-3 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Zap className="h-3.5 w-3.5" />
             {claimStatus === 'idle'
@@ -183,7 +183,7 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
           <button
             type="button"
             onClick={onShare}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white hover:border-slate-500 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:text-white hover:border-slate-500 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Share2 className="h-3.5 w-3.5" />
             Share

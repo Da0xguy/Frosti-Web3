@@ -69,6 +69,18 @@ export default function App() {
   });
   const [toast, setToast] = useState<string | null>(null);
   const bootstrappedWalletRef = useRef<string | null>(null);
+  const bootstrapPayloadRef = useRef({
+    yeti,
+    selectedCharacterId,
+    selectedColorway,
+    customColors,
+  });
+  bootstrapPayloadRef.current = {
+    yeti,
+    selectedCharacterId,
+    selectedColorway,
+    customColors,
+  };
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -80,30 +92,40 @@ export default function App() {
   useEffect(() => {
     const walletAddress = walletConnection.account?.address;
     if (!walletAddress) {
+      bootstrappedWalletRef.current = null;
       setWalletInfo(null);
       return;
     }
     if (bootstrappedWalletRef.current === walletAddress) return;
     bootstrappedWalletRef.current = walletAddress;
 
+    let cancelled = false;
     const bootstrapWallet = async () => {
       const info = await fetchSuiTestnetWalletInfo(walletAddress);
+      if (cancelled) return;
       setWalletInfo(info);
 
       if (!PLAYER_PROFILE_PACKAGE_ID || info.profileObjects.length > 0) {
         return;
       }
 
+      const {
+        yeti: currentYeti,
+        selectedCharacterId: currentCharId,
+        selectedColorway: currentColorway,
+        customColors: currentCustomColors,
+      } = bootstrapPayloadRef.current;
+
       try {
         const walrus = await anchorGameDataOnChain({
-          yeti: yeti || {
+          yeti: currentYeti || {
             objectId: '0xpending',
             ownerAddress: walletAddress,
             name: `Hero ${walletAddress.slice(0, 6)}`,
             authMethod: 'Sui Wallet',
-            characterId: selectedCharacterId,
-            colorway: selectedColorway,
-            customColors,
+            characterId: currentCharId,
+            colorway: currentColorway,
+            customColors: currentCustomColors,
             stage: 'Frost Cub',
             level: 1,
             xp: 0,
@@ -128,49 +150,48 @@ export default function App() {
           },
           interactiveWalletSign: false,
         });
+        if (cancelled) return;
 
         const transaction = new Transaction();
         transaction.moveCall({
           target: `${PLAYER_PROFILE_PACKAGE_ID}::player_profile::create_profile`,
           arguments: [
-            transaction.pure.string(yeti?.name || `Hero ${walletAddress.slice(0, 6)}`),
-            transaction.pure.string(selectedCharacterId),
-            transaction.pure.string(selectedColorway),
-            transaction.pure.string(JSON.stringify(customColors || {})),
-            transaction.pure.string(yeti?.equipped.hat || 'hat_goggles'),
-            transaction.pure.string(yeti?.equipped.scarf || 'scarf_lofi'),
-            transaction.pure.string(yeti?.equipped.outfit || 'outfit_hoodie'),
-            transaction.pure.string(yeti?.equipped.trail || 'trail_powder'),
+            transaction.pure.string(currentYeti?.name || `Hero ${walletAddress.slice(0, 6)}`),
+            transaction.pure.string(currentCharId),
+            transaction.pure.string(currentColorway),
+            transaction.pure.string(JSON.stringify(currentCustomColors || {})),
+            transaction.pure.string(currentYeti?.equipped.hat || 'hat_goggles'),
+            transaction.pure.string(currentYeti?.equipped.scarf || 'scarf_lofi'),
+            transaction.pure.string(currentYeti?.equipped.outfit || 'outfit_hoodie'),
+            transaction.pure.string(currentYeti?.equipped.trail || 'trail_powder'),
             transaction.pure.string(walrus.walrusBlobId),
             transaction.pure.string(walrus.walrusUrl),
             transaction.object('0x6'),
           ],
         });
         const result = await dAppKit.signAndExecuteTransaction({ transaction });
+        if (cancelled) return;
         if ('FailedTransaction' in result && result.FailedTransaction) {
           throw new Error(
-            result.FailedTransaction.status.error?.message || 'Profile transaction failed'
+            result.FailedTransaction.status?.error?.message || 'Profile transaction failed'
           );
         }
         const refreshed = await fetchSuiTestnetWalletInfo(walletAddress);
+        if (cancelled) return;
         setWalletInfo(refreshed);
         showToast('On-chain PlayerProfile created on Sui & Walrus');
       } catch (error) {
-        bootstrappedWalletRef.current = null;
-        showToast(error instanceof Error ? error.message : 'Could not initialize on-chain profile');
+        if (!cancelled) {
+          showToast(error instanceof Error ? error.message : 'Could not initialize on-chain profile');
+        }
       }
     };
 
     void bootstrapWallet();
-  }, [
-    customColors,
-    dAppKit,
-    selectedCharacterId,
-    selectedColorway,
-    showToast,
-    walletConnection.account?.address,
-    yeti,
-  ]);
+    return () => {
+      cancelled = true;
+    };
+  }, [dAppKit, showToast, walletConnection.account?.address]);
 
   const loadGlobalState = useCallback(async () => {
     try {
@@ -509,26 +530,26 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#081322] text-slate-100 flex flex-col">
-      {/* Strict 3-Zone Top Bar Contract */}
+      {/* Strict 3-Zone Top Bar Contract (adapts to compact 2-tier bar on mobile) */}
       <header
         className={`z-30 transition-colors duration-200 ${
           activeTab === 'home'
-            ? 'fixed top-0 inset-x-0 bg-gradient-to-b from-[#061120]/75 via-[#061120]/30 to-transparent backdrop-blur-[3px] border-b border-white/10'
+            ? 'fixed top-0 inset-x-0 bg-[#061120]/85 md:bg-transparent md:bg-gradient-to-b md:from-[#061120]/75 md:via-[#061120]/30 md:to-transparent backdrop-blur-md md:backdrop-blur-[3px] border-b border-white/10'
             : 'sticky top-0 border-b border-slate-800/90 bg-[#0A1728]/92 backdrop-blur-md'
         }`}
       >
-        <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-8 px-4 sm:px-6 py-3.5">
+        <div className="mx-auto flex max-w-[1200px] flex-wrap md:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 md:gap-8 px-3 sm:px-6 py-2 md:py-3.5">
           {/* Zone 1: Pixel Forge 3D Brand Wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('home')}
-            className="title-3d-game-sm text-xl sm:text-2xl hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 text-left"
+            className="order-1 title-3d-game-sm text-base min-[380px]:text-lg sm:text-2xl hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 text-left py-0.5"
           >
             Yeti Flurry Rush
           </button>
 
-          {/* Zone 2: Clean single-line Navigation Links */}
-          <nav className="flex items-center gap-5 sm:gap-7 text-sm font-semibold tracking-wide overflow-x-auto">
+          {/* Zone 2: Clean single-line Navigation Links (scrolls cleanly on mobile Row 2) */}
+          <nav className="order-3 md:order-2 w-full md:w-auto flex items-center justify-between sm:justify-start gap-4 sm:gap-6 md:gap-7 text-xs sm:text-sm font-semibold tracking-wide overflow-x-auto no-scrollbar border-t border-white/10 md:border-t-0 pt-1.5 md:pt-0">
             {(
               [
                 { key: 'arena', label: 'Play Arena' },
@@ -541,7 +562,7 @@ export default function App() {
                 key={item.key}
                 type="button"
                 onClick={() => setActiveTab(item.key)}
-                className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors ${
+                className={`whitespace-nowrap shrink-0 py-1.5 md:py-1 border-b-2 transition-colors ${
                   activeTab === item.key
                     ? 'border-sky-400 text-white'
                     : activeTab === 'home'
@@ -555,14 +576,18 @@ export default function App() {
           </nav>
 
           {/* Zone 3: Primary Action + Wallet */}
-          <div className="flex items-center gap-2.5 shrink-0">
-            <ConnectButton />
+          <div className="order-2 md:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <div className={activeTab === 'arena' ? 'hidden sm:block' : ''}>
+              <ConnectButton />
+            </div>
             <button
               type="button"
               onClick={() =>
                 activeTab === 'home' ? launchArena('launcher') : setActiveTab('yeti')
               }
-              className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-bold tracking-wide text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.28)] hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0"
+              className={`rounded-lg bg-sky-500 px-2.5 sm:px-4 py-2 text-[11px] sm:text-xs font-bold tracking-wide text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.28)] hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'arena' ? 'hidden sm:inline-flex' : ''
+              }`}
             >
               {activeTab === 'home'
                 ? 'Launch Game'
@@ -586,47 +611,45 @@ export default function App() {
           />
         </main>
       ) : (
-        <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 sm:px-6 py-4 sm:py-5">
+        <main className="mx-auto w-full max-w-[1200px] flex-1 px-2.5 sm:px-6 py-2.5 sm:py-5">
           {activeTab === 'arena' && (
-            <div className="space-y-3">
+            <div className="space-y-2.5 sm:space-y-3">
               {/* Compact Arcade Game Switcher Ribbon */}
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl arcade-hud px-3 py-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('home')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 mr-1"
-                  >
-                    <Home className="h-3.5 w-3.5 text-sky-400" />
-                    Home
-                  </button>
+              <div className="flex items-center gap-1.5 rounded-xl arcade-hud px-2.5 py-2 overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('home')}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 mr-0.5"
+                >
+                  <Home className="h-3.5 w-3.5 text-sky-400" />
+                  Home
+                </button>
 
-                  {GAME_MODES.map((gm) => {
-                    const isActive = selectedGameMode === gm.id;
-                    const is2D = gm.dimension === '2D';
-                    return (
-                      <button
-                        key={gm.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedGameMode(gm.id);
-                          setAutoLaunchMode('choose_map');
-                        }}
-                        className={`rounded-lg px-2.5 py-1.5 text-xs font-bold tracking-wide transition-all whitespace-nowrap shrink-0 ${
-                          isActive
-                            ? is2D
-                              ? 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
-                              : 'bg-sky-400 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
-                            : is2D
-                            ? 'border border-amber-500/25 bg-[#081527] text-amber-200/85 hover:border-amber-400 hover:text-amber-100'
-                            : 'border border-sky-500/25 bg-[#081527] text-sky-100/85 hover:border-sky-400 hover:text-white'
-                        }`}
-                      >
-                        {gm.shortLabel}
-                      </button>
-                    );
-                  })}
-                </div>
+                {GAME_MODES.map((gm) => {
+                  const isActive = selectedGameMode === gm.id;
+                  const is2D = gm.dimension === '2D';
+                  return (
+                    <button
+                      key={gm.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedGameMode(gm.id);
+                        setAutoLaunchMode('choose_map');
+                      }}
+                      className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-bold tracking-wide transition-all whitespace-nowrap shrink-0 ${
+                        isActive
+                          ? is2D
+                            ? 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
+                            : 'bg-sky-400 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                          : is2D
+                          ? 'border border-amber-500/25 bg-[#081527] text-amber-200/85 hover:border-amber-400 hover:text-amber-100'
+                          : 'border border-sky-500/25 bg-[#081527] text-sky-100/85 hover:border-sky-400 hover:text-white'
+                      }`}
+                    >
+                      {gm.shortLabel}
+                    </button>
+                  );
+                })}
               </div>
 
               {getGameModeSpec(selectedGameMode).dimension === '2D' ? (

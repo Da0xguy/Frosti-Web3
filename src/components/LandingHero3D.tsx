@@ -479,6 +479,16 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setWebglUnavailable(true);
+    };
+    const onContextRestored = () => {
+      setWebglUnavailable(false);
+    };
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#071324');
     scene.fog = new THREE.FogExp2('#071324', 0.0135);
@@ -653,16 +663,26 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
     const clock = new THREE.Clock();
 
     function afterDraw(cb: () => void) {
-      const gl = renderer.getContext() as WebGL2RenderingContext;
+      const gl = renderer.getContext() as Partial<WebGL2RenderingContext> | null;
+      if (
+        !gl ||
+        typeof gl.fenceSync !== 'function' ||
+        typeof gl.getSyncParameter !== 'function' ||
+        typeof gl.deleteSync !== 'function' ||
+        gl.SYNC_GPU_COMMANDS_COMPLETE === undefined
+      ) {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-      gl.flush();
+      gl.flush?.();
       const poll = () => {
         if (disposed) return;
-        const st = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        const st = sync && gl.getSyncParameter!(sync, gl.SYNC_STATUS!);
         if (st === gl.UNSIGNALED) {
           frameId = window.setTimeout(poll, 5);
         } else {
-          if (sync) gl.deleteSync(sync);
+          if (sync) gl.deleteSync!(sync);
           frameId = window.setTimeout(cb, 80);
         }
       };
@@ -821,6 +841,8 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
       window.removeEventListener('resize', onResize);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       envTex.dispose();
       renderer.dispose();
     };
