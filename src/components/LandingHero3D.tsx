@@ -961,16 +961,17 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
               initial={{ opacity: 0, y: 28, filter: 'blur(8px)' }}
               animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
               transition={{ duration: 0.65, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
-              className="title-3d-game text-5xl sm:text-6xl lg:text-[66px] leading-[1.0] text-balance"
+              className="title-3d-game text-4xl sm:text-6xl lg:text-[66px] leading-[1.05] text-balance"
             >
-              Yeti Flurry Rush
+              <span className="md:hidden">Yeti Rush</span>
+              <span className="hidden md:inline">Yeti Flurry Rush</span>
             </motion.h1>
 
             <motion.p
               initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.55, delay: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="max-w-md text-lg font-medium leading-snug text-slate-100 sm:text-xl"
+              className="hidden md:block max-w-md text-lg font-medium leading-snug text-slate-100 sm:text-xl"
             >
               Lead Lofi the Yeti and his custom-dressed Yeti crew across 3D Runic Frost Wells, Neon Arcades, Space tracks, and fast 2D slow-mo raids.
             </motion.p>
@@ -979,12 +980,12 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, delay: 0.24, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-wrap items-center gap-3.5 pt-1"
+              className="flex flex-col md:flex-row md:flex-wrap items-stretch md:items-center gap-3 pt-1 w-full md:w-auto"
             >
               <button
                 type="button"
                 onClick={onLaunchGame}
-                className="arcade-btn-primary inline-flex items-center gap-2.5 rounded-lg px-6 py-3.5 text-sm font-bold whitespace-nowrap shrink-0"
+                className="arcade-btn-primary inline-flex min-h-[48px] w-full md:w-auto items-center justify-center gap-2.5 rounded-xl md:rounded-lg px-6 py-3.5 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play className="h-4 w-4 fill-current" />
                 Launch 3D Arena
@@ -993,7 +994,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
               <button
                 type="button"
                 onClick={() => onLaunchMode('stickman_wrestling')}
-                className="inline-flex items-center gap-2 rounded-lg border border-amber-400/65 bg-[#09182c] px-5 py-3.5 text-sm font-semibold text-amber-200 hover:bg-amber-400 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex min-h-[48px] w-full md:w-auto items-center justify-center gap-2 rounded-xl md:rounded-lg border border-amber-400/65 bg-[#09182c] px-5 py-3.5 text-sm font-semibold text-amber-200 hover:bg-amber-400 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Crosshair className="h-4 w-4" />
                 Play 2D Stickman Suite
@@ -1004,7 +1005,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ duration: 0.5, delay: 0.32 }}
-              className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs text-slate-300 tabular-nums"
+              className="hidden md:flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-xs text-slate-300 tabular-nums"
             >
               <span>4 3D Arenas (Arctic to Space)</span>
               <span aria-hidden="true">·</span>

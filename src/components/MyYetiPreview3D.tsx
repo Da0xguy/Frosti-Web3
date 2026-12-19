@@ -4,6 +4,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { CharacterId, CustomCharacterColors, YetiColorId, YetiEmoteKind } from '../types';
 import { getCharacterSpec } from '../data/gameCatalog';
 import { animateYetiWalk, buildYetiRig } from '../three/yetiBuilder';
+import { getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 
 interface MyYetiPreview3DProps {
   characterId?: CharacterId;
@@ -12,6 +13,8 @@ interface MyYetiPreview3DProps {
   hatId: string;
   scarfId: string;
   outfitId?: string;
+  heightClass?: string;
+  roleLabel?: string;
 }
 
 export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
@@ -21,6 +24,8 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
   hatId,
   scarfId,
   outfitId = 'outfit_hoodie',
+  heightClass = 'h-64',
+  roleLabel,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const propsRef = useRef({ characterId, colorwayId, customColors, hatId, scarfId, outfitId });
@@ -281,9 +286,10 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
   }, []);
 
   const charSpec = getCharacterSpec(characterId);
+  const rosterSpec = getRosterCharacter(toRosterCharacterId(characterId));
 
   return (
-    <div className="relative h-64 w-full overflow-hidden rounded-xl border border-slate-800 bg-[#09192e]">
+    <div className={`relative ${heightClass} w-full overflow-hidden rounded-xl border border-slate-800 bg-[#09192e]`}>
       {webglUnavailable ? (
         <img
           src="/src/assets/images/frost_arena_banner_1794874871724.jpg"
@@ -295,7 +301,7 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
         <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
       )}
       <div className="pointer-events-none absolute top-2.5 left-2.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] font-semibold text-sky-300">
-        {charSpec.name} · {charSpec.species}
+        {rosterSpec.name} · {roleLabel || charSpec.species}
       </div>
       <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 p-1">
         {(

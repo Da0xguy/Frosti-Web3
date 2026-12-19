@@ -189,18 +189,39 @@ export const ArenaMiniMap: React.FC<ArenaMiniMapProps> = ({
                 );
               })}
 
-              {/* Power-Up Orbs on Track */}
+              {/* Power-Up Orbs & Strategic Placements on Track */}
               {dots
                 .filter((d) => d.kind === 'powerup')
                 .map((d, i) => {
                   const p = mapPoint(d.x, d.y);
+                  const col = d.color || '#c084fc';
+                  const tag = d.label;
+                  if (tag === 'shield' || tag === 'rage' || tag === 'magnet' || tag === 'heal') {
+                    return (
+                      <g key={`orb_${i}`}>
+                        <circle cx={p.cx} cy={p.cy} r={5.4} fill={col} fillOpacity={0.22} stroke={col} strokeWidth={0.9} />
+                        {tag === 'heal' && (
+                          <path d={`M ${p.cx - 2.1} ${p.cy} H ${p.cx + 2.1} M ${p.cx} ${p.cy - 2.1} V ${p.cy + 2.1}`} stroke={col} strokeWidth={1.3} strokeLinecap="round" />
+                        )}
+                        {tag === 'shield' && (
+                          <path d={`M ${p.cx} ${p.cy - 2.3} L ${p.cx + 2} ${p.cy - 1.2} V ${p.cy + 0.6} L ${p.cx} ${p.cy + 2.4} L ${p.cx - 2} ${p.cy + 0.6} V ${p.cy - 1.2} Z`} fill={col} />
+                        )}
+                        {tag === 'rage' && (
+                          <path d={`M ${p.cx + 0.5} ${p.cy - 2.4} L ${p.cx - 1.7} ${p.cy + 0.3} H ${p.cx + 0.1} L ${p.cx - 0.5} ${p.cy + 2.4} L ${p.cx + 1.8} ${p.cy - 0.4} H ${p.cx} Z`} fill={col} />
+                        )}
+                        {tag === 'magnet' && (
+                          <path d={`M ${p.cx - 1.8} ${p.cy - 1.6} V ${p.cy + 0.4} A 1.8 1.8 0 0 0 ${p.cx + 1.8} ${p.cy + 0.4} V ${p.cy - 1.6}`} fill="none" stroke={col} strokeWidth={1.3} strokeLinecap="round" />
+                        )}
+                      </g>
+                    );
+                  }
                   return (
                     <circle
                       key={`orb_${i}`}
                       cx={p.cx}
                       cy={p.cy}
                       r={2.3}
-                      fill={d.color || '#c084fc'}
+                      fill={col}
                       stroke="#ffffff"
                       strokeOpacity={0.55}
                       strokeWidth={0.6}
@@ -426,6 +447,27 @@ export const ArenaMiniMap: React.FC<ArenaMiniMapProps> = ({
               );
             }
             if (d.kind === 'powerup') {
+              const col = d.color || '#c084fc';
+              const tag = d.label;
+              if (tag === 'shield' || tag === 'rage' || tag === 'magnet' || tag === 'heal') {
+                return (
+                  <g key={`obj_${i}`}>
+                    <circle cx={p.cx} cy={p.cy} r={5.4} fill={col} fillOpacity={0.22} stroke={col} strokeWidth={0.9} />
+                    {tag === 'heal' && (
+                      <path d={`M ${p.cx - 2.1} ${p.cy} H ${p.cx + 2.1} M ${p.cx} ${p.cy - 2.1} V ${p.cy + 2.1}`} stroke={col} strokeWidth={1.3} strokeLinecap="round" />
+                    )}
+                    {tag === 'shield' && (
+                      <path d={`M ${p.cx} ${p.cy - 2.3} L ${p.cx + 2} ${p.cy - 1.2} V ${p.cy + 0.6} L ${p.cx} ${p.cy + 2.4} L ${p.cx - 2} ${p.cy + 0.6} V ${p.cy - 1.2} Z`} fill={col} />
+                    )}
+                    {tag === 'rage' && (
+                      <path d={`M ${p.cx + 0.5} ${p.cy - 2.4} L ${p.cx - 1.7} ${p.cy + 0.3} H ${p.cx + 0.1} L ${p.cx - 0.5} ${p.cy + 2.4} L ${p.cx + 1.8} ${p.cy - 0.4} H ${p.cx} Z`} fill={col} />
+                    )}
+                    {tag === 'magnet' && (
+                      <path d={`M ${p.cx - 1.8} ${p.cy - 1.6} V ${p.cy + 0.4} A 1.8 1.8 0 0 0 ${p.cx + 1.8} ${p.cy + 0.4} V ${p.cy - 1.6}`} fill="none" stroke={col} strokeWidth={1.3} strokeLinecap="round" />
+                    )}
+                  </g>
+                );
+              }
               return (
                 <rect
                   key={`obj_${i}`}
@@ -434,7 +476,7 @@ export const ArenaMiniMap: React.FC<ArenaMiniMapProps> = ({
                   width={4}
                   height={4}
                   transform={`rotate(45 ${p.cx} ${p.cy})`}
-                  fill={d.color || '#c084fc'}
+                  fill={col}
                 />
               );
             }

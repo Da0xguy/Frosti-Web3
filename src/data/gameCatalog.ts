@@ -103,10 +103,10 @@ export const PLAYABLE_CHARACTERS: PlayableCharacterSpec[] = [
   {
     id: 'lofi_yeti',
     name: 'Lofi the Yeti',
-    title: '@lofitheyeti · Main Hero',
-    species: 'Classic Frost Yeti',
+    title: 'Balanced · Flurry Rush',
+    species: 'Frost Yeti',
     description:
-      'The iconic chill guardian: jagged Arctic white shaggy fur, frost-blue wide smirk, bare 4-toed Yeti feet, and cobalt LOFI Sui-drop jacket.',
+      'Original shaggy glacier guardian: Arctic white fur, frost-blue smirk, and balanced all-arena agility with Flurry Rush ice dash.',
     defaultHat: 'hat_none',
     defaultScarf: 'scarf_none',
     defaultOutfit: 'outfit_hoodie',
@@ -114,76 +114,105 @@ export const PLAYABLE_CHARACTERS: PlayableCharacterSpec[] = [
     accentHex: '#38bdf8',
   },
   {
-    id: 'glacier_ronin',
-    name: 'Dojo Yeti',
-    title: 'Headband & Sash',
-    species: 'Shadow Arcade Yeti',
+    id: 'walrus',
+    name: 'Walrus',
+    title: 'Tank · Tusk Slam',
+    species: 'Vault Pinniped',
     description:
-      'Deep-midnight shaggy Yeti wearing a knotted crimson headband with fluttering tails and diagonal dojo chest sash.',
-    defaultHat: 'hat_headband',
+      'Deep-ocean blue/teal armored tank with curved ivory tusks, high health/defense, and Tusk Slam shockwave.',
+    defaultHat: 'hat_none',
     defaultScarf: 'scarf_none',
     defaultOutfit: 'outfit_none',
-    defaultColorway: 'obsidian_stealth',
-    accentHex: '#fb7185',
+    defaultColorway: 'midnight_cyan',
+    accentHex: '#2dd4bf',
   },
   {
-    id: 'street_yeti',
-    name: 'Street Bucket Yeti',
-    title: 'Shades & Bucket Hat',
-    species: 'Sui Arcade Yeti',
+    id: 'ika',
+    name: 'Ika',
+    title: 'Agile · Split Signature',
+    species: 'Neon Squid',
     description:
-      'Chill cream-coat Yeti rocking the classic wide-brim brown fisherman bucket hat, rectangular black shades, and frost blue toes.',
-    defaultHat: 'hat_bucket',
+      'Fast ultraviolet squid infiltrator with animated tentacles. Spawns 2 decoy clones with Split Signature.',
+    defaultHat: 'hat_none',
     defaultScarf: 'scarf_none',
-    defaultOutfit: 'outfit_hoodie',
+    defaultOutfit: 'outfit_none',
+    defaultColorway: 'aurora_violet',
+    accentHex: '#c084fc',
+  },
+  {
+    id: 'sui_droplet',
+    name: 'Sui Droplet',
+    title: 'Support · Tidal Wave',
+    species: 'Hydro Spirit',
+    description:
+      'Translucent aqua water spirit with balanced support stats and Tidal Wave knockback heal.',
+    defaultHat: 'hat_none',
+    defaultScarf: 'scarf_none',
+    defaultOutfit: 'outfit_none',
     defaultColorway: 'classic_lofi',
+    accentHex: '#38bdf8',
+  },
+  {
+    id: 'scallop',
+    name: 'Scallop',
+    title: 'Defensive · Shell Guard',
+    species: 'Pearl Warden',
+    description:
+      'Iridescent pearl shell defender with gold trim. Shell Guard grants a 3s reflective invulnerable barrier.',
+    defaultHat: 'hat_none',
+    defaultScarf: 'scarf_none',
+    defaultOutfit: 'outfit_none',
+    defaultColorway: 'golden_frost',
     accentHex: '#f59e0b',
   },
   {
-    id: 'neon_yeti',
-    name: 'Neon Arcade Yeti',
-    title: 'Headphones & Pink Fur',
-    species: 'Synth Cabinet Yeti',
+    id: 'cetus',
+    name: 'Cetus',
+    title: 'Heavy Hitter · Liquidity Burst',
+    species: 'Tide Leviathan',
     description:
-      'Electric pink shaggy Yeti straight from the arcade cabinets, equipped with glowing ear-cup headphones and chill smirk.',
+      'Sapphire whale powerhouse with emerald fins. Liquidity Burst pulls enemies inward before detonating.',
     defaultHat: 'hat_none',
     defaultScarf: 'scarf_none',
-    defaultOutfit: 'outfit_jersey',
-    defaultColorway: 'sakura_frost',
-    accentHex: '#f472b6',
+    defaultOutfit: 'outfit_none',
+    defaultColorway: 'glacier_mint',
+    accentHex: '#10b981',
   },
   {
-    id: 'mecha_bot',
-    name: 'Cryo-Mech Yeti',
-    title: 'CRT Visor Cyborg',
-    species: 'Cybernetic Yeti',
+    id: 'blub',
+    name: 'Blub',
+    title: 'Speedster · Bubble Barrage',
+    species: 'Glacier Fish',
     description:
-      'Shaggy silver-slate Yeti fitted with a sleek CRT arcade visor displaying glowing cyan eyes (|  |) and titanium exo-armor.',
+      'Fast comedic tropical fish that peppers enemies with Bubble Barrage volleys.',
+    defaultHat: 'hat_none',
+    defaultScarf: 'scarf_none',
+    defaultOutfit: 'outfit_none',
+    defaultColorway: 'sunset_ember',
+    accentHex: '#fb923c',
+  },
+  {
+    id: 'node_x',
+    name: 'NODE-X',
+    title: 'Premium · Consensus Overload',
+    species: 'Validator Robot',
+    description:
+      'Sleek original sci-fi combat automaton with articulated joints, glowing emissive panels, holographic ring, and chain laser.',
     defaultHat: 'hat_none',
     defaultScarf: 'scarf_none',
     defaultOutfit: 'outfit_cyber',
-    defaultColorway: 'midnight_cyan',
+    defaultColorway: 'obsidian_stealth',
     accentHex: '#22d3ee',
-  },
-  {
-    id: 'mint_yeti',
-    name: 'Emerald Mint Yeti',
-    title: 'Wellkeeper Scout',
-    species: 'Glacier Emerald Yeti',
-    description:
-      'Vibrant glacier-mint shaggy Yeti crowned with frost goggles, turquoise shadow fur, and alpine expedition coat.',
-    defaultHat: 'hat_goggles',
-    defaultScarf: 'scarf_aurora',
-    defaultOutfit: 'outfit_parka',
-    defaultColorway: 'glacier_mint',
-    accentHex: '#10b981',
   },
 ];
 
 export function resolveCharacterId(id?: CharacterId): CharacterId {
-  if (id === 'frost_fox' || id === 'sui_walrus') return 'street_yeti';
-  if (id === 'cryo_penguin' || id === 'sui_axolotl' || id === 'sui_blob') return 'mint_yeti';
-  if (id === 'sui_spark') return 'neon_yeti';
+  if (id === 'walrus' || id === 'ika' || id === 'sui_droplet' || id === 'scallop' || id === 'cetus' || id === 'blub' || id === 'node_x' || id === 'lofi_yeti') {
+    return id;
+  }
+  if (id === 'frost_fox' || id === 'sui_walrus') return 'walrus';
+  if (id === 'cryo_penguin' || id === 'sui_axolotl' || id === 'sui_blob') return 'sui_droplet';
+  if (id === 'sui_spark') return 'ika';
   return id || 'lofi_yeti';
 }
 

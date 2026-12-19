@@ -1,0 +1,779 @@
+import express, { type Request, type Response, type NextFunction } from 'express';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { isValidPersonalMessageSignature } from '@mysten/sui/verify';
+import type {
+  GameProgress,
+  LevelId,
+  LevelLeaderboardEntry,
+  PlayerLevelRecord,
+  PlayerProgressDoc,
+  ProgressionGameKey,
+  RosterCharacterId,
+} from '../src/types';
+import {
+  PROGRESSION_GAME_KEYS,
+  computeLevelStars,
+  createDefaultPlayerProgress,
+  createEmptyGameProgress,
+  getLevelConfig,
+  getTodayUtcDateString,
+  getTotalProgressStats,
+  isLevelUnlocked,
+  validateLevelCompletionBounds,
+} from '../src/data/levelConfigs';
+import {
+  CHARACTER_ROSTER,
+  ROSTER_IDS,
+  getRosterCharacter,
+  getUnlockedCharactersList,
+  meetsCharacterProgressUnlock,
+  toRosterCharacterId,
+} from '../src/data/characterRoster';
+
+const DATA_DIR = path.resolve(process.cwd(), 'data');
+const PLAYERS_DB_FILE = path.join(DATA_DIR, 'players-db.json');
+
+const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_TTL_SEC = 60 * 60 * 24; // 24 hours
+const NONCE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const SUI_ADDR_REGEX = /^0x[a-fA-F0-9]{40,66}$/;
+const VALID_LEVEL_IDS = new Set<string>([
+  '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
+  'bonus_1', 'bonus_2', 'bonus_3', 'endless', 'daily',
+]);
+
+interface PlayersDatabase {
+  players: Record<string, PlayerProgressDoc>;
+  leaderboards: LevelLeaderboardEntry[];
+}
+
+interface NonceEntry {
+  walletAddress: string;
+  nonce: string;
+  message: string;
+  expiresAt: number;
+}
+
+const nonceStore = new Map<string, NonceEntry>();
+
+function seedInitialLeaderboards(): LevelLeaderboardEntry[] {
+  const today = getTodayUtcDateString();
+  return [
+    {
+      id: 'lb_seed_s1',
+      walletAddress: '0x7a1b...f091',
+      playerName: 'MysticetiKai',
+      selectedYeti: 'lofi_yeti',
+      game: 'survival3d',
+      level: '1',
+      stars: 3,
+      score: 1840,
+      timeSec: 44,
+      completedAt: '2026-12-18T14:15:00Z',
+    },
+    {
+      id: 'lb_seed_b1',
+      walletAddress: '0x4d92...a11e',
+      playerName: 'WalrusNora',
+      selectedYeti: 'street_yeti',
+      game: 'buggy3d',
+      level: '1',
+      stars: 3,
+      score: 2150,
+      timeSec: 68,
+      completedAt: '2026-12-18T13:40:00Z',
+    },
+    {
+      id: 'lb_seed_sh1',
+      walletAddress: '0x9b2c...c420',
+      playerName: 'SuiGlacier',
+      selectedYeti: 'mecha_bot',
+      game: 'shooter3d',
+      level: '1',
+      stars: 3,
+      score: 2490,
+      timeSec: 41,
+      completedAt: '2026-12-18T12:10:00Z',
+    },
+    {
+      id: 'lb_seed_daily',
+      walletAddress: '0x7a1b...f091',
+      playerName: 'MysticetiKai',
+      selectedYeti: 'neon_yeti',
+      game: 'survival3d',
+      level: 'daily',
+      stars: 2,
+      score: 3120,
+      timeSec: 62,
+      completedAt: new Date().toISOString(),
+      dailyDate: today,
+    },
+  ];
+}
+
+function loadPlayersDb(): PlayersDatabase {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(PLAYERS_DB_FILE)) {
+      const raw = fs.readFileSync(PLAYERS_DB_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<PlayersDatabase>;
+      return {
+        players: parsed.players && typeof parsed.players === 'object' ? parsed.players : {},
+        leaderboards: Array.isArray(parsed.leaderboards) ? parsed.leaderboards : seedInitialLeaderboards(),
+      };
+    }
+  } catch (err) {
+    console.error('Failed to load players-db.json, initializing fresh database:', err);
+  }
+  const initial: PlayersDatabase = {
+    players: {},
+    leaderboards: seedInitialLeaderboards(),
+  };
+  savePlayersDb(initial);
+  return initial;
+}
+
+function savePlayersDb(db: PlayersDatabase): void {
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpFile = `${PLAYERS_DB_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, PLAYERS_DB_FILE);
+  } catch (err) {
+    console.error('Failed to persist players-db.json:', err);
+  }
+}
+
+const playersDb = loadPlayersDb();
+
+function normalizePlayerDoc(wallet: string, raw?: Partial<PlayerProgressDoc>): PlayerProgressDoc {
+  const base = createDefaultPlayerProgress(wallet);
+  if (!raw) return base;
+  const progress = { ...base.progress };
+  for (const key of PROGRESSION_GAME_KEYS) {
+    const src = raw.progress?.[key];
+    progress[key] = src
+      ? {
+          highestLevel: Math.max(1, Math.min(10, Math.floor(Number(src.highestLevel) || 1))),
+          levels: src.levels && typeof src.levels === 'object' ? { ...src.levels } : {},
+        }
+      : createEmptyGameProgress();
+  }
+  const normalizedUnlockedChars = getUnlockedCharactersList({
+    ...base,
+    unlockedCharacters: Array.isArray(raw.unlockedCharacters)
+      ? raw.unlockedCharacters.filter((v): v is RosterCharacterId => ROSTER_IDS.includes(v as RosterCharacterId))
+      : ['lofi_yeti'],
+    progress,
+  });
+  const rawSelChar = typeof raw.selectedCharacter === 'string' ? toRosterCharacterId(raw.selectedCharacter) : toRosterCharacterId(raw.selectedYeti);
+  const selectedCharacter = normalizedUnlockedChars.includes(rawSelChar) ? rawSelChar : 'lofi_yeti';
+
+  return {
+    walletAddress: wallet.toLowerCase(),
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : base.createdAt,
+    lastLogin: typeof raw.lastLogin === 'string' ? raw.lastLogin : base.lastLogin,
+    selectedYeti: typeof raw.selectedYeti === 'string' && raw.selectedYeti ? raw.selectedYeti : base.selectedYeti,
+    unlockedYetis: Array.isArray(raw.unlockedYetis)
+      ? Array.from(new Set(['lofi_yeti', ...raw.unlockedYetis.filter((v): v is string => typeof v === 'string')]))
+      : base.unlockedYetis,
+    selectedCharacter,
+    unlockedCharacters: normalizedUnlockedChars,
+    coins: Math.max(0, Math.floor(Number(raw.coins) || 0)),
+    progress,
+    achievements: Array.isArray(raw.achievements)
+      ? Array.from(new Set(raw.achievements.filter((v): v is string => typeof v === 'string')))
+      : [],
+    dailyChallenge: {
+      lastDate: typeof raw.dailyChallenge?.lastDate === 'string' ? raw.dailyChallenge.lastDate : '',
+      score: Math.max(0, Math.floor(Number(raw.dailyChallenge?.score) || 0)),
+    },
+  };
+}
+
+function getOrCreatePlayer(walletAddress: string): PlayerProgressDoc {
+  const id = walletAddress.toLowerCase();
+  if (!playersDb.players[id]) {
+    playersDb.players[id] = createDefaultPlayerProgress(id);
+  } else {
+    playersDb.players[id] = normalizePlayerDoc(id, playersDb.players[id]);
+  }
+  return playersDb.players[id];
+}
+
+// ============================================================================
+// HS256 JWT Helpers (Node crypto, zero external dependency)
+// ============================================================================
+
+function base64UrlEncode(input: Buffer | string): string {
+  return Buffer.from(input)
+    .toString('base64')
+    .replace(/=/g, '')
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_');
+}
+
+function base64UrlDecode(input: string): Buffer {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padLen = (4 - (padded.length % 4)) % 4;
+  return Buffer.from(padded + '='.repeat(padLen), 'base64');
+}
+
+function signSessionJwt(walletAddress: string): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = base64UrlEncode(
+    JSON.stringify({
+      sub: walletAddress.toLowerCase(),
+      iat: nowSec,
+      exp: nowSec + SESSION_TTL_SEC,
+      iss: 'yeti-flurry-rush',
+    })
+  );
+  const sig = crypto
+    .createHmac('sha256', JWT_SECRET)
+    .update(`${header}.${payload}`)
+    .digest();
+  return `${header}.${payload}.${base64UrlEncode(sig)}`;
+}
+
+function verifySessionJwt(token: string): string | null {
+  try {
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [headerB64, payloadB64, sigB64] = parts;
+    const expected = crypto
+      .createHmac('sha256', JWT_SECRET)
+      .update(`${headerB64}.${payloadB64}`)
+      .digest();
+    const provided = base64UrlDecode(sigB64);
+    if (expected.length !== provided.length || !crypto.timingSafeEqual(expected, provided)) {
+      return null;
+    }
+    const payload = JSON.parse(base64UrlDecode(payloadB64).toString('utf-8')) as {
+      sub?: string;
+      exp?: number;
+      iss?: string;
+    };
+    if (!payload.sub || !SUI_ADDR_REGEX.test(payload.sub)) return null;
+    if (payload.iss !== 'yeti-flurry-rush') return null;
+    if (!payload.exp || payload.exp <= Math.floor(Date.now() / 1000)) return null;
+    return payload.sub.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+interface AuthedRequest extends Request {
+  walletAddress?: string;
+}
+
+function requireWalletAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization || '';
+  if (!authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Wallet session required. Please sign in with your Sui wallet.' });
+    return;
+  }
+  const token = authHeader.slice(7).trim();
+  const wallet = verifySessionJwt(token);
+  if (!wallet) {
+    res.status(401).json({ error: 'Session expired or invalid. Please reconnect and sign again.' });
+    return;
+  }
+  req.walletAddress = wallet;
+  next();
+}
+
+function cleanupExpiredNonces(): void {
+  const now = Date.now();
+  for (const [k, v] of nonceStore.entries()) {
+    if (v.expiresAt <= now) nonceStore.delete(k);
+  }
+}
+
+function awardAchievements(doc: PlayerProgressDoc): string[] {
+  const added: string[] = [];
+  const add = (id: string) => {
+    if (!doc.achievements.includes(id)) {
+      doc.achievements.push(id);
+      added.push(id);
+    }
+  };
+  const stats = getTotalProgressStats(doc);
+  if (stats.levelsCompleted >= 1) add('first_clear');
+  if (stats.levelsCompleted >= 10) add('ten_levels');
+  if (stats.totalStars >= 15) add('star_collector_15');
+  if (stats.totalStars >= 45) add('star_collector_45');
+  for (const key of PROGRESSION_GAME_KEYS) {
+    if (doc.progress[key].levels['5']) add(`${key}_boss_5`);
+    if (doc.progress[key].levels['10']) add(`${key}_master_10`);
+  }
+  return added;
+}
+
+function applySingleCompletion(
+  doc: PlayerProgressDoc,
+  game: ProgressionGameKey,
+  level: LevelId,
+  input: {
+    score: number;
+    timeSec: number;
+    hpPct: number;
+    collectiblesFound: number;
+    collectiblesTotal: number;
+    dailyDate?: string;
+    playerName?: string;
+  },
+  options: { skipLeaderboard?: boolean } = {}
+): {
+  ok: boolean;
+  error?: string;
+  record?: PlayerLevelRecord;
+  coinsEarned: number;
+  newAchievements: string[];
+  unlockedNext: string | null;
+} {
+  if (!isLevelUnlocked(doc, game, level)) {
+    return {
+      ok: false,
+      error: `Level ${level} is locked. Clear the required previous level first.`,
+      coinsEarned: 0,
+      newAchievements: [],
+      unlockedNext: null,
+    };
+  }
+
+  const today = input.dailyDate || getTodayUtcDateString();
+  const config = getLevelConfig(game, level, today);
+  const cleanScore = Math.max(0, Math.round(Number(input.score) || 0));
+  const cleanTime = Math.max(1, Math.round((Number(input.timeSec) || 1) * 10) / 10);
+  const cleanHp = Math.max(0, Math.min(100, Math.round(Number(input.hpPct) || 0)));
+  const cleanCollect = Math.max(0, Math.round(Number(input.collectiblesFound) || 0));
+  const cleanCollectTotal = Math.max(config.targetCollectibles, Math.round(Number(input.collectiblesTotal) || config.targetCollectibles));
+
+  const bounds = validateLevelCompletionBounds(config, { score: cleanScore, timeSec: cleanTime });
+  if (!bounds.ok) {
+    return {
+      ok: false,
+      error: bounds.reason || 'Completion data failed validation',
+      coinsEarned: 0,
+      newAchievements: [],
+      unlockedNext: null,
+    };
+  }
+
+  const stars = computeLevelStars(config, {
+    cleared: true,
+    timeSec: cleanTime,
+    hpPct: cleanHp,
+    collectiblesFound: cleanCollect,
+    collectiblesTotal: cleanCollectTotal,
+  });
+
+  const gp: GameProgress = doc.progress[game] || createEmptyGameProgress();
+  doc.progress[game] = gp;
+  const existing = gp.levels[level];
+  const nowIso = new Date().toISOString();
+
+  const updated: PlayerLevelRecord = existing
+    ? {
+        stars: Math.max(existing.stars, stars),
+        bestScore: Math.max(existing.bestScore, cleanScore),
+        bestTime: Math.min(existing.bestTime, cleanTime),
+        completedAt: existing.stars < stars || existing.bestScore < cleanScore ? nowIso : existing.completedAt,
+      }
+    : {
+        stars,
+        bestScore: cleanScore,
+        bestTime: cleanTime,
+        completedAt: nowIso,
+      };
+  gp.levels[level] = updated;
+
+  // Award coins (full reward on first clear, smaller bonus on replay improvement)
+  let coinsEarned = 0;
+  if (!existing) {
+    coinsEarned = config.reward.coins + stars * 15;
+  } else if (stars > existing.stars) {
+    coinsEarned = (stars - existing.stars) * 20;
+  } else {
+    coinsEarned = Math.min(25, Math.round(config.reward.coins * 0.15));
+  }
+  doc.coins += coinsEarned;
+
+  if (config.reward.badge && !doc.achievements.includes(config.reward.badge)) {
+    doc.achievements.push(config.reward.badge);
+  }
+  if (config.reward.colorwayId === 'golden_frost' && !doc.unlockedYetis.includes('golden_yeti')) {
+    doc.unlockedYetis.push('golden_yeti');
+  }
+  // Auto-unlock any roster character whose progress requirement is now satisfied
+  const currentChars = new Set<RosterCharacterId>(doc.unlockedCharacters || ['lofi_yeti']);
+  for (const rc of CHARACTER_ROSTER) {
+    if (meetsCharacterProgressUnlock(rc, doc)) {
+      currentChars.add(rc.id);
+    }
+  }
+  doc.unlockedCharacters = Array.from(currentChars);
+
+  let unlockedNext: string | null = null;
+  const num = Number(level);
+  if (Number.isInteger(num) && num >= 1 && num < 10) {
+    if (gp.highestLevel < num + 1) {
+      gp.highestLevel = num + 1;
+      unlockedNext = String(num + 1);
+    }
+    if (num === 3 && !existing) unlockedNext = 'bonus_1';
+    if (num === 6 && !existing) unlockedNext = 'bonus_2';
+    if (num === 9 && !existing) unlockedNext = 'bonus_3';
+  } else if (num === 10 && !existing) {
+    unlockedNext = 'endless';
+  }
+
+  if (level === 'daily') {
+    if (doc.dailyChallenge.lastDate !== today || cleanScore > doc.dailyChallenge.score) {
+      doc.dailyChallenge = { lastDate: today, score: cleanScore };
+    }
+  }
+
+  const newAchievements = awardAchievements(doc);
+
+  if (!options.skipLeaderboard) {
+    const shortWallet = `${doc.walletAddress.slice(0, 6)}...${doc.walletAddress.slice(-4)}`;
+    const safeName = (input.playerName || shortWallet).trim().slice(0, 24) || shortWallet;
+    const existingIdx = playersDb.leaderboards.findIndex(
+      (entry) =>
+        entry.walletAddress === doc.walletAddress &&
+        entry.game === game &&
+        entry.level === level &&
+        (level !== 'daily' || entry.dailyDate === today)
+    );
+    const lbEntry: LevelLeaderboardEntry = {
+      id: `lb_${crypto.randomBytes(4).toString('hex')}`,
+      walletAddress: doc.walletAddress,
+      playerName: safeName,
+      selectedYeti: doc.selectedYeti,
+      game,
+      level,
+      stars: updated.stars,
+      score: cleanScore,
+      timeSec: cleanTime,
+      completedAt: nowIso,
+      dailyDate: level === 'daily' ? today : undefined,
+    };
+    if (existingIdx >= 0) {
+      if (cleanScore > playersDb.leaderboards[existingIdx].score) {
+        playersDb.leaderboards[existingIdx] = lbEntry;
+      }
+    } else {
+      playersDb.leaderboards.push(lbEntry);
+    }
+    playersDb.leaderboards.sort((a, b) => b.score - a.score || a.timeSec - b.timeSec);
+    if (playersDb.leaderboards.length > 500) {
+      playersDb.leaderboards = playersDb.leaderboards.slice(0, 500);
+    }
+  }
+
+  return {
+    ok: true,
+    record: updated,
+    coinsEarned,
+    newAchievements,
+    unlockedNext,
+  };
+}
+
+export function registerProgressionRoutes(app: express.Express): void {
+  // 1. POST /auth/nonce — issue single-use Sui signature challenge
+  app.post('/auth/nonce', (req, res) => {
+    cleanupExpiredNonces();
+    const { walletAddress } = (req.body || {}) as { walletAddress?: string };
+    if (!walletAddress || typeof walletAddress !== 'string' || !SUI_ADDR_REGEX.test(walletAddress.trim())) {
+      return res.status(400).json({ error: 'Valid Sui wallet address is required.' });
+    }
+    const addr = walletAddress.trim().toLowerCase();
+    const nonce = crypto.randomBytes(16).toString('hex');
+    const expiresAt = Date.now() + NONCE_TTL_MS;
+    const message = [
+      'Sign in to Yeti Flurry Rush Cloud Saves',
+      `Wallet: ${addr}`,
+      `Nonce: ${nonce}`,
+      `Issued: ${new Date().toISOString()}`,
+    ].join('\n');
+
+    nonceStore.set(addr, { walletAddress: addr, nonce, message, expiresAt });
+    return res.json({ nonce, message, expiresAt });
+  });
+
+  // 2. POST /auth/verify — verify Sui personal message signature & issue JWT
+  app.post('/auth/verify', async (req, res) => {
+    cleanupExpiredNonces();
+    const { walletAddress, nonce, signature } = (req.body || {}) as {
+      walletAddress?: string;
+      nonce?: string;
+      signature?: string;
+    };
+
+    if (
+      !walletAddress || typeof walletAddress !== 'string' || !SUI_ADDR_REGEX.test(walletAddress.trim()) ||
+      !nonce || typeof nonce !== 'string' ||
+      !signature || typeof signature !== 'string'
+    ) {
+      return res.status(400).json({ error: 'walletAddress, nonce, and signature are required.' });
+    }
+
+    const addr = walletAddress.trim().toLowerCase();
+    const entry = nonceStore.get(addr);
+    if (!entry || entry.nonce !== nonce || entry.expiresAt <= Date.now()) {
+      return res.status(401).json({ error: 'Nonce missing, mismatched, or expired. Please request a new nonce.' });
+    }
+
+    // Consume nonce immediately to prevent replay
+    nonceStore.delete(addr);
+
+    try {
+      const msgBytes = new TextEncoder().encode(entry.message);
+      const valid = await isValidPersonalMessageSignature(msgBytes, signature, {
+        address: addr,
+      });
+      if (!valid) {
+        return res.status(401).json({ error: 'Invalid Sui wallet signature.' });
+      }
+    } catch {
+      return res.status(401).json({ error: 'Could not verify Sui wallet signature.' });
+    }
+
+    const player = getOrCreatePlayer(addr);
+    player.lastLogin = new Date().toISOString();
+    playersDb.players[addr] = player;
+    savePlayersDb(playersDb);
+
+    const token = signSessionJwt(addr);
+    return res.json({ token, player });
+  });
+
+  // 3. GET /progress — load authenticated wallet's player progress doc
+  app.get('/progress', requireWalletAuth, (req: AuthedRequest, res) => {
+    const addr = req.walletAddress!;
+    const player = getOrCreatePlayer(addr);
+    savePlayersDb(playersDb);
+    return res.json({ player });
+  });
+
+  // 4. POST /progress/level-complete — validate & persist completed level
+  app.post('/progress/level-complete', requireWalletAuth, (req: AuthedRequest, res) => {
+    const addr = req.walletAddress!;
+    const {
+      game,
+      level,
+      score,
+      timeSec,
+      hpPct,
+      collectiblesFound,
+      collectiblesTotal,
+      dailyDate,
+      playerName,
+    } = (req.body || {}) as {
+      game?: string;
+      level?: string;
+      score?: number;
+      timeSec?: number;
+      hpPct?: number;
+      collectiblesFound?: number;
+      collectiblesTotal?: number;
+      dailyDate?: string;
+      playerName?: string;
+    };
+
+    if (!game || !(PROGRESSION_GAME_KEYS as string[]).includes(game)) {
+      return res.status(400).json({ error: 'Invalid game key.' });
+    }
+    if (!level || !VALID_LEVEL_IDS.has(level)) {
+      return res.status(400).json({ error: 'Invalid level ID.' });
+    }
+
+    const player = getOrCreatePlayer(addr);
+    const result = applySingleCompletion(
+      player,
+      game as ProgressionGameKey,
+      level as LevelId,
+      {
+        score: Number(score) || 0,
+        timeSec: Number(timeSec) || 1,
+        hpPct: Number(hpPct ?? 100),
+        collectiblesFound: Number(collectiblesFound) || 0,
+        collectiblesTotal: Number(collectiblesTotal) || 1,
+        dailyDate: typeof dailyDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dailyDate) ? dailyDate : undefined,
+        playerName: typeof playerName === 'string' ? playerName : undefined,
+      }
+    );
+
+    if (!result.ok) {
+      return res.status(400).json({ error: result.error });
+    }
+
+    player.lastLogin = new Date().toISOString();
+    playersDb.players[addr] = player;
+    savePlayersDb(playersDb);
+
+    return res.json({
+      player,
+      record: result.record,
+      coinsEarned: result.coinsEarned,
+      newAchievements: result.newAchievements,
+      unlockedNext: result.unlockedNext,
+    });
+  });
+
+  // 5. POST /progress/sync-guest — merge guest localStorage progress into cloud doc on login
+  app.post('/progress/sync-guest', requireWalletAuth, (req: AuthedRequest, res) => {
+    const addr = req.walletAddress!;
+    const { guest } = (req.body || {}) as { guest?: Partial<PlayerProgressDoc> };
+    if (!guest || typeof guest !== 'object') {
+      return res.status(400).json({ error: 'Guest progress payload required.' });
+    }
+
+    const player = getOrCreatePlayer(addr);
+    let mergedCount = 0;
+
+    for (const gameKey of PROGRESSION_GAME_KEYS) {
+      const guestGp = guest.progress?.[gameKey];
+      if (!guestGp?.levels || typeof guestGp.levels !== 'object') continue;
+
+      const orderedIds = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'bonus_1', 'bonus_2', 'bonus_3', 'endless', 'daily'];
+      for (const lid of orderedIds) {
+        const rec = guestGp.levels[lid];
+        if (!rec || typeof rec !== 'object') continue;
+        const safeScore = Math.max(0, Math.round(Number(rec.bestScore) || 0));
+        const safeTime = Math.max(1, Number(rec.bestTime) || 1);
+        const resMerge = applySingleCompletion(
+          player,
+          gameKey,
+          lid as LevelId,
+          {
+            score: safeScore,
+            timeSec: safeTime,
+            hpPct: rec.stars >= 3 ? 90 : rec.stars === 2 ? 60 : 30,
+            collectiblesFound: rec.stars >= 3 ? 20 : 10,
+            collectiblesTotal: 20,
+          },
+          { skipLeaderboard: false }
+        );
+        if (resMerge.ok) mergedCount += 1;
+      }
+    }
+
+    if (typeof guest.selectedYeti === 'string' && guest.selectedYeti) {
+      player.selectedYeti = guest.selectedYeti.slice(0, 32);
+    }
+
+    player.lastLogin = new Date().toISOString();
+    playersDb.players[addr] = player;
+    savePlayersDb(playersDb);
+
+    return res.json({ player, mergedCount });
+  });
+
+  // 6. POST /progress/select-yeti — persist selected character/yeti to cloud save
+  app.post('/progress/select-yeti', requireWalletAuth, (req: AuthedRequest, res) => {
+    const addr = req.walletAddress!;
+    const { selectedYeti } = (req.body || {}) as { selectedYeti?: string };
+    if (!selectedYeti || typeof selectedYeti !== 'string') {
+      return res.status(400).json({ error: 'selectedYeti is required.' });
+    }
+    const player = getOrCreatePlayer(addr);
+    const rid = toRosterCharacterId(selectedYeti);
+    const unlocked = getUnlockedCharactersList(player);
+    if (unlocked.includes(rid)) {
+      player.selectedCharacter = rid;
+      player.selectedYeti = rid;
+    } else {
+      return res.status(403).json({ error: 'Character is still locked.' });
+    }
+    player.unlockedCharacters = unlocked;
+    player.lastLogin = new Date().toISOString();
+    playersDb.players[addr] = player;
+    savePlayersDb(playersDb);
+    return res.json({ player });
+  });
+
+  // 6b. POST /progress/unlock-character — server-validated unlock via progress, coins, or NFT stub
+  app.post('/progress/unlock-character', requireWalletAuth, (req: AuthedRequest, res) => {
+    const addr = req.walletAddress!;
+    const { characterId, method } = (req.body || {}) as {
+      characterId?: string;
+      method?: 'coins' | 'progress' | 'nft_stub';
+    };
+    if (!characterId || !ROSTER_IDS.includes(characterId as RosterCharacterId)) {
+      return res.status(400).json({ error: 'Invalid characterId.' });
+    }
+    const player = getOrCreatePlayer(addr);
+    const cfg = getRosterCharacter(characterId);
+    const unlocked = new Set<RosterCharacterId>(getUnlockedCharactersList(player));
+
+    if (unlocked.has(cfg.id)) {
+      player.unlockedCharacters = Array.from(unlocked);
+      return res.json({ player, alreadyUnlocked: true });
+    }
+
+    if (method === 'coins') {
+      const cost = cfg.unlockCondition.coinCost ?? 0;
+      if (cost <= 0 || player.coins < cost) {
+        return res.status(400).json({ error: `Need ${cost} coins to unlock ${cfg.name}.` });
+      }
+      player.coins -= cost;
+      unlocked.add(cfg.id);
+    } else if (method === 'progress') {
+      if (!meetsCharacterProgressUnlock(cfg, player)) {
+        return res.status(403).json({ error: `Complete requirement first: ${cfg.unlockCondition.label}` });
+      }
+      unlocked.add(cfg.id);
+    } else if (method === 'nft_stub') {
+      // TODO: Replace with live Sui RPC getOwnedObjects check using cfg.nftRequired
+      const lastChar = addr.slice(-1);
+      if (!['0', '8', 'a', 'f'].includes(lastChar)) {
+        return res.status(403).json({ error: 'Mock NFT ownership check did not find a matching pass.' });
+      }
+      unlocked.add(cfg.id);
+    } else {
+      return res.status(400).json({ error: 'Unsupported unlock method.' });
+    }
+
+    player.unlockedCharacters = Array.from(unlocked);
+    player.selectedCharacter = cfg.id;
+    player.selectedYeti = cfg.id;
+    player.lastLogin = new Date().toISOString();
+    playersDb.players[addr] = player;
+    savePlayersDb(playersDb);
+    return res.json({ player, unlocked: cfg.id });
+  });
+
+  // 7. GET /leaderboard?game=&level=&date= — public per-game / per-level leaderboard
+  app.get('/leaderboard', (req, res) => {
+    const gameParam = typeof req.query.game === 'string' ? req.query.game : '';
+    const levelParam = typeof req.query.level === 'string' ? req.query.level : '';
+    const dateParam = typeof req.query.date === 'string' ? req.query.date : getTodayUtcDateString();
+
+    let entries = [...playersDb.leaderboards];
+    if (gameParam && (PROGRESSION_GAME_KEYS as string[]).includes(gameParam)) {
+      entries = entries.filter((e) => e.game === gameParam);
+    }
+    if (levelParam && VALID_LEVEL_IDS.has(levelParam)) {
+      entries = entries.filter((e) => e.level === levelParam);
+      if (levelParam === 'daily') {
+        entries = entries.filter((e) => !e.dailyDate || e.dailyDate === dateParam);
+      }
+    }
+    entries.sort((a, b) => b.score - a.score || a.timeSec - b.timeSec);
+    return res.json({
+      entries: entries.slice(0, 50),
+      date: dateParam,
+    });
+  });
+}

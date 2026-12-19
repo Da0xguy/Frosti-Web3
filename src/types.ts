@@ -6,6 +6,13 @@ export type CosmeticSlot = 'hat' | 'scarf' | 'outfit' | 'trail';
 
 export type CharacterId =
   | 'lofi_yeti'
+  | 'walrus'
+  | 'ika'
+  | 'sui_droplet'
+  | 'scallop'
+  | 'cetus'
+  | 'blub'
+  | 'node_x'
   | 'glacier_ronin'
   | 'street_yeti'
   | 'neon_yeti'
@@ -17,6 +24,92 @@ export type CharacterId =
   | 'sui_blob'
   | 'frost_fox'
   | 'cryo_penguin';
+
+export type RosterCharacterId =
+  | 'lofi_yeti'
+  | 'walrus'
+  | 'ika'
+  | 'sui_droplet'
+  | 'scallop'
+  | 'cetus'
+  | 'blub'
+  | 'node_x';
+
+export type GraphicsQualityLevel = 'low' | 'medium' | 'high';
+
+export type CharacterSpecialId =
+  | 'flurry_rush'
+  | 'tusk_slam'
+  | 'split_signature'
+  | 'tidal_wave'
+  | 'shell_guard'
+  | 'liquidity_burst'
+  | 'bubble_barrage'
+  | 'consensus_overload';
+
+export interface CharacterStats {
+  speed: number;   // 1..100
+  health: number;  // 1..100
+  power: number;   // 1..100
+  defense: number; // 1..100
+}
+
+export interface CharacterAbilitySpec {
+  name: string;
+  description: string;
+  cooldownSec?: number;
+  specialId?: CharacterSpecialId;
+}
+
+export interface CharacterUnlockCondition {
+  type: 'free' | 'progress' | 'coins' | 'nft';
+  label: string;
+  game?: ProgressionGameKey | 'any';
+  level?: number;
+  coinCost?: number;
+}
+
+export interface CharacterColorScheme {
+  primaryHex: string;
+  secondaryHex: string;
+  accentHex: string;
+  emissiveHex: string;
+  skinHex: string;
+  rimHex: string;
+}
+
+export interface RosterCharacterConfig {
+  id: RosterCharacterId;
+  name: string;
+  species: string;
+  role: string;
+  theme: string;
+  description: string;
+  isPremium?: boolean;
+  model: {
+    archetype: 'yeti' | 'walrus' | 'squid' | 'droplet' | 'shell' | 'whale' | 'fish' | 'robot';
+    spriteStyle: string;
+    lazyKey: string;
+  };
+  colors: CharacterColorScheme;
+  stats: CharacterStats;
+  abilities: {
+    primary: CharacterAbilitySpec;
+    secondary: CharacterAbilitySpec;
+    special: CharacterAbilitySpec;
+  };
+  unlockCondition: CharacterUnlockCondition;
+  nftRequired: {
+    enabled: boolean;
+    collectionName: string;
+    mockPackageId: string;
+    structType: string;
+  } | null;
+  defaultColorway: YetiColorId;
+  defaultHat: string;
+  defaultScarf: string;
+  defaultOutfit: string;
+}
 
 export interface PlayableCharacterSpec {
   id: CharacterId;
@@ -339,3 +432,177 @@ export interface TunnelRoomSnapshot {
   globalWellDrops?: number;
   globalBonusDrops?: number;
 }
+
+// ============================================================================
+// Level Progression, Special Levels, Strategic Power-Ups & Cloud Save Schema
+// ============================================================================
+
+export type ProgressionGameKey =
+  | 'survival3d'
+  | 'buggy3d'
+  | 'shooter3d'
+  | 'beanRaid2d'
+  | 'roomEscape2d'
+  | 'glacierRun2d';
+
+export type SpecialLevelId = 'bonus_1' | 'bonus_2' | 'bonus_3' | 'endless' | 'daily';
+
+export type LevelId =
+  | '1'
+  | '2'
+  | '3'
+  | '4'
+  | '5'
+  | '6'
+  | '7'
+  | '8'
+  | '9'
+  | '10'
+  | SpecialLevelId;
+
+export type LevelKind = 'regular' | 'boss' | 'bonus' | 'endless' | 'daily';
+
+export type StrategicPowerUpKind = 'shield' | 'rage' | 'magnet' | 'heal';
+
+export interface PowerUpPlacement {
+  id: string;
+  kind: StrategicPowerUpKind;
+  /** Normalized arena/track coordinate 0..1 (mapped cleanly to each game's world bounds). */
+  nx: number;
+  ny: number;
+  zoneLabel: string;
+  riskySidePath?: boolean;
+  /** Only populated on endless mode. */
+  respawnSeconds?: number;
+}
+
+export interface BossConfig {
+  id: string;
+  name: string;
+  title: string;
+  maxHp: number;
+  phases: number;
+  attackPatterns: string[];
+  accentHex: string;
+}
+
+export interface LevelRewardSpec {
+  coins: number;
+  badge?: string;
+  cosmeticId?: string;
+  colorwayId?: YetiColorId;
+  label?: string;
+}
+
+export interface LevelConfig {
+  game: ProgressionGameKey;
+  gameMode: GameModeId;
+  id: LevelId;
+  order: number;
+  kind: LevelKind;
+  title: string;
+  objective: string;
+  themeTintHex: string;
+  themeTintLabel: string;
+  /** Enemy / hazard / pacing multipliers (data-driven curve) */
+  enemyCount: number;
+  enemyHpMult: number;
+  enemySpeedMult: number;
+  enemyDamageMult: number;
+  spawnRateMult: number;
+  waveCount: number;
+  /** New enemy archetypes unlocked at levels 3, 5, 7, 9 */
+  unlockedEnemyTypes: string[];
+  /** Racing parameters */
+  laps?: number;
+  checkpoints?: number;
+  timeLimitSec: number;
+  obstacleCount?: number;
+  turnTightness?: number;
+  aiSpeedMult?: number;
+  /** 2D platformer / escape parameters */
+  stageLengthMult?: number;
+  gapFrequency?: number;
+  hazardDensity?: number;
+  movingPlatforms?: number;
+  clueSteps?: number;
+  healthPickups?: number;
+  /** Star rating targets */
+  parTimeSec: number;
+  targetCollectibles: number;
+  /** Plausibility bounds for server validation */
+  minClearTimeSec: number;
+  maxPlausibleScore: number;
+  /** Strategic hand-placed power-ups (2-4 per level, never random scatter) */
+  powerUps: PowerUpPlacement[];
+  boss?: BossConfig;
+  unlockRequirement?: {
+    type: 'level_complete';
+    level: number;
+  };
+  reward: LevelRewardSpec;
+  dailyDate?: string;
+  dailySeed?: number;
+}
+
+export interface PlayerLevelRecord {
+  stars: number; // 1..3
+  bestScore: number;
+  bestTime: number; // seconds
+  completedAt: string;
+}
+
+export interface GameProgress {
+  highestLevel: number; // 1..10 unlocked
+  levels: Record<string, PlayerLevelRecord>;
+}
+
+export interface PlayerProgressDoc {
+  walletAddress: string;
+  createdAt: string;
+  lastLogin: string;
+  selectedYeti: string;
+  unlockedYetis: string[];
+  selectedCharacter?: RosterCharacterId;
+  unlockedCharacters?: RosterCharacterId[];
+  coins: number;
+  progress: Record<ProgressionGameKey, GameProgress>;
+  achievements: string[];
+  dailyChallenge: {
+    lastDate: string;
+    score: number;
+  };
+}
+
+export interface LevelCompletionMetrics {
+  game: ProgressionGameKey;
+  level: LevelId;
+  cleared: boolean;
+  score: number;
+  timeSec: number;
+  hpPct: number; // 0..100
+  collectiblesFound: number;
+  collectiblesTotal: number;
+  stars: number; // 0 if failed, 1..3 if cleared
+  coinsEarned: number;
+  dailyDate?: string;
+  mapId?: MapId;
+  playerName?: string;
+}
+
+export type SaveSyncStatus = 'guest' | 'idle' | 'saving' | 'saved' | 'offline';
+
+export interface LevelLeaderboardEntry {
+  id: string;
+  walletAddress: string;
+  playerName: string;
+  selectedYeti: string;
+  game: ProgressionGameKey;
+  level: LevelId;
+  stars: number;
+  score: number;
+  timeSec: number;
+  completedAt: string;
+  dailyDate?: string;
+}
+

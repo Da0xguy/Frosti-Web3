@@ -15,15 +15,24 @@ import {
   Maximize2,
   Menu,
   Minimize2,
+  Palette,
   Pause,
   Play,
   Radar,
   RotateCcw,
   Shield,
+  SlidersHorizontal,
   Volume2,
   VolumeX,
+  X,
   Zap,
 } from 'lucide-react';
+import {
+  MobileRotateOverlay,
+  MobileTogglesDrawer,
+  requestLandscapeOrientation,
+  useMobileViewportPrefs,
+} from './MobilePlayGate';
 import type {
   CharacterId,
   CustomCharacterColors,
@@ -57,6 +66,28 @@ import {
   type StickmanPose,
 } from '../lib/stickmanRenderer';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
+import { LevelSelectOverlay } from './LevelSelectOverlay';
+import { LevelCompleteOverlay } from './LevelCompleteOverlay';
+import { SaveStatusBadge } from './SaveStatusBadge';
+import {
+  computeLevelStars,
+  getLevelConfig,
+  getNextRegularLevelId,
+  isLevelUnlocked,
+  toProgressionGameKey,
+} from '../data/levelConfigs';
+import type {
+  LevelConfig,
+  LevelCompletionMetrics,
+  LevelId,
+  PlayerProgressDoc,
+  SaveSyncStatus,
+} from '../types';
+import {
+  getCharacterStatMultipliers,
+  getRosterCharacter,
+  toRosterCharacterId,
+} from '../data/characterRoster';
 
 interface StickmanArcadeCanvasProps {
   yeti: YetiObject | null;
@@ -75,9 +106,16 @@ interface StickmanArcadeCanvasProps {
   onRecordRun: (summary: RunSummary) => Promise<void>;
   onShareRun: (summary: RunSummary) => void;
   onReturnHome: () => void;
+  onPlayingStateChange?: (playing: boolean) => void;
+  progressDoc?: PlayerProgressDoc;
+  saveStatus?: SaveSyncStatus;
+  onRetrySync?: () => void;
+  onLevelComplete?: (
+    metrics: LevelCompletionMetrics
+  ) => Promise<{ coinsEarned: number; unlockedNext: string | null }>;
 }
 
-type ArcadePhase = 'MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
+type ArcadePhase = 'MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER' | 'LEVEL_COMPLETE';
 
 const CANVAS_W = 1200;
 const CANVAS_H = 675;
@@ -458,6 +496,9 @@ interface Pickup2D {
   y: number;
   vy: number;
   kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet';
+  strategic?: boolean;
+  respawnSeconds?: number;
+  respawnAt?: number;
 }
 
 interface Projectile2D {
@@ -894,26 +935,50 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   onRecordRun,
   onShareRun,
   onReturnHome,
+  onPlayingStateChange,
+  progressDoc,
+  saveStatus = 'guest',
+  onRetrySync,
+  onLevelComplete,
 }) => {
   const activeCharacterId: CharacterId = yeti?.characterId || selectedCharacterId || 'lofi_yeti';
+  const activeCharacterIdRef = useRef<CharacterId>(activeCharacterId);
+  activeCharacterIdRef.current = activeCharacterId;
   const activeOutfitId = yeti?.equipped.outfit || 'outfit_hoodie';
   const activeCustomColors = yeti?.customColors || customColors;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const decoyClones2DRef = useRef<Array<{ x: number; y: number; expiresAt: number }>>([]);
+  const chainLaser2DRef = useRef<Array<{ points: Array<{ x: number; y: number }>; expiresAt: number }>>([]);
 
   const [phase, setPhase] = useState<ArcadePhase>('MENU');
-  const [menuStep, setMenuStep] = useState<'game' | 'map'>('game');
+  const [menuStep, setMenuStep] = useState<'game' | 'map' | 'level'>('game');
+  const [selectedLevelId, setSelectedLevelId] = useState<LevelId>('1');
+  const activeLevelRef = useRef<LevelConfig | null>(null);
+  const [levelCompleteData, setLevelCompleteData] = useState<{
+    level: LevelConfig;
+    stars: 1 | 2 | 3;
+    score: number;
+    timeSeconds: number;
+    healthLeftPct: number;
+    collectiblesFound: number;
+    collectiblesTarget: number;
+    coinsEarned: number;
+    unlockedNext: string | null;
+  } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isTheaterFullscreen, setIsTheaterFullscreen] = useState(false);
-  const [touchLayoutMode, setTouchLayoutMode] = useState<'auto' | 'on' | 'off'>('auto');
-  const [viewport, setViewport] = useState<{ w: number; h: number; coarse: boolean }>(() => {
-    if (typeof window === 'undefined') return { w: 1200, h: 800, coarse: false };
-    return {
-      w: window.innerWidth,
-      h: window.innerHeight,
-      coarse: window.matchMedia?.('(pointer: coarse)').matches ?? false,
-    };
-  });
+  const [togglesOpen, setTogglesOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [colorPopoverOpen, setColorPopoverOpen] = useState(false);
+  const {
+    isPortrait,
+    isLandscapeMobile,
+    isMobileDevice,
+    showTouchControls,
+    prefs: mobilePrefs,
+    updatePrefs: updateMobilePrefs,
+  } = useMobileViewportPrefs();
   const [dpadKnob, setDpadKnob] = useState({ x: 0, y: 0 });
   const [dpadDirs, setDpadDirs] = useState({ left: false, right: false, up: false, down: false });
   const [muted, setMuted] = useState(soundEngine.muted);
@@ -953,14 +1018,44 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const canvasJumpPointersRef = useRef<Set<number>>(new Set());
   const canvasSlidePointersRef = useRef<Set<number>>(new Set());
   const overlayTouchModeRef = useRef(false);
+  const portraitBlockedRef = useRef(false);
+  const togglesOpenRef = useRef(false);
+  const mobileMenuOpenRef = useRef(false);
+  const autoFireRef = useRef(mobilePrefs.autoFire);
 
-  const isTouchUI =
-    touchLayoutMode === 'on' ||
-    (touchLayoutMode === 'auto' && (viewport.coarse || viewport.w < 1024));
+  const isTouchUI = showTouchControls;
   const activeFullscreen = isFullscreen || isTheaterFullscreen;
-  const isLandscapeMobile = viewport.w > viewport.h && viewport.h <= 560;
-  const dockControlsBelow = isTouchUI && !activeFullscreen && !isLandscapeMobile;
-  overlayTouchModeRef.current = Boolean(isTouchUI && (activeFullscreen || isLandscapeMobile));
+  const isPortraitBlocked =
+    phase === 'PLAYING' && isMobileDevice && isPortrait && mobilePrefs.requireLandscape;
+  const isMobileInGame = isMobileDevice && (phase === 'PLAYING' || phase === 'PAUSED');
+  const dockControlsBelow = isTouchUI && !isMobileInGame && !activeFullscreen && !isLandscapeMobile;
+  overlayTouchModeRef.current = Boolean(isTouchUI && (isMobileInGame || activeFullscreen || isLandscapeMobile));
+  portraitBlockedRef.current = isPortraitBlocked;
+  togglesOpenRef.current = togglesOpen;
+  mobileMenuOpenRef.current = mobileMenuOpen;
+  autoFireRef.current = mobilePrefs.autoFire;
+
+  useEffect(() => {
+    onPlayingStateChange?.(phase === 'PLAYING' || phase === 'PAUSED');
+  }, [phase, onPlayingStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onPlayingStateChange?.(false);
+    };
+  }, [onPlayingStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onPlayingStateChange?.(false);
+    };
+  }, [onPlayingStateChange]);
+
+  useEffect(() => {
+    if (phase !== 'PLAYING' && phase !== 'PAUSED') {
+      setMobileMenuOpen(false);
+    }
+  }, [phase]);
 
   const stateRef = useRef<{
     phase: ArcadePhase;
@@ -1074,7 +1169,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   };
 
   const initMatchState = useCallback(
-    (mode: GameModeId, mapId: MapId) => {
+    (mode: GameModeId, mapId: MapId, levelOverride?: LevelId) => {
+      const chosenLvlId = levelOverride || selectedLevelId;
+      if (levelOverride) setSelectedLevelId(levelOverride);
+      const lvl = getLevelConfig(toProgressionGameKey(mode), chosenLvlId);
+      activeLevelRef.current = lvl;
+      setLevelCompleteData(null);
+
       const ambientFlakes = Array.from({ length: 42 }, () => ({
         x: Math.random() * CANVAS_W,
         y: Math.random() * CANVAS_H,
@@ -1093,21 +1194,79 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       let levelEndX = 4150;
       let runnerPlatforms: RunnerPlatform[] = [];
 
+      const scaleFactor = lvl.stageLengthMult ?? 1;
+      const hpMult = lvl.enemyHpMult ?? 1;
+      const dmgMult = lvl.enemySpeedMult ?? 1;
+
       if (mode === 'stickman_wrestling') {
-        const built = buildRaidStage(1, 'sunset_ember');
-        levelEndX = built.levelEndX;
+        const stageNum = lvl.kind === 'boss' ? 3 : lvl.kind === 'daily' ? 2 : Math.max(1, Math.min(3, Math.ceil((lvl.order || 1) / 3)));
+        const bossCol: YetiColorId = lvl.kind === 'boss' ? 'golden_frost' : stageNum === 2 ? 'aurora_violet' : 'sunset_ember';
+        const built = buildRaidStage(stageNum, bossCol);
+        levelEndX = Math.max(2600, Math.round(built.levelEndX * Math.min(1.4, scaleFactor)));
         raidPlatforms = built.platforms;
         raidBarrels = built.barrels;
         raidObstacles = built.obstacles;
-        enemies = built.enemies;
-        pickups = built.pickups;
+        enemies = lvl.kind === 'bonus'
+          ? []
+          : built.enemies.map((en) => {
+              const newMax = Math.round(en.maxHp * (en.isBoss && lvl.boss ? lvl.boss.maxHp / Math.max(1, en.maxHp) : hpMult));
+              return {
+                ...en,
+                hp: newMax,
+                maxHp: newMax,
+                name: en.isBoss && lvl.boss ? lvl.boss.name : en.name,
+                speed: Math.round((en.speed || 135) * dmgMult),
+              };
+            });
+        // Hand-placed strategic power-ups from level config
+        const stratPickups: Pickup2D[] = lvl.powerUps.map((pu, idx) => ({
+          id: `strat_raid_${idx}_${pu.kind}`,
+          x: Math.max(260, Math.min(levelEndX - 240, Math.round(pu.nx * levelEndX))),
+          y: pu.riskySidePath ? RAID_FLOOR - 140 : RAID_FLOOR - 32,
+          vy: 0,
+          kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
+          strategic: true,
+          respawnSeconds: pu.respawnSeconds,
+        }));
+        const extraCoins: Pickup2D[] = lvl.kind === 'bonus'
+          ? Array.from({ length: 24 }, (_, idx) => ({
+              id: `bonus_raid_${idx}`,
+              x: 340 + idx * Math.round((levelEndX - 600) / 24),
+              y: RAID_FLOOR - 38 - (idx % 3) * 48,
+              vy: 0,
+              kind: idx % 4 === 0 ? 'gem' : 'drop',
+            }))
+          : built.pickups.filter((pk) => pk.kind === 'drop' || pk.kind === 'gem');
+        pickups = [...stratPickups, ...extraCoins];
         player = makeInitialFighter(true, 160, RAID_FLOOR);
       } else if (mode === 'stickman_brawl') {
-        const built = buildEscapeSector(1);
-        escapeClues = built.clues;
-        stationHazards = built.hazards;
-        enemies = built.imposters;
-        pickups = built.pickups;
+        const sectorNum = Math.max(1, Math.min(3, Math.ceil((lvl.order || 1) / 3)));
+        const built = buildEscapeSector(sectorNum);
+        const clueTarget = Math.max(2, Math.min(built.clues.length, lvl.clueSteps ?? 3));
+        escapeClues = built.clues.slice(0, clueTarget);
+        stationHazards = lvl.kind === 'bonus' ? [] : built.hazards;
+        enemies = lvl.kind === 'bonus'
+          ? []
+          : built.imposters.map((en) => {
+              const newMax = Math.round(en.maxHp * (en.isBoss && lvl.boss ? lvl.boss.maxHp / Math.max(1, en.maxHp) : hpMult));
+              return {
+                ...en,
+                hp: newMax,
+                maxHp: newMax,
+                name: en.isBoss && lvl.boss ? lvl.boss.name : en.name,
+              };
+            });
+        const stratPickups: Pickup2D[] = lvl.powerUps.map((pu, idx) => ({
+          id: `strat_esc_${idx}_${pu.kind}`,
+          x: Math.max(160, Math.min(STATION_W - 180, Math.round(pu.nx * STATION_W))),
+          y: idx % 3 === 0 ? DECK1_FLOOR - 30 : idx % 3 === 1 ? DECK2_FLOOR - 30 : DECK3_FLOOR - 30,
+          vy: 0,
+          kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
+          strategic: true,
+          respawnSeconds: pu.respawnSeconds,
+        }));
+        const extraCoins: Pickup2D[] = built.pickups.filter((pk) => pk.kind === 'drop' || pk.kind === 'gem');
+        pickups = [...stratPickups, ...extraCoins];
         player = makeInitialFighter(true, 930, DECK2_FLOOR);
       } else {
         player = makeInitialFighter(true, 240, 470);
@@ -1117,9 +1276,25 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           { x: 1300, y: 390, w: 360 },
           { x: 1740, y: 470, w: 540 },
         ];
+        pickups = lvl.powerUps.map((pu, idx) => ({
+          id: `strat_run_${idx}_${pu.kind}`,
+          x: 560 + idx * 320,
+          y: 360 - (idx % 2) * 55,
+          vy: 0,
+          kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
+          strategic: true,
+          respawnSeconds: pu.respawnSeconds,
+        }));
       }
 
-      const totalTime = mode === 'stickman_wrestling' ? 210 : mode === 'stickman_brawl' ? 260 : 180;
+      const heroMults = getCharacterStatMultipliers(activeCharacterIdRef.current);
+      const scaledMaxHp = Math.round(100 * heroMults.maxHpMult);
+      player.maxHp = scaledMaxHp;
+      player.hp = scaledMaxHp;
+      decoyClones2DRef.current = [];
+      chainLaser2DRef.current = [];
+
+      const totalTime = lvl.timeLimitSec || (mode === 'stickman_wrestling' ? 210 : mode === 'stickman_brawl' ? 260 : 180);
 
       stateRef.current = {
         phase: 'PLAYING',
@@ -1135,7 +1310,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         knockouts: 0,
         combo: 0,
         comboTimer: 0,
-        waveOrBout: 1,
+        waveOrBout: Math.max(1, lvl.order || 1),
         shake: 0,
         cameraX: mode === 'stickman_brawl' ? Math.max(0, Math.min(STATION_W - CANVAS_W, player.x - CANVAS_W * 0.5)) : 0,
         cameraY: mode === 'stickman_brawl' ? Math.max(0, Math.min(STATION_H - CANVAS_H, player.y - CANVAS_H * 0.5)) : 0,
@@ -1143,9 +1318,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         slowMoUntil: 0,
         radarPingUntil: performance.now() + 2600,
         pickupSpawnTimer: 4.5,
-        airdropCooldown: 3.6,
+        airdropCooldown: lvl.kind === 'bonus' ? 999 : 3.6,
         runnerHeavyCd: 0,
-        runnerSpeed: 370,
+        runnerSpeed: Math.round(370 * (0.94 + Math.min(0.4, (lvl.order || 1) * 0.03))),
         runnerScroll: 0,
         player,
         enemies,
@@ -1163,26 +1338,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         ambientFlakes,
       };
 
-      if (mode === 'stickman_wrestling') {
-        soundEngine.playBell(1);
-        showBanner(
-          'STAGE 1: COMPOUND BREACH',
-          'Blast Syndicate guards (J), Slow-Mo Dive (Space), Reach EXIT Gate!',
-          '#fbbf24',
-          2400
-        );
-      } else if (mode === 'stickman_brawl') {
-        soundEngine.playBell(1);
-        showBanner(
-          'SECTOR 1: FIND 5 CLUES ACROSS 12 ROOMS',
-          'Find 2 Clues to unlock East Wing, stun Imposters (K), reach Airlock!',
-          '#2dd4bf',
-          2800
-        );
-      } else {
-        soundEngine.playBoost();
-        showBanner('LEVEL 1: GLACIER RUN!', 'Double-Jump (W/Space), Slide (S), Blast Crates (J)', '#2dd4bf', 2000);
-      }
+      soundEngine.playBell(1);
+      showBanner(
+        lvl.title.toUpperCase(),
+        lvl.objective,
+        lvl.themeTintHex || '#2dd4bf',
+        2600
+      );
 
       keysRef.current = {};
       holdActionsRef.current.jab = false;
@@ -1194,33 +1356,36 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       setClaimStatus('idle');
       setPhase('PLAYING');
     },
-    [selectedColorway]
+    [selectedColorway, selectedLevelId]
   );
 
   const finishMatch = useCallback((victory: boolean) => {
     const st = stateRef.current;
-    if (!st || st.phase === 'GAME_OVER') return;
-    st.phase = 'GAME_OVER';
-    setPhase('GAME_OVER');
+    if (!st || st.phase === 'GAME_OVER' || st.phase === 'LEVEL_COMPLETE') return;
+    const lvl = activeLevelRef.current;
+    const bonusWin = Boolean(lvl?.kind === 'bonus' && st.timeLeft <= 0 && st.player.hp > 0);
+    const won = victory || bonusWin;
 
-    soundEngine.playRoundEnd(victory);
-
-    const cleanDrops = Math.max(1, st.drops + (victory ? 8 : 2));
-    const cleanGems = Math.max(1, st.gems + (victory ? 5 : 1));
-    const cleanScore = Math.max(50, Math.round(st.score + (victory ? 400 : 0)));
+    const cleanDrops = Math.max(1, st.drops + (won ? 8 : 2));
+    const cleanGems = Math.max(1, st.gems + (won ? 5 : 1));
+    const cleanScore = Math.max(50, Math.round(st.score + (won ? 400 : 0)));
     const tasksDone = Math.min(
       3,
       (st.hitsLanded >= 6 ? 1 : 0) +
         (cleanDrops >= 6 ? 1 : 0) +
         (st.knockouts >= 2 || st.cratesSmashed >= 3 ? 1 : 0)
     );
+    const healthLeftPct = Math.round((Math.max(0, st.player.hp) / Math.max(1, st.player.maxHp)) * 100);
+    const timeSeconds = Math.max(1, Math.round(st.elapsed));
+    const collectiblesFound = st.drops + st.gems;
+    const collectiblesTarget = lvl?.targetCollectibles ?? 6;
 
-    setSummary({
+    const runSum: RunSummary = {
       score: cleanScore,
       wellDrops: cleanDrops,
       frostGems: cleanGems,
       knockouts: st.knockouts,
-      survivalSeconds: Math.max(1, Math.round(st.elapsed)),
+      survivalSeconds: timeSeconds,
       mode: 'solo',
       gameMode: st.mode,
       mapId: st.mapId,
@@ -1228,21 +1393,81 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       cratesSmashed: st.cratesSmashed,
       wellBanks: 0,
       tasksDone,
-      rank: victory ? 1 : st.player.hp <= 0 ? 4 : 2,
+      rank: won ? 1 : st.player.hp <= 0 ? 4 : 2,
       totalContenders: st.mode === 'stickman_wrestling' ? 3 : 6,
       xpEarned: Math.round(cleanScore / 5) + 25 + tasksDone * 20,
       extraStatLabel:
         st.mode === 'stickman_wrestling'
-          ? 'Stage Reached'
+          ? 'Level'
           : st.mode === 'stickman_brawl'
-          ? 'Sector Cleared'
+          ? 'Clues Found'
           : 'Distance (m)',
       extraStatValue:
         st.mode === 'stickman_run'
           ? `${Math.round(st.runnerScroll / 16)}m`
-          : `${st.waveOrBout}/3`,
-    });
-  }, []);
+          : st.mode === 'stickman_brawl'
+          ? `${st.escapeClues.filter((c) => c.collected).length}/${st.escapeClues.length}`
+          : lvl?.title || `Stage ${st.waveOrBout}`,
+    };
+    setSummary(runSum);
+
+    if (lvl && won) {
+      const stars = Math.max(
+        1,
+        Math.min(
+          3,
+          computeLevelStars(lvl, {
+            cleared: true,
+            timeSec: timeSeconds,
+            hpPct: healthLeftPct,
+            collectiblesFound,
+            collectiblesTotal: collectiblesTarget,
+          })
+        )
+      ) as 1 | 2 | 3;
+      st.phase = 'LEVEL_COMPLETE';
+      setPhase('LEVEL_COMPLETE');
+      setLevelCompleteData({
+        level: lvl,
+        stars,
+        score: cleanScore,
+        timeSeconds,
+        healthLeftPct,
+        collectiblesFound,
+        collectiblesTarget,
+        coinsEarned: lvl.reward.coins,
+        unlockedNext: null,
+      });
+      soundEngine.playRoundEnd(true);
+      if (onLevelComplete) {
+        void onLevelComplete({
+          game: toProgressionGameKey(st.mode),
+          level: lvl.id,
+          cleared: true,
+          score: cleanScore,
+          timeSec: timeSeconds,
+          hpPct: healthLeftPct,
+          collectiblesFound,
+          collectiblesTotal: collectiblesTarget,
+          stars,
+          coinsEarned: lvl.reward.coins,
+          dailyDate: lvl.dailyDate,
+          mapId: st.mapId,
+        }).then((res) => {
+          setLevelCompleteData((prev) =>
+            prev && prev.level.id === lvl.id
+              ? { ...prev, coinsEarned: res.coinsEarned, unlockedNext: res.unlockedNext }
+              : prev
+          );
+        });
+      }
+      return;
+    }
+
+    st.phase = 'GAME_OVER';
+    setPhase('GAME_OVER');
+    soundEngine.playRoundEnd(won);
+  }, [onLevelComplete]);
 
   const enterFullscreenSafe = useCallback(async () => {
     const el = containerRef.current;
@@ -1285,12 +1510,19 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     return () => document.removeEventListener('fullscreenchange', onFs);
   }, []);
 
-  const handleStartFromMenu = useCallback(async () => {
-    if (!isTouchUI) {
-      await enterFullscreenSafe();
-    }
-    initMatchState(selectedGameMode, selectedMapId);
-  }, [enterFullscreenSafe, initMatchState, isTouchUI, selectedGameMode, selectedMapId]);
+  const handleStartFromMenu = useCallback(
+    (levelOverride?: LevelId) => {
+      setColorPopoverOpen(false);
+      setMobileMenuOpen(false);
+      if (isMobileDevice) {
+        void requestLandscapeOrientation(containerRef.current);
+      } else {
+        void enterFullscreenSafe();
+      }
+      initMatchState(selectedGameMode, selectedMapId, levelOverride);
+    },
+    [enterFullscreenSafe, initMatchState, isMobileDevice, selectedGameMode, selectedMapId]
+  );
 
   useEffect(() => {
     if (!autoLaunchMode) return;
@@ -1588,29 +1820,131 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
       } else if (action === 'special') {
         if (p.finisher < 100) {
-          showBanner('NEED 100% BEAN SHOT!', 'Hit enemies or barrels to charge', '#94a3b8', 900);
+          showBanner('NEED 100% SPECIAL CHARGE!', 'Hit enemies or barrels to charge', '#94a3b8', 900);
           return;
         }
+        const roster = getRosterCharacter(toRosterCharacterId(activeCharacterIdRef.current));
+        const mults = getCharacterStatMultipliers(roster.id);
+        const sp = roster.abilities.special;
         p.finisher = 0;
         p.pose = 'finisher';
         p.actionTimer = 0.36;
         p.actionDuration = 0.36;
-        p.invulnTimer = 0.4;
+        p.invulnTimer = Math.max(p.invulnTimer, sp.specialId === 'shell_guard' ? 3.2 : 0.45);
         st.shake = 12;
-        st.slowMoUntil = now + 600;
-        st.projectiles.push({
-          x: p.x + p.facing * 30,
-          y: p.y - 54,
-          vx: p.facing * 1120,
-          vy: 0,
-          owner: 'player',
-          color: '#38bdf8',
-          radius: 16,
-          damage: 85,
-          piercing: true,
-        });
         soundEngine.playSlam();
-        showBanner('PIERCING BEAN MEGA-SHOT!', undefined, '#38bdf8', 1100);
+
+        switch (sp.specialId) {
+          case 'flurry_rush': {
+            p.vx = p.facing * 780;
+            st.slowMoUntil = now + 500;
+            spawnParticles(p.x, p.y - 36, '#7dd3fc', 22, 260);
+            for (const en of st.enemies) {
+              if (Math.hypot(en.x - p.x, en.y - p.y) < 260) {
+                en.hp -= Math.round(52 * mults.powerMult);
+                en.stunnedUntil = now + 2600;
+              }
+            }
+            break;
+          }
+          case 'tusk_slam': {
+            spawnParticles(p.x, p.y, '#14b8a6', 28, 300);
+            for (const en of st.enemies) {
+              if (Math.hypot(en.x - p.x, en.y - p.y) < 300) {
+                en.hp -= Math.round(70 * mults.powerMult);
+                en.vx += Math.sign(en.x - p.x || 1) * 420;
+                en.stunnedUntil = now + 2000;
+              }
+            }
+            break;
+          }
+          case 'split_signature': {
+            decoyClones2DRef.current = [
+              { x: p.x - 54, y: p.y, expiresAt: now + 5000 },
+              { x: p.x + 54, y: p.y, expiresAt: now + 5000 },
+            ];
+            p.rageUntil = Math.max(p.rageUntil, now + 3500);
+            spawnParticles(p.x, p.y - 36, '#e879f9', 24, 240);
+            break;
+          }
+          case 'tidal_wave': {
+            p.hp = Math.min(p.maxHp, p.hp + 30);
+            spawnParticles(p.x, p.y - 30, '#38bdf8', 26, 260);
+            for (const en of st.enemies) {
+              if (Math.hypot(en.x - p.x, en.y - p.y) < 320) {
+                en.vx += Math.sign(en.x - p.x || p.facing) * 520;
+                en.hp -= Math.round(45 * mults.powerMult);
+              }
+            }
+            break;
+          }
+          case 'shell_guard': {
+            p.shieldUntil = Math.max(p.shieldUntil, now + 3200);
+            spawnParticles(p.x, p.y - 36, '#facc15', 24, 220);
+            break;
+          }
+          case 'liquidity_burst': {
+            spawnParticles(p.x, p.y - 36, '#10b981', 30, 320);
+            for (const en of st.enemies) {
+              if (Math.hypot(en.x - p.x, en.y - p.y) < 360) {
+                en.x += (p.x - en.x) * 0.45;
+                en.hp -= Math.round(78 * mults.powerMult);
+                en.stunnedUntil = now + 1200;
+              }
+            }
+            break;
+          }
+          case 'bubble_barrage': {
+            for (let i = 0; i < 10; i++) {
+              const spread = (i - 4.5) * 0.09;
+              st.projectiles.push({
+                x: p.x + p.facing * 26,
+                y: p.y - 52,
+                vx: Math.cos(spread) * p.facing * 880,
+                vy: Math.sin(spread) * 620,
+                owner: 'player',
+                color: '#7dd3fc',
+                radius: 9,
+                damage: Math.round(28 * mults.powerMult),
+              });
+            }
+            spawnParticles(p.x + p.facing * 24, p.y - 50, '#fb7185', 20, 220);
+            break;
+          }
+          case 'consensus_overload': {
+            const pts: Array<{ x: number; y: number }> = [{ x: p.x, y: p.y - 46 }];
+            let cx = p.x;
+            let cy = p.y - 46;
+            const hitSet = new Set<string>();
+            for (let hop = 0; hop < 5; hop++) {
+              let best: (typeof st.enemies)[number] | null = null;
+              let bestD = 380;
+              for (const en of st.enemies) {
+                if (en.hp <= 0 || !en.id || hitSet.has(en.id)) continue;
+                const d = Math.hypot(en.x - cx, en.y - 44 - cy);
+                if (d < bestD) {
+                  bestD = d;
+                  best = en;
+                }
+              }
+              if (best && best.id) {
+                hitSet.add(best.id);
+                best.hp -= Math.round(68 * mults.powerMult);
+                best.flashTimer = 0.25;
+                cx = best.x;
+                cy = best.y - 44;
+                pts.push({ x: cx, y: cy });
+                spawnParticles(cx, cy, '#22d3ee', 14, 240);
+              } else {
+                if (hop === 0) pts.push({ x: cx + p.facing * 320, y: cy });
+                break;
+              }
+            }
+            chainLaser2DRef.current.push({ points: pts, expiresAt: now + 520 });
+            break;
+          }
+        }
+        showBanner(`${sp.name.toUpperCase()}!`, sp.description, roster.colors.accentHex, 1250);
       }
     },
     [collectEscapeClue]
@@ -1640,29 +1974,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   }, [phase, resetTouchInputs]);
 
   useEffect(() => {
-    const updateVp = () => {
-      setViewport({
-        w: window.innerWidth,
-        h: window.innerHeight,
-        coarse: window.matchMedia?.('(pointer: coarse)').matches ?? false,
-      });
-    };
-    const mq = window.matchMedia?.('(pointer: coarse)');
     const onBlur = () => resetTouchInputs();
     const onVis = () => {
       if (document.hidden) resetTouchInputs();
     };
-    window.addEventListener('resize', updateVp);
-    window.addEventListener('orientationchange', updateVp);
     window.addEventListener('blur', onBlur);
     document.addEventListener('visibilitychange', onVis);
-    mq?.addEventListener?.('change', updateVp);
     return () => {
-      window.removeEventListener('resize', updateVp);
-      window.removeEventListener('orientationchange', updateVp);
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVis);
-      mq?.removeEventListener?.('change', updateVp);
     };
   }, [resetTouchInputs]);
 
@@ -2030,7 +2350,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
     const stepPhysics = (dt: number) => {
       const st = stateRef.current;
-      if (!st || st.phase !== 'PLAYING') return;
+      if (
+        !st ||
+        st.phase !== 'PLAYING' ||
+        portraitBlockedRef.current ||
+        togglesOpenRef.current ||
+        mobileMenuOpenRef.current
+      )
+        return;
       const now = performance.now();
       const p = st.player;
       const keys = keysRef.current;
@@ -2059,7 +2386,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
       p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
 
-      if (holdActionsRef.current.jab) {
+      const autoAssistReady =
+        autoFireRef.current &&
+        (st.mode !== 'stickman_brawl' ||
+          st.escapeClues.some((c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85) ||
+          st.enemies.some((e) => now >= (e.stunnedUntil || 0) && Math.hypot(e.x - p.x, e.y - p.y) < 125));
+      if (holdActionsRef.current.jab || autoAssistReady) {
         triggerAction('jab');
       }
 
@@ -2561,7 +2893,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             st.score += 350;
             st.drops += 5;
             soundEngine.playBell(2);
-            if (st.waveOrBout >= 3) {
+            if (activeLevelRef.current || st.waveOrBout >= 3) {
               finishMatch(true);
               return;
             } else {
@@ -3079,7 +3411,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             st.drops += 8;
             st.gems += 3;
             soundEngine.playBell(2);
-            if (st.waveOrBout >= 3) {
+            if (activeLevelRef.current || st.waveOrBout >= 3) {
               finishMatch(true);
               return;
             } else {
@@ -3179,7 +3511,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             spawnParticles(b.x, b.y - 45, '#fb7185', 24, 280);
             soundEngine.playBell(2);
             st.enemies.splice(bi, 1);
-            if (st.waveOrBout >= 3) {
+            if (activeLevelRef.current || st.waveOrBout >= 3) {
               finishMatch(true);
               return;
             } else {
@@ -3910,8 +4242,20 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             drawStationHazard2D(ctx, hz, nowMs * 0.001);
           }
 
-          // Graphic Power-Ups
+          // Graphic Power-Ups (pulsing halo on strategic placements)
           for (const pk of st.pickups) {
+            if (pk.strategic) {
+              const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
+              ctx.save();
+              ctx.strokeStyle =
+                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#f43f5e' : '#34d399';
+              ctx.lineWidth = 2.5;
+              ctx.globalAlpha = 0.7;
+              ctx.beginPath();
+              ctx.arc(pk.x, pk.y, pulse, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
             drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
           }
 
@@ -3963,6 +4307,43 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             flashHit: p.flashTimer > 0,
             weapon: 'scanner',
           });
+          // Dynamic 2D glow halo for active special abilities (decoy clones + chain laser)
+          decoyClones2DRef.current = decoyClones2DRef.current.filter((d) => nowMs < d.expiresAt);
+          for (const dc of decoyClones2DRef.current) {
+            ctx.save();
+            ctx.globalAlpha = 0.52;
+            drawStickmanCharacter(ctx, {
+              x: dc.x,
+              y: dc.y,
+              facing: p.facing,
+              pose: 'idle',
+              animTime: st.elapsed * 2,
+              scale: 0.94,
+              isLofiYeti: true,
+              characterId: activeCharacterId,
+              colorwayId: selectedColorway,
+              customColors: { accentHex: '#e879f9', furHex: '#a855f7' },
+              hp: 1,
+              maxHp: 1,
+            });
+            ctx.restore();
+          }
+          chainLaser2DRef.current = chainLaser2DRef.current.filter((b) => nowMs < b.expiresAt);
+          for (const beam of chainLaser2DRef.current) {
+            if (beam.points.length < 2) continue;
+            ctx.save();
+            ctx.strokeStyle = '#00f5ff';
+            ctx.shadowColor = '#00f5ff';
+            ctx.shadowBlur = 16;
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.moveTo(beam.points[0].x, beam.points[0].y);
+            for (let i = 1; i < beam.points.length; i++) {
+              ctx.lineTo(beam.points[i].x, beam.points[i].y);
+            }
+            ctx.stroke();
+            ctx.restore();
+          }
 
           // Directional Radar Beacon Arrow toward nearest Clue OR Airlock Shuttle
           if (nowMs < st.radarPingUntil || airlockOpen) {
@@ -4211,6 +4592,18 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             drawExtractionBunker(ctx, endX, RAID_FLOOR, bossAlive, nowMs * 0.001);
 
             for (const pk of st.pickups) {
+            if (pk.strategic) {
+              const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
+              ctx.save();
+              ctx.strokeStyle =
+                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#f43f5e' : '#34d399';
+              ctx.lineWidth = 2.5;
+              ctx.globalAlpha = 0.72;
+              ctx.beginPath();
+              ctx.arc(pk.x, pk.y, pulse, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
               drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
             }
 
@@ -4311,6 +4704,18 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
 
           for (const pk of st.pickups) {
+            if (pk.strategic) {
+              const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
+              ctx.save();
+              ctx.strokeStyle =
+                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#f43f5e' : '#34d399';
+              ctx.lineWidth = 2.5;
+              ctx.globalAlpha = 0.72;
+              ctx.beginPath();
+              ctx.arc(pk.x, pk.y, pulse, 0, Math.PI * 2);
+              ctx.stroke();
+              ctx.restore();
+            }
             drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
           }
 
@@ -4530,7 +4935,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   };
 
   const renderTouchControls = (overlayMode: boolean) => {
-    const padSize = overlayMode ? 'h-[120px] w-[120px]' : 'h-[136px] w-[136px]';
+    const padSize = overlayMode ? 'h-[116px] w-[116px]' : 'h-[132px] w-[132px]';
     const isBrawl = selectedGameMode === 'stickman_brawl';
     const isRun = selectedGameMode === 'stickman_run';
     const megaReady = hud.finisher >= 100;
@@ -4539,23 +4944,146 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       <div
         className={
           overlayMode
-            ? 'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-2 px-3 pb-[max(0.65rem,env(safe-area-inset-bottom))] select-none'
-            : 'rounded-2xl border border-sky-500/25 bg-gradient-to-b from-[#0b1a30] to-[#06101e] p-3 shadow-xl select-none touch-none'
+            ? 'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.7rem,env(safe-area-inset-bottom))] select-none mobile-game-lock'
+            : 'rounded-2xl border border-sky-500/25 bg-gradient-to-b from-[#0b1a30] to-[#06101e] p-3 shadow-xl select-none touch-none mobile-game-lock'
         }
         onContextMenu={(e) => e.preventDefault()}
       >
         <div
-          className={
+          className={`${
             overlayMode
               ? 'flex w-full items-end justify-between gap-2'
               : 'flex items-center justify-between gap-3'
-          }
+          } ${mobilePrefs.swapHands ? 'flex-row-reverse' : ''}`}
         >
-          {/* LEFT THUMB ZONE */}
-          {isRun ? (
-            <div className={`pointer-events-auto flex flex-col gap-2 ${overlayMode ? 'opacity-90' : ''}`}>
+          {/* LEFT THUMB ZONE: Virtual Joystick */}
+          <div className="pointer-events-auto flex flex-col items-center gap-1 opacity-85">
+            <div
+              role="application"
+              aria-label={isBrawl ? '4-way movement and ladder joystick' : 'Movement joystick'}
+              onPointerDown={(e) => handleDpadPointer(e, true)}
+              onPointerMove={(e) => handleDpadPointer(e, true)}
+              onPointerUp={(e) => handleDpadPointer(e, false)}
+              onPointerCancel={(e) => handleDpadPointer(e, false)}
+              onLostPointerCapture={(e) => handleDpadPointer(e, false)}
+              className={`relative ${padSize} rounded-full border-2 border-sky-400/45 bg-[#061224]/60 backdrop-blur-[2px] shadow-[inset_0_2px_12px_rgba(2,8,23,0.85)] touch-none cursor-pointer`}
+            >
+              <div className="pointer-events-none absolute inset-2.5 rounded-full border border-sky-300/15" />
+              {isBrawl && (
+                <ArrowUp
+                  className={`pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 h-3.5 w-3.5 transition-colors ${
+                    dpadDirs.up ? 'text-sky-300' : 'text-slate-400/80'
+                  }`}
+                />
+              )}
+              <ArrowLeft
+                className={`pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 transition-colors ${
+                  dpadDirs.left ? 'text-sky-300' : 'text-slate-400/80'
+                }`}
+              />
+              <ArrowRight
+                className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 transition-colors ${
+                  dpadDirs.right ? 'text-sky-300' : 'text-slate-400/80'
+                }`}
+              />
+              <ArrowDown
+                className={`pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 h-3.5 w-3.5 transition-colors ${
+                  dpadDirs.down ? 'text-sky-300' : 'text-slate-400/80'
+                }`}
+              />
+              <div
+                className="pointer-events-none absolute left-1/2 top-1/2 h-12 w-12 -ml-6 -mt-6 rounded-full border-2 border-sky-300/85 bg-gradient-to-b from-sky-400/50 to-sky-600/35 shadow-[0_0_16px_rgba(56,189,248,0.45)] transition-transform duration-75"
+                style={{
+                  transform: `translate3d(${dpadKnob.x * 26}px, ${dpadKnob.y * 26}px, 0)`,
+                }}
+              />
+            </div>
+          </div>
+
+          {/* RIGHT THUMB ZONE: Circular Multi-Touch Action Buttons */}
+          <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none">
+            {/* Contextual Scan Clue trigger in Room Escape */}
+            {isBrawl && hud.nearClueLabel && (
               <button
                 type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  triggerAction('interact');
+                }}
+                className="flex min-h-[44px] items-center justify-center rounded-full border-2 border-amber-200 bg-amber-400/90 px-4 text-xs font-bold text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.5)] active:scale-95 touch-none cursor-pointer"
+              >
+                Scan Clue
+              </button>
+            )}
+
+            {/* Top Arc: Spin Kick (K), Slow-Mo Dive (Space), Mega-Shot (L) */}
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label={isBrawl ? 'Taser' : isRun ? 'Heavy Shot' : 'Spin Kick'}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  triggerAction('heavy');
+                }}
+                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-amber-400/65 bg-[#08162a]/70 text-[10px] font-bold leading-tight text-amber-200 backdrop-blur-[2px] active:scale-90 active:bg-amber-400 active:text-slate-950 touch-none cursor-pointer"
+              >
+                <span>{isBrawl ? 'Stun' : isRun ? 'Heavy' : 'Kick'}</span>
+                <span className="text-[8px] opacity-70">K</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label={isBrawl ? 'Sprint Dash' : 'Slow-Mo Dive'}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  triggerAction('dash');
+                }}
+                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-cyan-400/65 bg-[#08162a]/70 text-[10px] font-bold leading-tight text-cyan-200 backdrop-blur-[2px] active:scale-90 active:bg-cyan-400 active:text-slate-950 touch-none cursor-pointer"
+              >
+                <span>{isBrawl ? 'Dash' : 'Dive'}</span>
+                <span className="text-[8px] opacity-70">SPC</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label={isBrawl ? 'Radar Ping' : 'Mega-Shot'}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  triggerAction('special');
+                }}
+                className={`flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 text-[10px] font-bold leading-tight backdrop-blur-[2px] active:scale-90 touch-none cursor-pointer ${
+                  isBrawl
+                    ? 'border-purple-400/65 bg-[#08162a]/70 text-purple-200 active:bg-purple-400 active:text-slate-950'
+                    : megaReady
+                    ? 'border-amber-200 bg-amber-400/90 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
+                    : 'border-sky-400/40 bg-[#08162a]/70 text-slate-200'
+                }`}
+              >
+                <span>{isBrawl ? 'Radar' : 'Mega'}</span>
+                <span className="text-[8px] opacity-75">{isBrawl ? 'L' : `${hud.finisher}%`}</span>
+              </button>
+            </div>
+
+            {/* Bottom Arc: Slide (S), Twin Pistols (J), Jump (W) */}
+            <div className="flex items-end gap-2.5">
+              <button
+                type="button"
+                aria-label="Slide"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   try {
@@ -4565,245 +5093,70 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   }
                   keysRef.current['s'] = true;
                 }}
-                onPointerUp={() => (keysRef.current['s'] = false)}
-                onPointerCancel={() => (keysRef.current['s'] = false)}
-                onLostPointerCapture={() => (keysRef.current['s'] = false)}
-                className="flex min-h-[60px] min-w-[104px] items-center justify-center gap-2 rounded-2xl border-2 border-sky-400/50 bg-[#0d223d]/95 px-4 text-sm font-bold text-sky-100 shadow-lg active:scale-95 active:bg-sky-400 active:text-slate-950 touch-none cursor-pointer"
+                onPointerUp={() => {
+                  keysRef.current['s'] = false;
+                }}
+                onPointerCancel={() => {
+                  keysRef.current['s'] = false;
+                }}
+                onLostPointerCapture={() => {
+                  keysRef.current['s'] = false;
+                }}
+                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-sky-400/60 bg-[#08162a]/72 text-[10px] font-bold leading-tight text-sky-100 backdrop-blur-[2px] active:scale-90 active:bg-sky-400 active:text-slate-950 touch-none cursor-pointer"
               >
-                <ArrowDown className="h-5 w-5" />
-                Slide
+                <span>Slide</span>
+                <span className="text-[8px] opacity-70">S</span>
               </button>
+
               <button
                 type="button"
+                aria-label={isBrawl ? 'Zap or Clue' : isRun ? 'Blast' : 'Twin Pistols'}
                 onPointerDown={(e) => {
                   e.preventDefault();
-                  triggerAction('heavy');
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  holdActionsRef.current.jab = true;
+                  triggerAction('jab');
                 }}
-                className="flex min-h-[46px] min-w-[104px] items-center justify-center gap-1.5 rounded-xl border border-amber-400/55 bg-amber-500/20 px-3 text-xs font-bold text-amber-100 active:scale-95 active:bg-amber-400 active:text-slate-950 touch-none cursor-pointer"
+                onPointerUp={() => {
+                  holdActionsRef.current.jab = false;
+                }}
+                onPointerCancel={() => {
+                  holdActionsRef.current.jab = false;
+                }}
+                onLostPointerCapture={() => {
+                  holdActionsRef.current.jab = false;
+                }}
+                className="flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-sky-300/80 bg-sky-500/35 text-[10px] font-bold leading-tight text-white shadow-[0_0_16px_rgba(56,189,248,0.3)] backdrop-blur-[2px] active:scale-90 active:bg-sky-400 active:text-slate-950 touch-none cursor-pointer"
               >
-                Heavy Shot
+                <span>{isBrawl ? 'Zap' : isRun ? 'Blast' : 'Fire'}</span>
+                <span className="text-[8px] opacity-80">J</span>
+              </button>
+
+              <button
+                type="button"
+                aria-label="Jump"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  triggerAction('jump');
+                }}
+                onPointerUp={() => releaseJumpCut()}
+                onPointerCancel={() => releaseJumpCut()}
+                onLostPointerCapture={() => releaseJumpCut()}
+                className="flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-emerald-300/80 bg-emerald-500/35 text-[11px] font-bold leading-tight text-white shadow-[0_0_18px_rgba(52,211,153,0.32)] backdrop-blur-[2px] active:scale-90 active:bg-emerald-400 active:text-slate-950 touch-none cursor-pointer"
+              >
+                <ArrowUp className="h-4 w-4 -mb-0.5" />
+                <span>Jump</span>
               </button>
             </div>
-          ) : (
-            <div className={`pointer-events-auto flex flex-col items-center gap-1 ${overlayMode ? 'opacity-85' : ''}`}>
-              <div
-                role="application"
-                aria-label={isBrawl ? '4-way movement and ladder pad' : 'Move left, right, or slide down pad'}
-                onPointerDown={(e) => handleDpadPointer(e, true)}
-                onPointerMove={(e) => handleDpadPointer(e, true)}
-                onPointerUp={(e) => handleDpadPointer(e, false)}
-                onPointerCancel={(e) => handleDpadPointer(e, false)}
-                onLostPointerCapture={(e) => handleDpadPointer(e, false)}
-                className={`relative ${padSize} rounded-full border-2 border-sky-400/40 bg-[#08162a]/90 shadow-[inset_0_2px_12px_rgba(2,8,23,0.85)] touch-none cursor-pointer`}
-              >
-                <div className="pointer-events-none absolute inset-2 rounded-full border border-white/10" />
-                {isBrawl && (
-                  <ArrowUp
-                    className={`pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 h-4 w-4 transition-colors ${
-                      dpadDirs.up ? 'text-sky-300' : 'text-slate-400'
-                    }`}
-                  />
-                )}
-                <ArrowLeft
-                  className={`pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 h-4 w-4 transition-colors ${
-                    dpadDirs.left ? 'text-sky-300' : 'text-slate-400'
-                  }`}
-                />
-                <ArrowRight
-                  className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 transition-colors ${
-                    dpadDirs.right ? 'text-sky-300' : 'text-slate-400'
-                  }`}
-                />
-                <ArrowDown
-                  className={`pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 h-4 w-4 transition-colors ${
-                    dpadDirs.down ? 'text-sky-300' : 'text-slate-400'
-                  }`}
-                />
-                <div
-                  className="pointer-events-none absolute left-1/2 top-1/2 h-11 w-11 -ml-[22px] -mt-[22px] rounded-full border-2 border-sky-300/80 bg-gradient-to-b from-sky-400/45 to-sky-600/35 shadow-[0_0_16px_rgba(56,189,248,0.4)] transition-transform duration-75"
-                  style={{
-                    transform: `translate3d(${dpadKnob.x * 26}px, ${dpadKnob.y * 26}px, 0)`,
-                  }}
-                />
-              </div>
-              {!overlayMode && (
-                <span className="text-[10px] font-semibold tracking-wide text-slate-400">
-                  {isBrawl ? 'Move · Climb Ladders' : 'Move · Drag ▼ Slide'}
-                </span>
-              )}
-            </div>
-          )}
-
-          {/* RIGHT THUMB ACTION CLUSTER */}
-          <div className={`pointer-events-auto flex flex-col items-end gap-2 ${overlayMode ? 'opacity-90' : ''}`}>
-            {isRun ? (
-              <>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      try {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                      } catch {
-                        // noop
-                      }
-                      holdActionsRef.current.jab = true;
-                      triggerAction('jab');
-                    }}
-                    onPointerUp={() => {
-                      holdActionsRef.current.jab = false;
-                    }}
-                    onPointerCancel={() => {
-                      holdActionsRef.current.jab = false;
-                    }}
-                    onLostPointerCapture={() => {
-                      holdActionsRef.current.jab = false;
-                    }}
-                    className="flex min-h-[54px] min-w-[78px] flex-col items-center justify-center rounded-2xl border-2 border-cyan-400/60 bg-cyan-500/20 px-3 text-xs font-bold text-cyan-100 active:scale-95 active:bg-cyan-400 active:text-slate-950 touch-none cursor-pointer"
-                  >
-                    <span>Blast</span>
-                    <span className="text-[9px] font-medium opacity-75">Hold Fire</span>
-                  </button>
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      try {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                      } catch {
-                        // noop
-                      }
-                      triggerAction('jump');
-                    }}
-                    onPointerUp={() => releaseJumpCut()}
-                    onPointerCancel={() => releaseJumpCut()}
-                    onLostPointerCapture={() => releaseJumpCut()}
-                    className="flex min-h-[60px] min-w-[88px] flex-col items-center justify-center rounded-2xl border-2 border-sky-300/75 bg-sky-500/30 px-4 text-sm font-bold text-white shadow-[0_0_16px_rgba(56,189,248,0.28)] active:scale-95 active:bg-sky-400 active:text-slate-950 touch-none cursor-pointer"
-                  >
-                    <ArrowUp className="h-5 w-5" />
-                    <span>Jump</span>
-                  </button>
-                </div>
-                <button
-                  type="button"
-                  onPointerDown={(e) => {
-                    e.preventDefault();
-                    triggerAction('special');
-                  }}
-                  className={`flex min-h-[44px] min-w-[174px] items-center justify-center gap-2 rounded-xl border px-3 text-xs font-bold transition-all active:scale-95 touch-none cursor-pointer ${
-                    megaReady
-                      ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
-                      : 'border-purple-400/45 bg-purple-500/15 text-purple-200'
-                  }`}
-                >
-                  <Zap className="h-3.5 w-3.5" />
-                  <span>Mega Beam ({hud.finisher}%)</span>
-                </button>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      triggerAction('heavy');
-                    }}
-                    className="flex min-h-[46px] min-w-[66px] items-center justify-center rounded-xl border border-amber-400/55 bg-amber-500/20 px-2.5 text-xs font-bold text-amber-100 active:scale-95 active:bg-amber-400 active:text-slate-950 touch-none cursor-pointer"
-                  >
-                    {isBrawl ? 'Taser' : 'Kick'}
-                  </button>
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      triggerAction('dash');
-                    }}
-                    className="flex min-h-[46px] min-w-[68px] items-center justify-center rounded-xl border border-cyan-400/55 bg-cyan-500/20 px-2.5 text-xs font-bold text-cyan-100 active:scale-95 active:bg-cyan-400 active:text-slate-950 touch-none cursor-pointer"
-                  >
-                    {isBrawl ? 'Sprint' : 'Slow-Mo'}
-                  </button>
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      triggerAction('special');
-                    }}
-                    className={`flex min-h-[46px] min-w-[66px] items-center justify-center rounded-xl border px-2.5 text-xs font-bold active:scale-95 touch-none cursor-pointer ${
-                      isBrawl
-                        ? 'border-purple-400/55 bg-purple-500/20 text-purple-100 active:bg-purple-400 active:text-slate-950'
-                        : megaReady
-                        ? 'border-amber-300 bg-amber-400 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.45)]'
-                        : 'border-slate-700 bg-slate-900/90 text-slate-300'
-                    }`}
-                  >
-                    {isBrawl ? 'Radar' : `Shot ${hud.finisher}%`}
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      try {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                      } catch {
-                        // noop
-                      }
-                      if (isBrawl && hud.nearClueLabel) {
-                        triggerAction('interact');
-                      } else {
-                        holdActionsRef.current.jab = true;
-                        triggerAction('jab');
-                      }
-                    }}
-                    onPointerUp={() => {
-                      holdActionsRef.current.jab = false;
-                    }}
-                    onPointerCancel={() => {
-                      holdActionsRef.current.jab = false;
-                    }}
-                    onLostPointerCapture={() => {
-                      holdActionsRef.current.jab = false;
-                    }}
-                    className={`flex min-h-[56px] min-w-[104px] flex-col items-center justify-center rounded-2xl border-2 px-3.5 text-sm font-bold shadow-lg active:scale-95 touch-none cursor-pointer ${
-                      isBrawl && hud.nearClueLabel
-                        ? 'border-amber-200 bg-amber-400 text-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.5)]'
-                        : 'border-sky-400/70 bg-sky-500/25 text-sky-100 active:bg-sky-400 active:text-slate-950'
-                    }`}
-                  >
-                    <span>
-                      {isBrawl ? (hud.nearClueLabel ? 'Scan Clue' : 'Zap / Clue') : 'Pistols'}
-                    </span>
-                    <span className="text-[9px] font-medium opacity-80">
-                      {isBrawl && hud.nearClueLabel ? 'Tap Now' : 'Hold Auto'}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      try {
-                        e.currentTarget.setPointerCapture(e.pointerId);
-                      } catch {
-                        // noop
-                      }
-                      triggerAction('jump');
-                    }}
-                    onPointerUp={() => releaseJumpCut()}
-                    onPointerCancel={() => releaseJumpCut()}
-                    onLostPointerCapture={() => releaseJumpCut()}
-                    className="flex min-h-[56px] min-w-[92px] flex-col items-center justify-center rounded-2xl border-2 border-emerald-400/65 bg-emerald-500/20 px-3 text-sm font-bold text-emerald-100 shadow-lg active:scale-95 active:bg-emerald-400 active:text-slate-950 touch-none cursor-pointer"
-                  >
-                    <ArrowUp className="h-4 w-4" />
-                    <span>Jump</span>
-                  </button>
-                </div>
-              </>
-            )}
           </div>
         </div>
       </div>
@@ -4814,12 +5167,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     <div
       className={
         isTheaterFullscreen
-          ? 'fixed inset-0 z-50 flex flex-col justify-between gap-2 bg-[#040c18] p-2 sm:p-3 overflow-hidden'
+          ? 'fixed inset-0 z-50 flex flex-col justify-between bg-[#040c18] overflow-hidden mobile-game-lock'
+          : isMobileInGame
+          ? 'flex-1 min-h-0 flex flex-col overflow-hidden bg-[#040c18] mobile-game-lock'
           : 'space-y-3 sm:space-y-4'
       }
     >
-      {/* === DEDICATED MOBILE STATUS STRIP ABOVE CANVAS (ZERO GAMEPLAY OBSTRUCTION) === */}
-      {dockControlsBelow && phase !== 'MENU' && (
+      {/* === DEDICATED MOBILE STATUS STRIP ABOVE CANVAS (hidden when using clean mobile in-game overlay) === */}
+      {dockControlsBelow && phase !== 'MENU' && !isMobileInGame && (
         <div className="space-y-1.5">
           <div className="arcade-hud rounded-xl px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -4895,6 +5250,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               </button>
               <button
                 type="button"
+                onClick={() => setTogglesOpen(true)}
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-sky-400/50 bg-sky-500/15 text-sky-200 active:bg-sky-500 active:text-slate-950 cursor-pointer"
+                aria-label="Open mobile control toggles"
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
                 onClick={toggleFullscreen}
                 className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 cursor-pointer"
                 aria-label="Toggle fullscreen"
@@ -4929,12 +5292,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       <div
         ref={containerRef}
-        className={`relative w-full overflow-hidden rounded-2xl border border-slate-800 bg-[#061224] shadow-2xl select-none ${
-          activeFullscreen
-            ? 'flex-1 min-h-0'
+        className={`relative w-full overflow-hidden bg-[#061224] shadow-2xl select-none ${
+          activeFullscreen || isMobileInGame
+            ? 'flex-1 min-h-0 rounded-none border-0 mobile-game-lock'
             : phase === 'PLAYING'
-            ? 'aspect-[16/9]'
-            : 'min-h-[480px] sm:min-h-0 sm:aspect-[16/9]'
+            ? 'aspect-[16/9] rounded-2xl border border-slate-800'
+            : 'min-h-[460px] sm:min-h-0 sm:aspect-[16/9] rounded-2xl border border-slate-800'
         }`}
       >
         <canvas
@@ -4986,8 +5349,149 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           className="absolute inset-0 h-full w-full block object-contain touch-none"
         />
 
-        {/* === IN-GAME ARCADE MINI-HUD (Desktop OR Landscape/Fullscreen Overlay) === */}
-        {phase !== 'MENU' && !dockControlsBelow && (
+        {/* === MOBILE IN-GAME MINIMAL CORNER HUD (single ☰ menu button + compact stats) === */}
+        {phase !== 'MENU' && isMobileInGame && (
+          <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))]">
+            <div className="flex items-center gap-2 rounded-xl border border-sky-400/30 bg-[#061224]/75 px-2.5 py-1.5 text-[11px] font-bold tabular-nums">
+              {activeLevelRef.current && (
+                <>
+                  <span className="text-amber-300">{activeLevelRef.current.title}</span>
+                  <span className="text-slate-500">·</span>
+                </>
+              )}
+              <Heart className="h-3.5 w-3.5 text-rose-400 fill-rose-400 shrink-0" />
+              <span className="text-white">{hud.hp}</span>
+              <span className="text-slate-500">·</span>
+              <span className="text-sky-300 font-mono">{hud.score}</span>
+              <span className="text-slate-500">·</span>
+              <span className="text-slate-200 font-mono">{formatTime(hud.timeLeft)}</span>
+              {selectedGameMode === 'stickman_brawl' && (
+                <>
+                  <span className="text-slate-500">·</span>
+                  <span className="text-amber-300">{hud.cluesFound}/{hud.cluesTotal}</span>
+                </>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              aria-label="Open game menu"
+              className="pointer-events-auto flex h-11 w-11 items-center justify-center rounded-xl border border-sky-400/45 bg-[#061224]/82 text-white shadow-lg active:bg-sky-500 active:text-slate-950 cursor-pointer"
+            >
+              <Menu className="h-5 w-5" />
+            </button>
+          </div>
+        )}
+
+        {/* === MOBILE IN-GAME MENU DRAWER (Home, Toggles, Color, Fullscreen, Resume) === */}
+        {mobileMenuOpen && isMobileInGame && (
+          <div
+            className="fixed inset-0 z-40 flex items-center justify-center bg-[#040B16]/82 backdrop-blur-sm p-[max(1rem,env(safe-area-inset-top))]"
+            onClick={() => setMobileMenuOpen(false)}
+          >
+            <div
+              className="w-full max-w-xs arcade-panel rounded-2xl p-4 space-y-3"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <h3 className="font-display text-lg text-white">{gameSpec.shortLabel}</h3>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close menu"
+                  className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-200 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    if (stateRef.current) stateRef.current.phase = 'PLAYING';
+                    setPhase('PLAYING');
+                  }}
+                  className="arcade-btn-primary col-span-2 inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl text-sm font-bold cursor-pointer"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  Resume
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setTogglesOpen(true);
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/15 text-xs font-bold text-sky-200 cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Toggles
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void toggleFullscreen();
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 cursor-pointer"
+                >
+                  {activeFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+                  {activeFullscreen ? 'Window' : 'Fullscreen'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    initMatchState(selectedGameMode, selectedMapId);
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  Restart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void handleExitToLanding();
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 cursor-pointer"
+                >
+                  <Home className="h-3.5 w-3.5 text-sky-400" />
+                  Home
+                </button>
+              </div>
+
+              <div className="space-y-1.5 border-t border-slate-800 pt-2.5">
+                <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
+                  <Palette className="h-3.5 w-3.5 text-sky-400" />
+                  Color
+                </span>
+                <div className="grid grid-cols-5 gap-2">
+                  {YETI_COLORWAYS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => onChangeColorway(c.id)}
+                      title={c.name}
+                      aria-label={c.name}
+                      className={`h-9 w-full rounded-lg border-2 cursor-pointer ${
+                        selectedColorway === c.id ? 'border-white scale-105' : 'border-slate-700 opacity-80'
+                      }`}
+                      style={{ backgroundColor: c.skinHex }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* === IN-GAME ARCADE MINI-HUD (Desktop Only) === */}
+        {phase !== 'MENU' && !dockControlsBelow && !isMobileInGame && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 p-2 sm:p-4 bg-gradient-to-b from-[#040c18]/85 via-[#040c18]/35 to-transparent">
             {/* Left: Player HP & Mode Progress */}
             <div className="pointer-events-auto min-w-[170px] sm:min-w-[225px] arcade-hud px-2.5 sm:px-3 py-1.5 sm:py-2 space-y-1">
@@ -5065,8 +5569,21 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               )}
             </div>
 
-            {/* Center: Timer, Score, Drops & Gems */}
+            {/* Center: Level, Timer, Score, Drops & Gems */}
             <div className="pointer-events-auto flex items-center gap-2.5 sm:gap-4 arcade-hud px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs tabular-nums">
+              {activeLevelRef.current && (
+                <>
+                  <div className="hidden sm:block">
+                    <span className="text-[9px] uppercase tracking-wider text-amber-300/90 block">
+                      {activeLevelRef.current.kind === 'boss' ? 'Boss' : activeLevelRef.current.kind === 'daily' ? 'Daily' : activeLevelRef.current.kind === 'endless' ? 'Endless' : activeLevelRef.current.kind === 'bonus' ? 'Bonus' : 'Stage'}
+                    </span>
+                    <span className="font-mono text-sm font-bold text-amber-200 whitespace-nowrap">
+                      {activeLevelRef.current.title}
+                    </span>
+                  </div>
+                  <div className="hidden sm:block h-6 w-px bg-slate-700" />
+                </>
+              )}
               <div>
                 <span className="text-[9px] sm:text-[10px] uppercase tracking-wider text-slate-400 block">Time</span>
                 <span className="font-mono text-sm sm:text-base font-bold text-white">{formatTime(hud.timeLeft)}</span>
@@ -5137,6 +5654,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setTogglesOpen(true)}
+                  className="arcade-hud inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold text-sky-200 hover:border-sky-400 whitespace-nowrap shrink-0 cursor-pointer"
+                  aria-label="Open control toggles"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                  <span className="hidden sm:inline">Toggles</span>
+                </button>
+                <button
+                  type="button"
                   onClick={toggleFullscreen}
                   className="arcade-hud p-1.5 text-slate-200 hover:border-sky-400 cursor-pointer"
                   aria-label="Toggle fullscreen"
@@ -5171,11 +5697,27 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           </div>
         )}
 
-        {/* === TRANSLUCENT TOUCH OVERLAY FOR LANDSCAPE OR FULLSCREEN MOBILE === */}
+        {/* === TRANSLUCENT TOUCH OVERLAY FOR MOBILE / FULLSCREEN === */}
         {phase === 'PLAYING' && isTouchUI && !dockControlsBelow && renderTouchControls(true)}
 
-        {/* === GAMISH 2D LAUNCHER OVERLAY === */}
-        {phase === 'MENU' && (
+        {/* === GAMISH 2D LAUNCHER & LEVEL SELECT OVERLAY === */}
+        {phase === 'MENU' && menuStep === 'level' && (
+          <LevelSelectOverlay
+            gameMode={selectedGameMode}
+            stageLabel={mapSpec.name}
+            progressDoc={progressDoc ?? null}
+            selectedLevelId={selectedLevelId}
+            saveStatus={saveStatus}
+            onRetrySync={onRetrySync}
+            onSelectLevel={(id) => setSelectedLevelId(id)}
+            onBack={() => setMenuStep('map')}
+            onPlayLevel={(lvl) => {
+              setSelectedLevelId(lvl.id);
+              handleStartFromMenu(lvl.id);
+            }}
+          />
+        )}
+        {phase === 'MENU' && menuStep !== 'level' && (
           <div
             className={`${
               activeFullscreen ? 'absolute' : 'relative sm:absolute'
@@ -5190,6 +5732,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   <span className="rounded bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
                     2D Stickman
                   </span>
+                  <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} className="hidden sm:inline-flex" />
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -5228,7 +5771,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
               {menuStep === 'game' ? (
                 <div className="space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-3">
+                  <div className="grid gap-3 grid-cols-1 md:grid-cols-3">
                     {modes2D.map((gm) => {
                       const active = gm.id === selectedGameMode;
                       const Icon =
@@ -5257,19 +5800,22 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                             onChangeGameMode(gm.id);
                             setMenuStep('map');
                           }}
-                          className={`overflow-hidden text-left rounded-xl border-2 transition-all cursor-pointer ${
+                          className={`overflow-hidden text-left rounded-xl border-2 transition-all cursor-pointer min-h-[60px] ${
                             active
                               ? 'border-sky-400 bg-sky-500/15 shadow-[0_0_20px_rgba(56,189,248,0.2)]'
                               : 'border-slate-700/80 bg-slate-900/90 hover:border-sky-400/60'
                           }`}
                         >
-                          <div className={`bg-gradient-to-br ${grad} px-3.5 py-3 border-b border-white/10 flex items-center justify-between`}>
-                            <Icon className="h-6 w-6 text-amber-300" />
+                          <div className={`bg-gradient-to-br ${grad} px-3.5 py-2.5 md:py-3 border-b border-white/10 flex items-center justify-between`}>
+                            <div className="flex items-center gap-3">
+                              <Icon className="h-6 w-6 text-amber-300 shrink-0" />
+                              <h3 className="font-display text-lg text-white leading-tight md:hidden">{gm.name}</h3>
+                            </div>
                             <span className="rounded bg-slate-950/70 border border-amber-400/35 px-2 py-0.5 text-[10px] font-bold text-amber-200">
                               2D
                             </span>
                           </div>
-                          <div className="p-3.5 space-y-1.5">
+                          <div className="hidden md:block p-3.5 space-y-1.5">
                             <h3 className="font-display text-lg text-white leading-tight">{gm.name}</h3>
                             <span className="text-[11px] font-semibold text-sky-300 block">{quickTag}</span>
                           </div>
@@ -5288,7 +5834,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                           key={gm.id}
                           type="button"
                           onClick={() => onChangeGameMode(gm.id)}
-                          className="rounded-lg border border-sky-400/40 bg-[#081322] px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-400 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          className="min-h-[44px] md:min-h-0 rounded-lg border border-sky-400/40 bg-[#081322] px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-400 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           {gm.shortLabel}
                         </button>
@@ -5298,7 +5844,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </div>
               ) : (
                 <div className="space-y-4">
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
                     {ARENA_MAPS.map((m) => {
                       const active = m.id === selectedMapId;
                       const detail = getMapModeDetails(m.id, selectedGameMode);
@@ -5315,7 +5861,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                           key={m.id}
                           type="button"
                           onClick={() => onChangeMapId(m.id)}
-                          className={`overflow-hidden text-left rounded-xl border-2 transition-all cursor-pointer ${
+                          className={`overflow-hidden text-left rounded-xl border-2 transition-all cursor-pointer min-h-[56px] ${
                             active
                               ? 'border-sky-400 bg-sky-500/15 shadow-[0_0_20px_rgba(56,189,248,0.2)]'
                               : 'border-slate-700/80 bg-slate-900/90 hover:border-slate-500'
@@ -5331,15 +5877,50 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                           </div>
                           <div className="p-3 space-y-1">
                             <span className="font-display text-lg text-white block leading-tight">{m.name}</span>
-                            <span className="text-[11px] font-medium text-slate-400 block truncate">{m.subtitle}</span>
+                            <span className="hidden md:block text-[11px] font-medium text-slate-400 truncate">{m.subtitle}</span>
                           </div>
                         </button>
                       );
                     })}
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                    <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1 relative">
+                    {/* Mobile collapsed Color button + popover */}
+                    <div className="md:hidden relative">
+                      <button
+                        type="button"
+                        onClick={() => setColorPopoverOpen((v) => !v)}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-bold text-slate-200 cursor-pointer"
+                      >
+                        <Palette className="h-4 w-4 text-sky-400" />
+                        <span>Color</span>
+                      </button>
+                      {colorPopoverOpen && (
+                        <div className="absolute bottom-full left-0 mb-2 z-30 w-56 rounded-xl border border-sky-400/40 bg-[#081322] p-3 shadow-2xl">
+                          <div className="grid grid-cols-5 gap-2">
+                            {YETI_COLORWAYS.map((c) => (
+                              <button
+                                key={c.id}
+                                type="button"
+                                onClick={() => {
+                                  onChangeColorway(c.id);
+                                  setColorPopoverOpen(false);
+                                }}
+                                title={c.name}
+                                aria-label={c.name}
+                                className={`h-8 w-8 rounded-md border-2 cursor-pointer ${
+                                  selectedColorway === c.id ? 'border-white scale-105' : 'border-slate-700'
+                                }`}
+                                style={{ backgroundColor: c.skinHex }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Desktop inline swatches */}
+                    <div className="hidden md:flex flex-wrap items-center gap-2">
                       <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Yeti:</span>
                       {YETI_COLORWAYS.map((c) => (
                         <button
@@ -5356,11 +5937,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                         />
                       ))}
                     </div>
+
                     {!yeti && (
                       <button
                         type="button"
                         onClick={onMintPrompt}
-                        className="text-xs font-bold text-sky-400 hover:text-sky-300 underline underline-offset-4 cursor-pointer"
+                        className="min-h-[44px] md:min-h-0 text-xs font-bold text-sky-400 hover:text-sky-300 underline underline-offset-4 cursor-pointer"
                       >
                         Mint Lofi Yeti
                       </button>
@@ -5369,17 +5951,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </div>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-sky-400/15 pt-3.5">
-                {isTouchUI ? (
-                  <p className="text-[11px] font-semibold text-sky-200/90">
-                    {selectedGameMode === 'stickman_run'
-                      ? 'Mobile Pad: Left Thumb Slide/Heavy · Right Thumb Jump ×2 & Blast'
-                      : selectedGameMode === 'stickman_brawl'
-                      ? 'Mobile Pad: Left Thumb Move & Climb Ladders · Right Thumb Clue/Zap, Taser & Jump'
-                      : 'Mobile Pad: Left Thumb Move/Slide · Right Thumb Hold Pistols, Kick, Slow-Mo & Jump'}
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
+              <div className="sticky bottom-0 -mx-3.5 px-3.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3 bg-[#081322]/96 md:static md:mx-0 md:px-0 md:pb-0 md:bg-transparent flex flex-wrap items-center justify-between gap-3 border-t border-sky-400/15">
+                {!isMobileDevice && (
+                  <div className="hidden md:flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
                     {selectedGameMode === 'stickman_run' ? (
                       <>
                         <span><span className="arcade-kbd">W</span> Jump</span>
@@ -5407,11 +5981,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 )}
                 <button
                   type="button"
-                  onClick={handleStartFromMenu}
-                  className="arcade-btn-primary inline-flex w-full sm:w-auto min-h-[46px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer"
+                  onClick={() => setMenuStep('level')}
+                  className="arcade-btn-primary inline-flex w-full md:w-auto min-h-[48px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-bold uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Play className="h-4 w-4 fill-current" />
-                  Play Now
+                  Select Level
                 </button>
               </div>
             </div>
@@ -5465,9 +6039,50 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   <Home className="h-3.5 w-3.5" />
                   Home
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setTogglesOpen(true)}
+                  className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-sky-200 hover:border-sky-400 cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                  Mobile &amp; Control Toggles
+                </button>
               </div>
             </div>
           </div>
+        )}
+
+        {/* === LEVEL COMPLETE OVERLAY === */}
+        {phase === 'LEVEL_COMPLETE' && levelCompleteData && (
+          <LevelCompleteOverlay
+            level={levelCompleteData.level}
+            stars={levelCompleteData.stars}
+            score={levelCompleteData.score}
+            timeSec={levelCompleteData.timeSeconds}
+            hpPct={levelCompleteData.healthLeftPct}
+            collectiblesFound={levelCompleteData.collectiblesFound}
+            collectiblesTotal={levelCompleteData.collectiblesTarget}
+            coinsEarned={levelCompleteData.coinsEarned}
+            unlockedNextLabel={levelCompleteData.unlockedNext}
+            saveStatus={saveStatus}
+            onRetrySync={onRetrySync}
+            hasNextLevel={(() => {
+              const gKey = toProgressionGameKey(selectedGameMode);
+              const nId = getNextRegularLevelId(levelCompleteData.level.id);
+              if (!nId) return false;
+              return progressDoc ? isLevelUnlocked(progressDoc, gKey, nId) : true;
+            })()}
+            onNextLevel={() => {
+              const nId = getNextRegularLevelId(levelCompleteData.level.id);
+              if (nId) initMatchState(selectedGameMode, selectedMapId, nId);
+            }}
+            onRetry={() => initMatchState(selectedGameMode, selectedMapId, levelCompleteData.level.id)}
+            onLevelSelect={() => {
+              if (stateRef.current) stateRef.current.phase = 'MENU';
+              setMenuStep('level');
+              setPhase('MENU');
+            }}
+          />
         )}
 
         {/* === GAME OVER / VICTORY OVERLAY === */}
@@ -5476,23 +6091,68 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             summary={summary}
             lifeDepleted={hud.hp <= 0}
             claimStatus={claimStatus}
+            levelLabel={activeLevelRef.current?.title}
+            saveStatus={saveStatus}
+            onRetrySync={onRetrySync}
+            onLevelSelect={() => {
+              if (stateRef.current) stateRef.current.phase = 'MENU';
+              setMenuStep('level');
+              setPhase('MENU');
+            }}
             onClaimSummary={handleClaim}
-            onRestart={() => initMatchState(selectedGameMode, selectedMapId)}
+            onRestart={() => initMatchState(selectedGameMode, selectedMapId, selectedLevelId)}
             onReturnToMenu={() => {
               if (stateRef.current) stateRef.current.phase = 'MENU';
+              setMenuStep('game');
               setPhase('MENU');
             }}
             onReturnHome={handleExitToLanding}
             onShare={() => onShareRun(summary)}
           />
         )}
+
+        {isPortraitBlocked && (
+          <MobileRotateOverlay
+            gameName={gameSpec.name}
+            prefs={mobilePrefs}
+            showTouchControls={isTouchUI}
+            muted={muted}
+            onUpdatePrefs={updateMobilePrefs}
+            onToggleMute={() => {
+              soundEngine.muted = !soundEngine.muted;
+              setMuted(soundEngine.muted);
+            }}
+            onRotateNow={() => {
+              void requestLandscapeOrientation(containerRef.current);
+            }}
+            onReturnMenu={() => {
+              if (stateRef.current) stateRef.current.phase = 'MENU';
+              setPhase('MENU');
+            }}
+          />
+        )}
+
+        <MobileTogglesDrawer
+          open={togglesOpen}
+          onClose={() => setTogglesOpen(false)}
+          prefs={mobilePrefs}
+          showTouchControls={isTouchUI}
+          muted={muted}
+          isFullscreen={activeFullscreen}
+          onUpdatePrefs={updateMobilePrefs}
+          onToggleMute={() => {
+            soundEngine.muted = !soundEngine.muted;
+            setMuted(soundEngine.muted);
+          }}
+          onToggleFullscreen={toggleFullscreen}
+        />
       </div>
 
       {/* === HANDHELD GAMEPAD DECK BELOW CANVAS (PORTRAIT MOBILE / TOUCH MODE) === */}
       {phase === 'PLAYING' && dockControlsBelow && renderTouchControls(false)}
 
-      {/* Compact Single-Row Keycap, Touch-Pad Toggle & Power-Up Console Bar */}
-      {!activeFullscreen && (
+      {/* Compact Single-Row Keycap, Touch-Pad Toggle & Power-Up Console Bar (hidden on mobile during gameplay) */}
+      {!activeFullscreen && !isMobileInGame && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 arcade-hud rounded-xl px-3 py-2 text-xs text-slate-300">
           <div className="hidden md:flex flex-wrap items-center gap-2.5">
             {selectedGameMode === 'stickman_run' ? (
@@ -5541,11 +6201,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             <button
               type="button"
               onClick={() =>
-                setTouchLayoutMode((prev) =>
-                  prev === 'auto' ? (isTouchUI ? 'off' : 'on') : prev === 'on' ? 'off' : 'on'
-                )
+                updateMobilePrefs({ touchControls: isTouchUI ? 'off' : 'on' })
               }
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 isTouchUI
                   ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
                   : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-400'
@@ -5553,6 +6211,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             >
               <Gamepad2 className="h-3.5 w-3.5" />
               Touch Pad: {isTouchUI ? 'On' : 'Off'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setTogglesOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-sky-200 hover:border-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+              Toggles
             </button>
           </div>
         </div>

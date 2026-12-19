@@ -2,26 +2,42 @@ import { useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
 import { ConnectButton } from '@mysten/dapp-kit-react/ui';
 import { Transaction } from '@mysten/sui/transactions';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { Home } from 'lucide-react';
+import { BookOpen, Gamepad2, Home, Trophy, User } from 'lucide-react';
 import type {
   CharacterId,
   CosmeticSlot,
   CustomCharacterColors,
   GameModeId,
   LeaderboardEntry,
+  LevelCompletionMetrics,
   MapId,
   NavTab,
+  PlayerProgressDoc,
   RunSummary,
+  SaveSyncStatus,
   WellImpactState,
   YetiColorId,
   YetiObject,
 } from './types';
 import { LandingHero3D } from './components/LandingHero3D';
 import { YetiArenaCanvas } from './components/YetiArenaCanvas';
+import { SnowDrifterRacing3D } from './components/SnowDrifterRacing3D';
 import { StickmanArcadeCanvas } from './components/StickmanArcadeCanvas';
 import { MyYetiView } from './components/MyYetiView';
 import { LeaderboardWellView } from './components/LeaderboardWellView';
 import { DocsAndMoveView } from './components/DocsAndMoveView';
+import { useMobileViewportPrefs } from './components/MobilePlayGate';
+import {
+  authenticateWithSuiWallet,
+  clearWalletSession,
+  createDefaultPlayerProgress,
+  flushPendingLevelSaves,
+  getSessionWallet,
+  loadGuestProgress,
+  saveSelectedYetiCloud,
+  submitLevelComplete,
+  unlockCharacterCloud,
+} from './lib/progressionClient';
 import { GAME_MODES, getGameModeSpec } from './data/gameCatalog';
 import {
   anchorGameDataOnChain,
@@ -38,7 +54,9 @@ const STORAGE_CUSTOM_COLORS_KEY = 'yeti_flurry_custom_colors';
 export default function App() {
   const dAppKit = useDAppKit();
   const walletConnection = useWalletConnection();
+  const { isMobileDevice } = useMobileViewportPrefs();
   const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [isGamePlaying, setIsGamePlaying] = useState(false);
   const [autoLaunchMode, setAutoLaunchMode] = useState<'launcher' | 'choose_map' | 'tunnel' | null>(null);
   const [selectedGameMode, setSelectedGameMode] = useState<GameModeId>('survival');
   const [selectedMapId, setSelectedMapId] = useState<MapId>('glacier_well');
@@ -60,6 +78,12 @@ export default function App() {
   });
   const [yeti, setYeti] = useState<YetiObject | null>(null);
   const [walletInfo, setWalletInfo] = useState<SuiTestnetWalletInfo | null>(null);
+  const [progressDoc, setProgressDoc] = useState<PlayerProgressDoc>(
+    () => loadGuestProgress() || createDefaultPlayerProgress('guest')
+  );
+  const [saveStatus, setSaveStatus] = useState<SaveSyncStatus>('guest');
+  const [walletSignedIn, setWalletSignedIn] = useState(false);
+  const [authBusy, setAuthBusy] = useState(false);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
   const [wellImpact, setWellImpact] = useState<WellImpactState>({
     totalDropsCollected: 2740,
@@ -69,6 +93,8 @@ export default function App() {
   });
   const [toast, setToast] = useState<string | null>(null);
   const bootstrappedWalletRef = useRef<string | null>(null);
+  const progressDocRef = useRef(progressDoc);
+  progressDocRef.current = progressDoc;
   const bootstrapPayloadRef = useRef({
     yeti,
     selectedCharacterId,
@@ -89,15 +115,96 @@ export default function App() {
     }, 3200);
   }, []);
 
+  const handleSignCloudSave = useCallback(async () => {
+    const addr = walletConnection.account?.address;
+    if (!addr) return;
+    setAuthBusy(true);
+    try {
+      const { player, mergedGuestCount } = await authenticateWithSuiWallet(addr, dAppKit);
+      setProgressDoc(player);
+      setWalletSignedIn(true);
+      setSaveStatus('saved');
+      if (mergedGuestCount > 0) {
+        showToast(`Cloud save synced! Merged ${mergedGuestCount} guest level clears.`);
+      } else {
+        showToast('Signed in to cloud progression save.');
+      }
+    } catch (err) {
+      setSaveStatus('guest');
+      showToast(err instanceof Error ? err.message : 'Signature cancelled — playing in guest mode.');
+    } finally {
+      setAuthBusy(false);
+    }
+  }, [dAppKit, showToast, walletConnection.account?.address]);
+
+  const handleRetrySync = useCallback(async () => {
+    if (!walletSignedIn) {
+      if (walletConnection.account?.address) {
+        await handleSignCloudSave();
+      }
+      return;
+    }
+    setSaveStatus('saving');
+    const latest = await flushPendingLevelSaves();
+    if (latest) {
+      setProgressDoc(latest);
+      setSaveStatus('saved');
+      showToast('Offline progress synced to cloud.');
+    } else {
+      setSaveStatus(navigator.onLine ? 'saved' : 'offline');
+    }
+  }, [handleSignCloudSave, showToast, walletConnection.account?.address, walletSignedIn]);
+
+  const handleLevelComplete = useCallback(
+    async (metrics: LevelCompletionMetrics): Promise<{ coinsEarned: number; unlockedNext: string | null }> => {
+      setSaveStatus(walletSignedIn ? 'saving' : 'guest');
+      const result = await submitLevelComplete(progressDocRef.current, {
+        ...metrics,
+        playerName: yeti?.name || 'Lofi Cub',
+      });
+      setProgressDoc(result.player);
+      if (result.syncedToCloud) {
+        setSaveStatus('saved');
+      } else if (result.offlineQueued) {
+        setSaveStatus('offline');
+      } else {
+        setSaveStatus(walletSignedIn ? 'idle' : 'guest');
+      }
+      if (result.newAchievements.length > 0) {
+        showToast(`Achievement unlocked: ${result.newAchievements[0]}!`);
+      }
+      return { coinsEarned: result.coinsEarned, unlockedNext: result.unlockedNext };
+    },
+    [showToast, walletSignedIn, yeti?.name]
+  );
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (getSessionWallet()) {
+        void handleRetrySync();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [handleRetrySync]);
+
   useEffect(() => {
     const walletAddress = walletConnection.account?.address;
     if (!walletAddress) {
       bootstrappedWalletRef.current = null;
       setWalletInfo(null);
+      clearWalletSession();
+      setWalletSignedIn(false);
+      setSaveStatus('guest');
+      setProgressDoc(loadGuestProgress() || createDefaultPlayerProgress('guest'));
       return;
     }
     if (bootstrappedWalletRef.current === walletAddress) return;
     bootstrappedWalletRef.current = walletAddress;
+    if (getSessionWallet() !== walletAddress.toLowerCase()) {
+      clearWalletSession();
+      setWalletSignedIn(false);
+    }
 
     let cancelled = false;
     const bootstrapWallet = async () => {
@@ -242,6 +349,14 @@ export default function App() {
     },
     []
   );
+
+  useEffect(() => {
+    if (activeTab !== 'arena') {
+      setIsGamePlaying(false);
+    }
+  }, [activeTab]);
+
+  const hideMobileChrome = activeTab === 'arena' && isGamePlaying && isMobileDevice;
 
   const persistBlockchainSnapshot = useCallback(
     async (targetYeti: YetiObject, interactiveWalletSign: boolean) => {
@@ -529,75 +644,79 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen bg-[#081322] text-slate-100 flex flex-col">
-      {/* Strict 3-Zone Top Bar Contract (adapts to compact 2-tier bar on mobile) */}
-      <header
-        className={`z-30 transition-colors duration-200 ${
-          activeTab === 'home'
-            ? 'fixed top-0 inset-x-0 bg-[#061120]/85 md:bg-transparent md:bg-gradient-to-b md:from-[#061120]/75 md:via-[#061120]/30 md:to-transparent backdrop-blur-md md:backdrop-blur-[3px] border-b border-white/10'
-            : 'sticky top-0 border-b border-slate-800/90 bg-[#0A1728]/92 backdrop-blur-md'
-        }`}
-      >
-        <div className="mx-auto flex max-w-[1200px] flex-wrap md:flex-nowrap items-center justify-between gap-x-2 gap-y-1.5 md:gap-8 px-3 sm:px-6 py-2 md:py-3.5">
-          {/* Zone 1: Pixel Forge 3D Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('home')}
-            className="order-1 title-3d-game-sm text-base min-[380px]:text-lg sm:text-2xl hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 text-left py-0.5"
-          >
-            Yeti Flurry Rush
-          </button>
-
-          {/* Zone 2: Clean single-line Navigation Links (scrolls cleanly on mobile Row 2) */}
-          <nav className="order-3 md:order-2 w-full md:w-auto flex items-center justify-between sm:justify-start gap-4 sm:gap-6 md:gap-7 text-xs sm:text-sm font-semibold tracking-wide overflow-x-auto no-scrollbar border-t border-white/10 md:border-t-0 pt-1.5 md:pt-0">
-            {(
-              [
-                { key: 'arena', label: 'Play Arena' },
-                { key: 'yeti', label: 'Characters & Chain' },
-                { key: 'leaderboard', label: 'Leaderboard' },
-                { key: 'docs', label: 'Game & Move' },
-              ] as const
-            ).map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setActiveTab(item.key)}
-                className={`whitespace-nowrap shrink-0 py-1.5 md:py-1 border-b-2 transition-colors ${
-                  activeTab === item.key
-                    ? 'border-sky-400 text-white'
-                    : activeTab === 'home'
-                    ? 'border-transparent text-slate-200/90 hover:text-white hover:border-sky-400/60'
-                    : 'border-transparent text-slate-400 hover:text-slate-100'
-                }`}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-
-          {/* Zone 3: Primary Action + Wallet */}
-          <div className="order-2 md:order-3 flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <div className={activeTab === 'arena' ? 'hidden sm:block' : ''}>
-              <ConnectButton />
-            </div>
+    <div
+      className={`min-h-screen bg-[#081322] text-slate-100 flex flex-col overflow-x-hidden ${
+        hideMobileChrome ? 'overflow-hidden h-[100dvh]' : ''
+      }`}
+    >
+      {/* Top Bar: Mobile shows ONLY logo + compact Connect Wallet; Desktop keeps 3-zone header */}
+      {!hideMobileChrome && (
+        <header
+          className={`z-30 transition-colors duration-200 ${
+            activeTab === 'home'
+              ? 'fixed top-0 inset-x-0 bg-[#061120]/85 md:bg-transparent md:bg-gradient-to-b md:from-[#061120]/75 md:via-[#061120]/30 md:to-transparent backdrop-blur-md md:backdrop-blur-[3px] border-b border-white/10'
+              : 'sticky top-0 border-b border-slate-800/90 bg-[#0A1728]/92 backdrop-blur-md'
+          }`}
+        >
+          <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-2 md:gap-8 px-3 sm:px-6 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:py-3.5">
+            {/* Zone 1: Pixel Forge 3D Brand Wordmark */}
             <button
               type="button"
-              onClick={() =>
-                activeTab === 'home' ? launchArena('launcher') : setActiveTab('yeti')
-              }
-              className={`rounded-lg bg-sky-500 px-2.5 sm:px-4 py-2 text-[11px] sm:text-xs font-bold tracking-wide text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.28)] hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'arena' ? 'hidden sm:inline-flex' : ''
-              }`}
+              onClick={() => setActiveTab('home')}
+              className="title-3d-game-sm text-base min-[380px]:text-lg sm:text-2xl hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 text-left py-1 min-h-[44px] md:min-h-0 flex items-center cursor-pointer"
             >
-              {activeTab === 'home'
-                ? 'Launch Game'
-                : yeti
-                ? `${yeti.name} · Lv ${yeti.level}`
-                : 'Create Hero'}
+              Yeti Flurry Rush
             </button>
+
+            {/* Zone 2: Desktop-only single-line Navigation Links (mobile uses bottom tab bar) */}
+            <nav className="hidden md:flex items-center gap-6 md:gap-7 text-sm font-semibold tracking-wide">
+              {(
+                [
+                  { key: 'arena', label: 'Play Arena' },
+                  { key: 'yeti', label: 'Characters & Chain' },
+                  { key: 'leaderboard', label: 'Leaderboard' },
+                  { key: 'docs', label: 'Game & Move' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setActiveTab(item.key)}
+                  className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
+                    activeTab === item.key
+                      ? 'border-sky-400 text-white'
+                      : activeTab === 'home'
+                      ? 'border-transparent text-slate-200/90 hover:text-white hover:border-sky-400/60'
+                      : 'border-transparent text-slate-400 hover:text-slate-100'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </nav>
+
+            {/* Zone 3: Wallet (always visible; compact on mobile) + Desktop-only primary action */}
+            <div className="flex items-center gap-2 shrink-0 max-w-[52%] md:max-w-none">
+              <div className="scale-[0.88] origin-right md:scale-100">
+                <ConnectButton />
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  activeTab === 'home' ? launchArena('launcher') : setActiveTab('yeti')
+                }
+                className="hidden md:inline-flex rounded-lg bg-sky-500 px-4 py-2 text-xs font-bold tracking-wide text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.28)] hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {activeTab === 'home'
+                  ? 'Launch Game'
+                  : yeti
+                  ? `${yeti.name} · Lv ${yeti.level}`
+                  : 'Create Hero'}
+              </button>
+            </div>
           </div>
-        </div>
-      </header>
+        </header>
+      )}
 
       {/* Full-Bleed 3D Landing Page OR Contained App Views */}
       {activeTab === 'home' ? (
@@ -611,46 +730,55 @@ export default function App() {
           />
         </main>
       ) : (
-        <main className="mx-auto w-full max-w-[1200px] flex-1 px-2.5 sm:px-6 py-2.5 sm:py-5">
+        <main
+          className={
+            hideMobileChrome
+              ? 'w-full flex-1 min-h-0 p-0 overflow-hidden flex flex-col'
+              : 'mx-auto w-full max-w-[1200px] flex-1 px-2.5 sm:px-6 py-2.5 sm:py-5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-5'
+          }
+        >
           {activeTab === 'arena' && (
-            <div className="space-y-2.5 sm:space-y-3">
-              {/* Compact Arcade Game Switcher Ribbon */}
-              <div className="flex items-center gap-1.5 rounded-xl arcade-hud px-2.5 py-2 overflow-x-auto">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('home')}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 mr-0.5"
-                >
-                  <Home className="h-3.5 w-3.5 text-sky-400" />
-                  Home
-                </button>
+            <div className={hideMobileChrome ? 'flex-1 min-h-0 flex flex-col' : 'space-y-2.5 sm:space-y-3'}>
+              {/* Game Picker: Snap-scroll strip on mobile, full ribbon on desktop; hidden during mobile gameplay */}
+              {!hideMobileChrome && (
+                <div className="flex items-center gap-1.5 rounded-xl arcade-hud px-2 py-1.5 overflow-x-auto no-scrollbar snap-x snap-mandatory">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('home')}
+                    aria-label="Back to Home"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 snap-start cursor-pointer"
+                  >
+                    <Home className="h-4 w-4 text-sky-400" />
+                    <span className="hidden md:inline">Home</span>
+                  </button>
 
-                {GAME_MODES.map((gm) => {
-                  const isActive = selectedGameMode === gm.id;
-                  const is2D = gm.dimension === '2D';
-                  return (
-                    <button
-                      key={gm.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedGameMode(gm.id);
-                        setAutoLaunchMode('choose_map');
-                      }}
-                      className={`min-h-[38px] rounded-lg px-2.5 py-1.5 text-xs font-bold tracking-wide transition-all whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? is2D
-                            ? 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
-                            : 'bg-sky-400 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
-                          : is2D
-                          ? 'border border-amber-500/25 bg-[#081527] text-amber-200/85 hover:border-amber-400 hover:text-amber-100'
-                          : 'border border-sky-500/25 bg-[#081527] text-sky-100/85 hover:border-sky-400 hover:text-white'
-                      }`}
-                    >
-                      {gm.shortLabel}
-                    </button>
-                  );
-                })}
-              </div>
+                  {GAME_MODES.map((gm) => {
+                    const isActive = selectedGameMode === gm.id;
+                    const is2D = gm.dimension === '2D';
+                    return (
+                      <button
+                        key={gm.id}
+                        type="button"
+                        onClick={() => {
+                          setSelectedGameMode(gm.id);
+                          setAutoLaunchMode('choose_map');
+                        }}
+                        className={`min-h-[44px] rounded-lg px-3.5 py-2 text-xs font-bold tracking-wide transition-all whitespace-nowrap shrink-0 snap-start cursor-pointer ${
+                          isActive
+                            ? is2D
+                              ? 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
+                              : 'bg-sky-400 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
+                            : is2D
+                            ? 'border border-amber-500/25 bg-[#081527] text-amber-200/85 hover:border-amber-400 hover:text-amber-100'
+                            : 'border border-sky-500/25 bg-[#081527] text-sky-100/85 hover:border-sky-400 hover:text-white'
+                        }`}
+                      >
+                        {gm.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
 
               {getGameModeSpec(selectedGameMode).dimension === '2D' ? (
                 <StickmanArcadeCanvas
@@ -670,6 +798,35 @@ export default function App() {
                   onRecordRun={handleRecordRun}
                   onShareRun={handleShareRun}
                   onReturnHome={() => setActiveTab('home')}
+                  onPlayingStateChange={setIsGamePlaying}
+                  progressDoc={progressDoc}
+                  saveStatus={saveStatus}
+                  onRetrySync={() => void handleRetrySync()}
+                  onLevelComplete={handleLevelComplete}
+                />
+              ) : selectedGameMode === 'car_racing' ? (
+                <SnowDrifterRacing3D
+                  yeti={yeti}
+                  playerName={yeti?.name || 'Lofi Cub'}
+                  selectedGameMode={selectedGameMode}
+                  onChangeGameMode={setSelectedGameMode}
+                  selectedMapId={selectedMapId}
+                  onChangeMapId={setSelectedMapId}
+                  selectedCharacterId={yeti?.characterId || selectedCharacterId}
+                  selectedColorway={selectedColorway}
+                  customColors={yeti?.customColors || customColors}
+                  onChangeColorway={handleChangeColorway}
+                  autoLaunchMode={autoLaunchMode}
+                  onAutoLaunchHandled={() => setAutoLaunchMode(null)}
+                  onMintPrompt={() => setActiveTab('yeti')}
+                  onRecordRun={handleRecordRun}
+                  onShareRun={handleShareRun}
+                  onReturnHome={() => setActiveTab('home')}
+                  onPlayingStateChange={setIsGamePlaying}
+                  progressDoc={progressDoc}
+                  saveStatus={saveStatus}
+                  onRetrySync={() => void handleRetrySync()}
+                  onLevelComplete={handleLevelComplete}
                 />
               ) : (
                 <YetiArenaCanvas
@@ -691,6 +848,11 @@ export default function App() {
                   onRecordRun={handleRecordRun}
                   onShareRun={handleShareRun}
                   onReturnHome={() => setActiveTab('home')}
+                  onPlayingStateChange={setIsGamePlaying}
+                  progressDoc={progressDoc}
+                  saveStatus={saveStatus}
+                  onRetrySync={() => void handleRetrySync()}
+                  onLevelComplete={handleLevelComplete}
                 />
               )}
             </div>
@@ -700,7 +862,12 @@ export default function App() {
             <MyYetiView
               yeti={yeti}
               selectedCharacterId={yeti?.characterId || selectedCharacterId}
-              onChangeCharacter={handleChangeCharacter}
+              onChangeCharacter={async (charId) => {
+                await handleChangeCharacter(charId);
+                void saveSelectedYetiCloud(charId).then((updated) => {
+                  if (updated) setProgressDoc(updated);
+                });
+              }}
               selectedColorway={selectedColorway}
               onChangeColorway={handleChangeColorway}
               customColors={yeti?.customColors || customColors}
@@ -713,6 +880,20 @@ export default function App() {
               onClaimQuest={handleClaimQuest}
               onSyncBlockchain={handleSyncBlockchain}
               onGoToArena={() => launchArena('launcher')}
+              progressDoc={progressDoc}
+              saveStatus={saveStatus}
+              walletSignedIn={walletSignedIn}
+              authBusy={authBusy}
+              onSignCloudSave={() => void handleSignCloudSave()}
+              onRetrySync={() => void handleRetrySync()}
+              onUnlockCharacter={async (charId, method) => {
+                const res = await unlockCharacterCloud(progressDocRef.current, charId, method);
+                if (res.ok && res.player) {
+                  setProgressDoc(res.player);
+                  showToast(`Unlocked ${charId.replace('_', ' ')}!`);
+                }
+                return { ok: res.ok, error: res.error };
+              }}
             />
           )}
 
@@ -727,16 +908,52 @@ export default function App() {
         </main>
       )}
 
-      {/* Quiet Footer */}
-      <footer className="border-t border-slate-800/80 py-5 px-6 text-center text-xs text-slate-500">
-        Yeti Flurry Rush · Lofi the Yeti on Sui Network
-      </footer>
+      {/* Quiet Footer (hidden on mobile during gameplay) */}
+      {!hideMobileChrome && (
+        <footer className="border-t border-slate-800/80 py-5 px-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-5 text-center text-xs text-slate-500">
+          Yeti Flurry Rush · Fan-made, not affiliated with Sui or referenced projects.
+        </footer>
+      )}
+
+      {/* Fixed Bottom Tab Bar on Mobile (hidden while in-game) */}
+      {!hideMobileChrome && (
+        <nav
+          aria-label="Mobile navigation"
+          className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-sky-400/20 bg-[#071324]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="grid grid-cols-4 items-center">
+            {(
+              [
+                { key: 'arena', label: 'Play', Icon: Gamepad2 },
+                { key: 'yeti', label: 'Heroes', Icon: User },
+                { key: 'leaderboard', label: 'Ranks', Icon: Trophy },
+                { key: 'docs', label: 'Guide', Icon: BookOpen },
+              ] as const
+            ).map(({ key, label, Icon }) => {
+              const isActive = activeTab === key;
+              return (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setActiveTab(key)}
+                  className={`flex min-h-[54px] flex-col items-center justify-center gap-1 px-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                    isActive ? 'text-sky-300' : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Icon className="h-5 w-5" />
+                  <span className="leading-none">{label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </nav>
+      )}
 
       {/* Toast Notification */}
       {toast && (
         <div
           role="status"
-          className="fixed bottom-5 right-5 z-50 rounded-xl border border-sky-500/40 bg-[#0D1C30] px-4 py-2.5 text-xs font-medium text-sky-200 shadow-lg"
+          className="fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 left-4 right-4 md:left-auto md:right-5 z-50 rounded-xl border border-sky-500/40 bg-[#0D1C30] px-4 py-2.5 text-xs font-medium text-sky-200 shadow-lg text-center md:text-left"
         >
           {toast}
         </div>

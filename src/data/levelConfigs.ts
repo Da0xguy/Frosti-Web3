@@ -1,0 +1,887 @@
+import type {
+  BossConfig,
+  GameModeId,
+  GameProgress,
+  LevelConfig,
+  LevelId,
+  LevelKind,
+  PlayerProgressDoc,
+  PowerUpPlacement,
+  ProgressionGameKey,
+  SpecialLevelId,
+} from '../types';
+
+export const PROGRESSION_GAME_KEYS: ProgressionGameKey[] = [
+  'survival3d',
+  'buggy3d',
+  'shooter3d',
+  'beanRaid2d',
+  'roomEscape2d',
+  'glacierRun2d',
+];
+
+export const SPECIAL_LEVEL_IDS: SpecialLevelId[] = [
+  'bonus_1',
+  'bonus_2',
+  'bonus_3',
+  'endless',
+  'daily',
+];
+
+export const GAME_MODE_TO_KEY: Record<GameModeId, ProgressionGameKey> = {
+  survival: 'survival3d',
+  car_racing: 'buggy3d',
+  shooting: 'shooter3d',
+  stickman_wrestling: 'beanRaid2d',
+  stickman_brawl: 'roomEscape2d',
+  stickman_run: 'glacierRun2d',
+};
+
+export const KEY_TO_GAME_MODE: Record<ProgressionGameKey, GameModeId> = {
+  survival3d: 'survival',
+  buggy3d: 'car_racing',
+  shooter3d: 'shooting',
+  beanRaid2d: 'stickman_wrestling',
+  roomEscape2d: 'stickman_brawl',
+  glacierRun2d: 'stickman_run',
+};
+
+export const GAME_KEY_LABELS: Record<ProgressionGameKey, string> = {
+  survival3d: 'Survival 3D',
+  buggy3d: 'Buggy 3D',
+  shooter3d: 'Shooter 3D',
+  beanRaid2d: 'Bean Raid 2D',
+  roomEscape2d: 'Room Escape 2D',
+  glacierRun2d: 'Glacier Run 2D',
+};
+
+export function toProgressionGameKey(modeOrKey: GameModeId | ProgressionGameKey): ProgressionGameKey {
+  if ((PROGRESSION_GAME_KEYS as string[]).includes(modeOrKey)) {
+    return modeOrKey as ProgressionGameKey;
+  }
+  return GAME_MODE_TO_KEY[modeOrKey as GameModeId] || 'survival3d';
+}
+
+export function getTodayUtcDateString(date = new Date()): string {
+  return date.toISOString().slice(0, 10);
+}
+
+export function hashDateSeed(dateStr: string, game: ProgressionGameKey): number {
+  const input = `${dateStr}:${game}:yeti_flurry_daily_v1`;
+  let h = 2166136261;
+  for (let i = 0; i < input.length; i += 1) {
+    h ^= input.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h >>> 0);
+}
+
+function seededRand(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+const ENEMY_TIERS: Record<ProgressionGameKey, { base: string[]; l3: string; l5: string; l7: string; l9: string }> = {
+  survival3d: {
+    base: ['frost_stalker', 'ice_crawler'],
+    l3: 'frost_archer',
+    l5: 'brute_captain',
+    l7: 'void_stalker',
+    l9: 'apex_wraith',
+  },
+  buggy3d: {
+    base: ['drift_bot'],
+    l3: 'hazard_barrel',
+    l5: 'turbo_phantom',
+    l7: 'cryo_spinner',
+    l9: 'slipstream_ace',
+  },
+  shooter3d: {
+    base: ['cryo_drone'],
+    l3: 'strafe_turret',
+    l5: 'shield_drone',
+    l7: 'frost_sniper',
+    l9: 'nova_core',
+  },
+  beanRaid2d: {
+    base: ['guard_bean'],
+    l3: 'shield_bean',
+    l5: 'heavy_gunner',
+    l7: 'grenadier_bean',
+    l9: 'shadow_assassin',
+  },
+  roomEscape2d: {
+    base: ['vent_scout'],
+    l3: 'laser_sweeper',
+    l5: 'imposter_brute',
+    l7: 'cloaked_hunter',
+    l9: 'reactor_drone',
+  },
+  glacierRun2d: {
+    base: ['ice_slime'],
+    l3: 'icicle_dropper',
+    l5: 'frost_charger',
+    l7: 'snow_bat',
+    l9: 'glacier_sentinel',
+  },
+};
+
+function getUnlockedEnemies(game: ProgressionGameKey, levelNum: number): string[] {
+  const tier = ENEMY_TIERS[game];
+  const out = [...tier.base];
+  if (levelNum >= 3) out.push(tier.l3);
+  if (levelNum >= 5) out.push(tier.l5);
+  if (levelNum >= 7) out.push(tier.l7);
+  if (levelNum >= 9) out.push(tier.l9);
+  return out;
+}
+
+const BOSS_SPECS: Record<ProgressionGameKey, { mid: BossConfig; final: BossConfig }> = {
+  survival3d: {
+    mid: {
+      id: 'frost_warden',
+      name: 'Frost Warden',
+      title: 'Gatekeeper of the Waystones',
+      maxHp: 420,
+      phases: 2,
+      attackPatterns: ['Ice Ring Slam', 'Shard Volley'],
+      accentHex: '#38bdf8',
+    },
+    final: {
+      id: 'glacial_overlord',
+      name: 'Glacial Overlord',
+      title: 'Mini-Boss · Sovereign of the Well',
+      maxHp: 780,
+      phases: 3,
+      attackPatterns: ['Frost Meteor Nova', 'Stalker Summon', 'Charge Rush'],
+      accentHex: '#f43f5e',
+    },
+  },
+  buggy3d: {
+    mid: {
+      id: 'turbo_phantom',
+      name: 'Turbo Phantom',
+      title: 'Slipstream Boss Rival',
+      maxHp: 300,
+      phases: 2,
+      attackPatterns: ['Nitro Surge', 'Cryo Mine Drop'],
+      accentHex: '#a855f7',
+    },
+    final: {
+      id: 'drift_monarch',
+      name: 'Drift Monarch',
+      title: 'Apex Circuit Boss',
+      maxHp: 520,
+      phases: 3,
+      attackPatterns: ['Apex Cutback', 'EMP Shockwave', 'Triple Boost'],
+      accentHex: '#f59e0b',
+    },
+  },
+  shooter3d: {
+    mid: {
+      id: 'cryo_interceptor',
+      name: 'Cryo Interceptor',
+      title: 'Orbital Defense Boss',
+      maxHp: 460,
+      phases: 2,
+      attackPatterns: ['Twin Laser Sweep', 'Drone Split'],
+      accentHex: '#22d3ee',
+    },
+    final: {
+      id: 'orbital_sentinel',
+      name: 'Orbital Sentinel',
+      title: 'Mini-Boss · Sky Core',
+      maxHp: 850,
+      phases: 3,
+      attackPatterns: ['Spiral Frost Barrage', 'Shield Pulse', 'Rail Lock'],
+      accentHex: '#f43f5e',
+    },
+  },
+  beanRaid2d: {
+    mid: {
+      id: 'iron_enforcer',
+      name: 'Iron Enforcer',
+      title: 'Compound Mid-Boss',
+      maxHp: 360,
+      phases: 2,
+      attackPatterns: ['Riot Shot', 'Flashbang Dash'],
+      accentHex: '#fb923c',
+    },
+    final: {
+      id: 'shadow_commander',
+      name: 'Shadow Commander',
+      title: 'Extraction Boss',
+      maxHp: 640,
+      phases: 3,
+      attackPatterns: ['Twin Burst', 'Air Strike', 'Shadow Teleport'],
+      accentHex: '#ef4444',
+    },
+  },
+  roomEscape2d: {
+    mid: {
+      id: 'vent_stalker',
+      name: 'Vent Stalker',
+      title: 'Station Alpha Imposter',
+      maxHp: 340,
+      phases: 2,
+      attackPatterns: ['Vent Ambush', 'Lights Out Pulse'],
+      accentHex: '#c084fc',
+    },
+    final: {
+      id: 'reactor_warden',
+      name: 'Reactor Warden',
+      title: 'Airlock Guardian Boss',
+      maxHp: 600,
+      phases: 3,
+      attackPatterns: ['Thermal Sweep', 'Lockdown Surge', 'Clone Decoy'],
+      accentHex: '#f43f5e',
+    },
+  },
+  glacierRun2d: {
+    mid: {
+      id: 'icicle_golem',
+      name: 'Icicle Golem',
+      title: 'Ridge Crusher',
+      maxHp: 320,
+      phases: 2,
+      attackPatterns: ['Icicle Rain', 'Cliff Stomp'],
+      accentHex: '#38bdf8',
+    },
+    final: {
+      id: 'blizzard_leviathan',
+      name: 'Blizzard Leviathan',
+      title: 'Summit Boss',
+      maxHp: 580,
+      phases: 3,
+      attackPatterns: ['Gale Push', 'Crystal Volley', 'Glacier Slam'],
+      accentHex: '#f59e0b',
+    },
+  },
+};
+
+const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
+  survival3d: [
+    'Snowdrift Entry',
+    'Frozen Outpost',
+    'Archer Ridge',
+    'Storm Corridor',
+    'Warden Sanctum',
+    'Hollow Basin',
+    'Void Trench',
+    'Aurora Gate',
+    'Wraith Citadel',
+    'Overlord Abyss',
+  ],
+  buggy3d: [
+    'Coastal Warmup',
+    'Glacier Bend',
+    'Barrel Chicane',
+    'Ice Switchback',
+    'Phantom Cup',
+    'Canyon Hairpin',
+    'Spinner Gauntlet',
+    'Aurora Sprint',
+    'Slipstream Trial',
+    'Monarch Grand Prix',
+  ],
+  shooter3d: [
+    'Drone Calibration',
+    'Target Range',
+    'Turret Perimeter',
+    'Crossfire Deck',
+    'Interceptor Core',
+    'Pulse Sector',
+    'Sniper Overlook',
+    'Blizzard Swarm',
+    'Nova Conduit',
+    'Sentinel Vault',
+  ],
+  beanRaid2d: [
+    'Loading Dock',
+    'Guard Courtyard',
+    'Riot Hallway',
+    'Ammo Depot',
+    'Enforcer Plaza',
+    'Laser Vault',
+    'Blast Foundry',
+    'Roofline Run',
+    'Shadow Spire',
+    'Command Extract',
+  ],
+  roomEscape2d: [
+    'Cafeteria Lock',
+    'Medbay Wing',
+    'Storage Hatch',
+    'Comms Relay',
+    'Stalker Vent',
+    'Cryo Lab',
+    'Security Deck',
+    'Power Junction',
+    'Core Airlock',
+    'Reactor Escape',
+  ],
+  glacierRun2d: [
+    'Powder Trail',
+    'Icicle Arch',
+    'Crumble Cliff',
+    'Windy Ledge',
+    'Golem Pass',
+    'Mirror Ice',
+    'Bat Cavern',
+    'Sky Bridges',
+    'Sentinel Crest',
+    'Leviathan Peak',
+  ],
+};
+
+/**
+ * Hand-crafted strategic power-up placements per level (2–4 per level, fewer on harder levels).
+ * Rules:
+ *  - Heal: before hard sections / after checkpoints (never mid-fight spawn center).
+ *  - Shield: right before dangerous hazard corridors / boss arenas.
+ *  - Rage: start of big waves / boss arenas.
+ *  - Magnet: right before coin-dense / bonus routes.
+ *  - Risky side paths rewarded via riskySidePath: true.
+ */
+function buildHandPlacedPowerUps(
+  game: ProgressionGameKey,
+  levelNum: number,
+  kind: LevelKind
+): PowerUpPlacement[] {
+  const is2D = game === 'beanRaid2d' || game === 'roomEscape2d' || game === 'glacierRun2d';
+  const isRacing = game === 'buggy3d';
+
+  if (kind === 'bonus') {
+    return [
+      { id: 'pu_mag_bonus_1', kind: 'magnet', nx: is2D ? 0.14 : 0.34, ny: is2D ? 0.62 : 0.42, zoneLabel: 'Coin Strip Entry' },
+      { id: 'pu_mag_bonus_2', kind: 'magnet', nx: is2D ? 0.52 : 0.66, ny: is2D ? 0.38 : 0.58, zoneLabel: 'Vault Side Path', riskySidePath: true },
+      { id: 'pu_shield_bonus', kind: 'shield', nx: is2D ? 0.78 : 0.5, ny: is2D ? 0.55 : 0.28, zoneLabel: 'Bonus Arc' },
+    ];
+  }
+
+  if (kind === 'endless') {
+    return [
+      { id: 'pu_end_heal', kind: 'heal', nx: is2D ? 0.22 : 0.5, ny: is2D ? 0.68 : 0.72, zoneLabel: 'Safe Alcove', respawnSeconds: 28 },
+      { id: 'pu_end_shield', kind: 'shield', nx: is2D ? 0.48 : 0.28, ny: is2D ? 0.5 : 0.48, zoneLabel: 'West Barrier', respawnSeconds: 32 },
+      { id: 'pu_end_rage', kind: 'rage', nx: is2D ? 0.72 : 0.72, ny: is2D ? 0.44 : 0.46, zoneLabel: 'East Overdrive', respawnSeconds: 38 },
+      { id: 'pu_end_magnet', kind: 'magnet', nx: is2D ? 0.86 : 0.5, ny: is2D ? 0.28 : 0.25, zoneLabel: 'High Side Path', riskySidePath: true, respawnSeconds: 35 },
+    ];
+  }
+
+  if (isRacing) {
+    const base: PowerUpPlacement[] = [
+      { id: 'pu_r_shield', kind: 'shield', nx: 0.27, ny: 0.32, zoneLabel: 'Before Hazard Chicane' },
+      { id: 'pu_r_magnet', kind: 'magnet', nx: 0.73, ny: 0.34, zoneLabel: 'Coin Sweeper Entry' },
+    ];
+    if (levelNum <= 7) {
+      base.push({ id: 'pu_r_heal', kind: 'heal', nx: 0.52, ny: 0.76, zoneLabel: 'Post-Checkpoint Straight' });
+    }
+    if (kind === 'boss' || levelNum <= 4) {
+      base.push({ id: 'pu_r_rage', kind: 'rage', nx: 0.82, ny: 0.68, zoneLabel: 'Outer Apex Side Line', riskySidePath: true });
+    }
+    return base.slice(0, levelNum >= 8 && kind !== 'boss' ? 2 : levelNum >= 5 ? 3 : 4);
+  }
+
+  if (is2D) {
+    if (kind === 'boss') {
+      return [
+        { id: 'pu_b_heal', kind: 'heal', nx: 0.16, ny: 0.74, zoneLabel: 'Before Boss Gate' },
+        { id: 'pu_b_shield', kind: 'shield', nx: 0.38, ny: 0.52, zoneLabel: 'Boss Arena Entry' },
+        { id: 'pu_b_rage', kind: 'rage', nx: 0.66, ny: 0.44, zoneLabel: 'Boss Phase Surge' },
+      ];
+    }
+    const list: PowerUpPlacement[] = [
+      { id: 'pu_2d_shield', kind: 'shield', nx: 0.24, ny: 0.64, zoneLabel: 'Pre-Hazard Corridor' },
+      { id: 'pu_2d_magnet', kind: 'magnet', nx: 0.46, ny: 0.34, zoneLabel: 'High Coin Route', riskySidePath: true },
+    ];
+    if (levelNum <= 6) {
+      list.push({ id: 'pu_2d_heal', kind: 'heal', nx: 0.62, ny: 0.72, zoneLabel: 'After Checkpoint' });
+    }
+    if (levelNum <= 4 || levelNum === 7 || levelNum === 9) {
+      list.push({ id: 'pu_2d_rage', kind: 'rage', nx: 0.78, ny: 0.54, zoneLabel: 'Big Wave Entry' });
+    }
+    return list.slice(0, levelNum >= 8 ? 2 : levelNum >= 5 ? 3 : 4);
+  }
+
+  // 3D Arena (Survival & Shooter)
+  if (kind === 'boss') {
+    return [
+      { id: 'pu_3d_heal', kind: 'heal', nx: 0.5, ny: 0.74, zoneLabel: 'Pre-Boss Staging' },
+      { id: 'pu_3d_shield', kind: 'shield', nx: 0.28, ny: 0.52, zoneLabel: 'Boss Arena West' },
+      { id: 'pu_3d_rage', kind: 'rage', nx: 0.72, ny: 0.52, zoneLabel: 'Boss Arena East' },
+    ];
+  }
+  const placements: PowerUpPlacement[] = [
+    { id: 'pu_3d_shield', kind: 'shield', nx: 0.26, ny: 0.38, zoneLabel: 'Before Hazard Arc' },
+    { id: 'pu_3d_rage', kind: 'rage', nx: 0.74, ny: 0.4, zoneLabel: 'Wave Start Flank' },
+  ];
+  if (levelNum <= 7) {
+    placements.push({ id: 'pu_3d_heal', kind: 'heal', nx: 0.5, ny: 0.76, zoneLabel: 'Safe South Checkpoint' });
+  }
+  if (levelNum <= 5) {
+    placements.push({ id: 'pu_3d_magnet', kind: 'magnet', nx: 0.5, ny: 0.22, zoneLabel: 'Outer Drop Alcove', riskySidePath: true });
+  }
+  return placements.slice(0, levelNum >= 8 ? 2 : levelNum >= 5 ? 3 : 4);
+}
+
+function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
+  const isBoss = num === 5 || num === 10;
+  const kind: LevelKind = isBoss ? 'boss' : 'regular';
+  const idx = num - 1;
+  const title = LEVEL_TITLES[game][idx];
+  const gameMode = KEY_TO_GAME_MODE[game];
+  const t = idx / 9; // smooth 0..1 curve
+
+  const boss = isBoss
+    ? num === 5
+      ? BOSS_SPECS[game].mid
+      : BOSS_SPECS[game].final
+    : undefined;
+
+  const baseScale = 1 + t * 1.15;
+  const bossBump = isBoss ? 1.18 : 1;
+
+  const themeTintHex =
+    num === 10 ? '#f43f5e' : num === 5 ? '#f59e0b' : num >= 7 ? '#a855f7' : '#38bdf8';
+  const themeTintLabel =
+    num === 10 ? 'Crimson Apex' : num === 5 ? 'Amber Boss' : num >= 7 ? 'Aurora Dusk' : 'Glacier Dawn';
+
+  const rewardCoins = 40 + num * 18 + (isBoss ? 120 : 0);
+  const reward = isBoss
+    ? num === 5
+      ? {
+          coins: rewardCoins,
+          badge: `${game}_boss_5`,
+          cosmeticId: 'scarf_aurora',
+          label: `${boss?.name} Slayer Badge`,
+        }
+      : {
+          coins: rewardCoins,
+          badge: `${game}_master_10`,
+          colorwayId: 'golden_frost' as const,
+          label: `Golden Frost + ${GAME_KEY_LABELS[game]} Master`,
+        }
+    : { coins: rewardCoins };
+
+  const powerUps = buildHandPlacedPowerUps(game, num, kind);
+
+  if (game === 'buggy3d') {
+    const checkpoints = Math.min(8, 4 + Math.floor(idx / 2));
+    const laps = num <= 3 ? 2 : 3;
+    const timeLimitSec = Math.round(165 - idx * 7 + (isBoss ? 12 : 0));
+    return {
+      game,
+      gameMode,
+      id: String(num) as LevelId,
+      order: num,
+      kind,
+      title,
+      objective: isBoss
+        ? `Defeat ${boss!.name} over ${laps} laps (${checkpoints} CPs)`
+        : `Clear ${laps} laps · ${checkpoints} checkpoints in ${timeLimitSec}s`,
+      themeTintHex,
+      themeTintLabel,
+      enemyCount: 3 + (num >= 6 ? 1 : 0),
+      enemyHpMult: Number((baseScale * bossBump).toFixed(2)),
+      enemySpeedMult: Number((0.88 + t * 0.42 + (isBoss ? 0.08 : 0)).toFixed(2)),
+      enemyDamageMult: Number((0.8 + t * 0.6).toFixed(2)),
+      spawnRateMult: Number((0.9 + t * 0.5).toFixed(2)),
+      waveCount: laps,
+      unlockedEnemyTypes: getUnlockedEnemies(game, num),
+      laps,
+      checkpoints,
+      timeLimitSec,
+      obstacleCount: 6 + idx * 2,
+      turnTightness: Number((0.95 + t * 0.45).toFixed(2)),
+      aiSpeedMult: Number((0.82 + t * 0.36 + (isBoss ? 0.07 : 0)).toFixed(2)),
+      parTimeSec: Math.round(timeLimitSec * 0.72),
+      targetCollectibles: 5 + Math.floor(idx * 0.8),
+      minClearTimeSec: 12,
+      maxPlausibleScore: 4500 + num * 900 + (isBoss ? 2500 : 0),
+      powerUps,
+      boss,
+      unlockRequirement: num === 1 ? undefined : { type: 'level_complete', level: num - 1 },
+      reward,
+    };
+  }
+
+  if (game === 'survival3d' || game === 'shooter3d') {
+    const waveCount = 2 + Math.floor(idx / 2) + (isBoss ? 1 : 0);
+    const enemyCount = Math.round((4 + idx * 1.4) * (isBoss ? 1.15 : 1));
+    const timeLimitSec = Math.round(135 + idx * 10 + (isBoss ? 45 : 0));
+    return {
+      game,
+      gameMode,
+      id: String(num) as LevelId,
+      order: num,
+      kind,
+      title,
+      objective: isBoss
+        ? `Clear ${waveCount} waves & defeat ${boss!.name}`
+        : `Survive ${waveCount} waves · ${enemyCount} enemies`,
+      themeTintHex,
+      themeTintLabel,
+      enemyCount,
+      enemyHpMult: Number((0.85 + t * 1.35 * bossBump).toFixed(2)),
+      enemySpeedMult: Number((0.85 + t * 0.55).toFixed(2)),
+      enemyDamageMult: Number((0.75 + t * 0.95 * bossBump).toFixed(2)),
+      spawnRateMult: Number((0.9 + t * 0.85).toFixed(2)),
+      waveCount,
+      unlockedEnemyTypes: getUnlockedEnemies(game, num),
+      timeLimitSec,
+      parTimeSec: Math.round(52 + idx * 9 + (isBoss ? 30 : 0)),
+      targetCollectibles: 6 + idx,
+      minClearTimeSec: 8,
+      maxPlausibleScore: 5500 + num * 1200 + (isBoss ? 3500 : 0),
+      powerUps,
+      boss,
+      unlockRequirement: num === 1 ? undefined : { type: 'level_complete', level: num - 1 },
+      reward,
+    };
+  }
+
+  // 2D games (Bean Raid, Room Escape, Glacier Run)
+  const enemyCount = Math.round(3 + idx * 1.2 + (isBoss ? 2 : 0));
+  const clueSteps = game === 'roomEscape2d' ? Math.min(6, 2 + Math.floor(idx / 2)) : undefined;
+  const stageLengthMult = Number((1 + t * 0.95 + (isBoss ? 0.15 : 0)).toFixed(2));
+  const healthPickups = Math.max(0, 3 - Math.floor(idx / 3));
+  const timeLimitSec = Math.round(125 + idx * 14 + (isBoss ? 40 : 0));
+
+  return {
+    game,
+    gameMode,
+    id: String(num) as LevelId,
+    order: num,
+    kind,
+    title,
+    objective: isBoss
+      ? `Clear stage & defeat ${boss!.name}`
+      : game === 'roomEscape2d'
+      ? `Solve ${clueSteps} clues & escape airlock`
+      : game === 'glacierRun2d'
+      ? `Sprint ${Math.round(stageLengthMult * 900)}m to the summit`
+      : `Clear ${enemyCount} enemies & extract`,
+    themeTintHex,
+    themeTintLabel,
+    enemyCount,
+    enemyHpMult: Number((0.85 + t * 1.25 * bossBump).toFixed(2)),
+    enemySpeedMult: Number((0.88 + t * 0.5).toFixed(2)),
+    enemyDamageMult: Number((0.8 + t * 0.85 * bossBump).toFixed(2)),
+    spawnRateMult: Number((0.9 + t * 0.7).toFixed(2)),
+    waveCount: 1 + Math.floor(idx / 3),
+    unlockedEnemyTypes: getUnlockedEnemies(game, num),
+    stageLengthMult,
+    gapFrequency: Number((0.7 + t * 0.8).toFixed(2)),
+    hazardDensity: Number((0.75 + t * 1.05).toFixed(2)),
+    movingPlatforms: Math.floor(idx / 2) + (num >= 3 ? 1 : 0),
+    clueSteps,
+    healthPickups,
+    timeLimitSec,
+    parTimeSec: Math.round(48 + idx * 8 + (isBoss ? 25 : 0)),
+    targetCollectibles: 8 + idx * 2,
+    minClearTimeSec: 6,
+    maxPlausibleScore: 5200 + num * 1100 + (isBoss ? 3000 : 0),
+    powerUps,
+    boss,
+    unlockRequirement: num === 1 ? undefined : { type: 'level_complete', level: num - 1 },
+    reward,
+  };
+}
+
+function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
+  const gameMode = KEY_TO_GAME_MODE[game];
+  const bonusDefs: { id: SpecialLevelId; reqLevel: number; title: string; rewardCoins: number; badge: string }[] = [
+    { id: 'bonus_1', reqLevel: 3, title: 'Coin Vault I', rewardCoins: 180, badge: 'treasure_scout' },
+    { id: 'bonus_2', reqLevel: 6, title: 'Coin Vault II', rewardCoins: 260, badge: 'treasure_hunter' },
+    { id: 'bonus_3', reqLevel: 9, title: 'Coin Vault III', rewardCoins: 360, badge: 'treasure_legend' },
+  ];
+
+  const bonuses: LevelConfig[] = bonusDefs.map((b, i) => ({
+    game,
+    gameMode,
+    id: b.id,
+    order: 11 + i,
+    kind: 'bonus',
+    title: b.title,
+    objective: 'No-penalty bonus! Collect every coin & drop',
+    themeTintHex: '#fbbf24',
+    themeTintLabel: 'Golden Rush',
+    enemyCount: 0,
+    enemyHpMult: 0.5,
+    enemySpeedMult: 0.5,
+    enemyDamageMult: 0,
+    spawnRateMult: 0,
+    waveCount: 1,
+    unlockedEnemyTypes: [],
+    laps: game === 'buggy3d' ? 1 : undefined,
+    checkpoints: game === 'buggy3d' ? 4 : undefined,
+    stageLengthMult: 0.85,
+    clueSteps: game === 'roomEscape2d' ? 2 : undefined,
+    timeLimitSec: 45,
+    parTimeSec: 38,
+    targetCollectibles: 14 + i * 4,
+    minClearTimeSec: 4,
+    maxPlausibleScore: 8000 + i * 2500,
+    powerUps: buildHandPlacedPowerUps(game, 1, 'bonus'),
+    unlockRequirement: { type: 'level_complete', level: b.reqLevel },
+    reward: {
+      coins: b.rewardCoins,
+      badge: b.badge,
+      colorwayId: i === 2 ? 'golden_frost' : undefined,
+      label: `${b.title} +${b.rewardCoins} Coins`,
+    },
+  }));
+
+  const endless: LevelConfig = {
+    game,
+    gameMode,
+    id: 'endless',
+    order: 14,
+    kind: 'endless',
+    title: 'Endless Challenge',
+    objective: 'Survive infinite escalating waves for leaderboard glory',
+    themeTintHex: '#a855f7',
+    themeTintLabel: 'Void Infinite',
+    enemyCount: 8,
+    enemyHpMult: 1.5,
+    enemySpeedMult: 1.18,
+    enemyDamageMult: 1.25,
+    spawnRateMult: 1.35,
+    waveCount: 99,
+    unlockedEnemyTypes: getUnlockedEnemies(game, 10),
+    laps: game === 'buggy3d' ? 99 : undefined,
+    checkpoints: game === 'buggy3d' ? 6 : undefined,
+    stageLengthMult: 2.2,
+    clueSteps: game === 'roomEscape2d' ? 5 : undefined,
+    timeLimitSec: 900,
+    parTimeSec: 120,
+    targetCollectibles: 25,
+    minClearTimeSec: 5,
+    maxPlausibleScore: 150000,
+    powerUps: buildHandPlacedPowerUps(game, 10, 'endless'),
+    unlockRequirement: { type: 'level_complete', level: 10 },
+    reward: {
+      coins: 120,
+      badge: `${game}_endless_runner`,
+      cosmeticId: 'hat_crown',
+      label: 'Endless Crown Badge',
+    },
+  };
+
+  return [...bonuses, endless];
+}
+
+const STATIC_CONFIGS: Record<ProgressionGameKey, LevelConfig[]> = {
+  survival3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('survival3d', i + 1)), ...buildSpecialLevels('survival3d')],
+  buggy3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('buggy3d', i + 1)), ...buildSpecialLevels('buggy3d')],
+  shooter3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('shooter3d', i + 1)), ...buildSpecialLevels('shooter3d')],
+  beanRaid2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('beanRaid2d', i + 1)), ...buildSpecialLevels('beanRaid2d')],
+  roomEscape2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('roomEscape2d', i + 1)), ...buildSpecialLevels('roomEscape2d')],
+  glacierRun2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('glacierRun2d', i + 1)), ...buildSpecialLevels('glacierRun2d')],
+};
+
+export function getDailyLevelConfig(
+  game: ProgressionGameKey,
+  dateStr = getTodayUtcDateString()
+): LevelConfig {
+  const seed = hashDateSeed(dateStr, game);
+  const rand = seededRand(seed);
+  const tierLevel = 3 + Math.floor(rand() * 7); // 3..9 difficulty band
+  const base = buildRegularLevel(game, tierLevel);
+  return {
+    ...base,
+    id: 'daily',
+    order: 15,
+    kind: 'daily',
+    title: `Daily Run (${dateStr.slice(5)})`,
+    objective: `Same seeded challenge for all players · ${base.objective}`,
+    themeTintHex: '#22d3ee',
+    themeTintLabel: 'Daily Cyan',
+    enemyCount: Math.max(4, Math.round(base.enemyCount * (0.9 + rand() * 0.3))),
+    enemyHpMult: Number((base.enemyHpMult * (0.95 + rand() * 0.25)).toFixed(2)),
+    enemySpeedMult: Number((base.enemySpeedMult * (0.95 + rand() * 0.18)).toFixed(2)),
+    unlockRequirement: undefined,
+    maxPlausibleScore: 22000,
+    minClearTimeSec: 6,
+    reward: {
+      coins: 150,
+      badge: `daily_${dateStr}`,
+      label: 'Daily Challenge Bonus (+150 Coins)',
+    },
+    dailyDate: dateStr,
+    dailySeed: seed,
+  };
+}
+
+export function getLevelsForGame(
+  modeOrKey: GameModeId | ProgressionGameKey,
+  dateStr = getTodayUtcDateString()
+): LevelConfig[] {
+  const game = toProgressionGameKey(modeOrKey);
+  return [...STATIC_CONFIGS[game], getDailyLevelConfig(game, dateStr)];
+}
+
+export function getLevelConfig(
+  modeOrKey: GameModeId | ProgressionGameKey,
+  levelId: LevelId,
+  dateStr = getTodayUtcDateString()
+): LevelConfig {
+  const game = toProgressionGameKey(modeOrKey);
+  if (levelId === 'daily') {
+    return getDailyLevelConfig(game, dateStr);
+  }
+  const found = STATIC_CONFIGS[game].find((l) => l.id === levelId);
+  return found || STATIC_CONFIGS[game][0];
+}
+
+export function getNextRegularLevelId(levelId: LevelId): LevelId | null {
+  const n = Number(levelId);
+  if (!Number.isInteger(n) || n < 1 || n >= 10) return null;
+  return String(n + 1) as LevelId;
+}
+
+export function computeLevelStars(
+  config: LevelConfig,
+  metrics: {
+    cleared: boolean;
+    timeSec: number;
+    hpPct: number;
+    collectiblesFound: number;
+    collectiblesTotal: number;
+  }
+): number {
+  if (!metrics.cleared) return 0;
+  if (config.kind === 'bonus') {
+    const ratio = metrics.collectiblesTotal > 0 ? metrics.collectiblesFound / metrics.collectiblesTotal : 0;
+    if (ratio >= 0.85) return 3;
+    if (ratio >= 0.5) return 2;
+    return 1;
+  }
+  let stars = 1;
+  const hitTimePar = metrics.timeSec <= config.parTimeSec * 1.1;
+  const goodHp = metrics.hpPct >= 45;
+  const goodCollect =
+    metrics.collectiblesTotal > 0 &&
+    metrics.collectiblesFound / Math.max(1, config.targetCollectibles) >= 0.55;
+  if (hitTimePar || goodHp) stars += 1;
+  if ((hitTimePar && goodHp) || goodCollect) stars += 1;
+  return Math.max(1, Math.min(3, stars));
+}
+
+export function createEmptyGameProgress(): GameProgress {
+  return {
+    highestLevel: 1,
+    levels: {},
+  };
+}
+
+export function createDefaultPlayerProgress(walletAddress = 'guest'): PlayerProgressDoc {
+  const now = new Date().toISOString();
+  return {
+    walletAddress: walletAddress.toLowerCase(),
+    createdAt: now,
+    lastLogin: now,
+    selectedYeti: 'lofi_yeti',
+    unlockedYetis: ['lofi_yeti'],
+    selectedCharacter: 'lofi_yeti',
+    unlockedCharacters: ['lofi_yeti'],
+    coins: 100,
+    progress: {
+      survival3d: createEmptyGameProgress(),
+      buggy3d: createEmptyGameProgress(),
+      shooter3d: createEmptyGameProgress(),
+      beanRaid2d: createEmptyGameProgress(),
+      roomEscape2d: createEmptyGameProgress(),
+      glacierRun2d: createEmptyGameProgress(),
+    },
+    achievements: [],
+    dailyChallenge: {
+      lastDate: '',
+      score: 0,
+    },
+  };
+}
+
+export function isLevelUnlocked(
+  doc: PlayerProgressDoc | null | undefined,
+  modeOrKey: GameModeId | ProgressionGameKey,
+  levelId: LevelId
+): boolean {
+  if (levelId === '1' || levelId === 'daily') return true;
+  if (!doc) return false;
+  const game = toProgressionGameKey(modeOrKey);
+  const gp = doc.progress?.[game];
+  if (!gp) return false;
+
+  if (levelId === 'bonus_1') return Boolean(gp.levels['3']);
+  if (levelId === 'bonus_2') return Boolean(gp.levels['6']);
+  if (levelId === 'bonus_3') return Boolean(gp.levels['9']);
+  if (levelId === 'endless') return Boolean(gp.levels['10']);
+
+  const n = Number(levelId);
+  if (Number.isInteger(n) && n >= 2 && n <= 10) {
+    return gp.highestLevel >= n || Boolean(gp.levels[String(n - 1)]);
+  }
+  return false;
+}
+
+export function getTotalProgressStats(doc: PlayerProgressDoc | null | undefined): {
+  levelsCompleted: number;
+  totalRegularLevels: number;
+  totalStars: number;
+  maxStars: number;
+  perGame: Record<ProgressionGameKey, { completed: number; stars: number; highestLevel: number }>;
+} {
+  const perGame = {} as Record<ProgressionGameKey, { completed: number; stars: number; highestLevel: number }>;
+  let levelsCompleted = 0;
+  let totalStars = 0;
+
+  for (const key of PROGRESSION_GAME_KEYS) {
+    const gp = doc?.progress?.[key];
+    let completed = 0;
+    let stars = 0;
+    if (gp?.levels) {
+      for (let i = 1; i <= 10; i += 1) {
+        const rec = gp.levels[String(i)];
+        if (rec && rec.stars > 0) {
+          completed += 1;
+          stars += Math.min(3, rec.stars);
+        }
+      }
+    }
+    perGame[key] = {
+      completed,
+      stars,
+      highestLevel: gp?.highestLevel || 1,
+    };
+    levelsCompleted += completed;
+    totalStars += stars;
+  }
+
+  return {
+    levelsCompleted,
+    totalRegularLevels: PROGRESSION_GAME_KEYS.length * 10,
+    totalStars,
+    maxStars: PROGRESSION_GAME_KEYS.length * 10 * 3,
+    perGame,
+  };
+}
+
+export function validateLevelCompletionBounds(
+  config: LevelConfig,
+  payload: { score: number; timeSec: number }
+): { ok: boolean; reason?: string } {
+  if (!Number.isFinite(payload.score) || payload.score < 0 || payload.score > config.maxPlausibleScore) {
+    return { ok: false, reason: `Score out of plausible range (0–${config.maxPlausibleScore})` };
+  }
+  if (!Number.isFinite(payload.timeSec) || payload.timeSec < config.minClearTimeSec) {
+    return { ok: false, reason: `Clear time too short (min ${config.minClearTimeSec}s)` };
+  }
+  if (config.kind !== 'endless' && payload.timeSec > config.timeLimitSec + 45) {
+    return { ok: false, reason: `Clear time exceeds level limit` };
+  }
+  return { ok: true };
+}

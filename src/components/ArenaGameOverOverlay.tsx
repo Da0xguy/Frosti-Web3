@@ -13,10 +13,17 @@ import {
 import type { RunSummary } from '../types';
 import { getGameModeSpec, getMapSpec } from '../data/gameCatalog';
 
+import { SaveStatusBadge } from './SaveStatusBadge';
+import type { SaveSyncStatus } from '../types';
+
 interface ArenaGameOverOverlayProps {
   summary: RunSummary;
   lifeDepleted: boolean;
   claimStatus: 'idle' | 'claiming' | 'claimed';
+  levelLabel?: string;
+  saveStatus?: SaveSyncStatus;
+  onRetrySync?: () => void;
+  onLevelSelect?: () => void;
   onClaimSummary: () => void;
   onRestart: () => void;
   onReturnToMenu: () => void;
@@ -28,6 +35,10 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
   summary,
   lifeDepleted,
   claimStatus,
+  levelLabel,
+  saveStatus,
+  onRetrySync,
+  onLevelSelect,
   onClaimSummary,
   onRestart,
   onReturnToMenu,
@@ -66,7 +77,8 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
                 </span>
               ) : null}
               <span className="text-sky-300">
-                {gameSpec.shortLabel} · {mapSpec.name} · #{summary.rank}
+                {gameSpec.shortLabel}
+                {levelLabel ? ` · ${levelLabel}` : ''} · {mapSpec.name} · #{summary.rank}
               </span>
             </div>
 
@@ -84,6 +96,11 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
                   : 'Victory!'
                 : 'Run Complete'}
             </h3>
+            {saveStatus && (
+              <div className="pt-1">
+                <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} />
+              </div>
+            )}
           </div>
 
           <div className="text-right tabular-nums">
@@ -144,8 +161,18 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
             className="arcade-btn-primary inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="h-4 w-4" />
-            Play Again
+            {levelLabel ? 'Retry' : 'Play Again'}
           </button>
+
+          {onLevelSelect && (
+            <button
+              type="button"
+              onClick={onLevelSelect}
+              className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-sky-400/50 bg-sky-500/15 px-4 py-2 text-sm font-semibold text-sky-200 hover:bg-sky-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Level Select
+            </button>
+          )}
 
           <button
             type="button"

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { COSMETICS_CATALOG } from '../data/moveContracts';
 import { resolveCharacterId, resolveCharacterPalette } from '../data/gameCatalog';
 import type { CharacterId, CustomCharacterColors, YetiColorId, YetiEmoteKind } from '../types';
+import { applyYetiFurMaterial } from './graphicsPipeline';
+import { buildRosterModelRig, isCustomRosterModel } from './rosterModels';
 
 export interface YetiRigParts {
   root: THREE.Group;
@@ -210,6 +212,14 @@ export function buildYetiRig(options: {
   weapon?: 'sword' | 'blaster';
 }): YetiRigParts {
   const characterId = resolveCharacterId(options.characterId);
+  if (isCustomRosterModel(characterId)) {
+    return buildRosterModelRig({
+      characterId,
+      colorwayId: options.colorwayId,
+      customColors: options.customColors,
+      scale: options.scale,
+    });
+  }
   const outfitId = options.outfitId || 'outfit_none';
   const palette = resolveCharacterPalette(options.colorwayId, options.customColors);
   const gradientMap = getToonGradientMap();
@@ -286,20 +296,22 @@ export function buildYetiRig(options: {
   baseRing.position.y = 0.03;
   root.add(baseRing);
 
-  const furMat = new THREE.MeshToonMaterial({
+  const furMat = new THREE.MeshPhysicalMaterial({
     color: baseFurHex,
-    gradientMap,
   });
+  applyYetiFurMaterial(furMat, palette.accentHex);
 
-  const skinMat = new THREE.MeshToonMaterial({
+  const skinMat = new THREE.MeshStandardMaterial({
     color: baseSkinHex,
-    gradientMap,
+    roughness: 0.42,
+    metalness: 0.06,
   });
 
   const lipShadeHex = new THREE.Color(baseSkinHex).lerp(new THREE.Color('#1e3a5f'), 0.16);
-  const lipMat = new THREE.MeshToonMaterial({
+  const lipMat = new THREE.MeshStandardMaterial({
     color: lipShadeHex,
-    gradientMap,
+    roughness: 0.36,
+    metalness: 0.04,
   });
 
   const darkOutlineMat = new THREE.MeshBasicMaterial({ color: '#090d16' });
@@ -1287,5 +1299,9 @@ export function animateYetiWalk(
   if (rig.ribbonGroup) {
     rig.ribbonGroup.rotation.x = 0.25 + m * 0.45 + Math.sin(elapsedTime * 11) * 0.14;
     rig.ribbonGroup.rotation.z = Math.cos(elapsedTime * 7) * 0.16;
+  }
+  const customAnim = rig.root.userData?.animateCustom;
+  if (typeof customAnim === 'function') {
+    customAnim(elapsedTime, speed);
   }
 }

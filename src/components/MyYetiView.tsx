@@ -15,16 +15,27 @@ import {
   RefreshCw,
   Shirt,
   Users,
+  Star,
+  Cloud,
 } from 'lucide-react';
 import type {
   CharacterId,
   CosmeticSlot,
   CustomCharacterColors,
+  PlayerProgressDoc,
+  RosterCharacterId,
+  SaveSyncStatus,
   YetiColorId,
   YetiObject,
   YetiStage,
 } from '../types';
 import { COSMETICS_CATALOG } from '../data/moveContracts';
+import {
+  PROGRESSION_GAME_KEYS,
+  GAME_KEY_LABELS,
+  getTotalProgressStats,
+} from '../data/levelConfigs';
+import { SaveStatusBadge } from './SaveStatusBadge';
 import {
   CAREER_QUESTS,
   PLAYABLE_CHARACTERS,
@@ -34,6 +45,7 @@ import {
 } from '../data/gameCatalog';
 import type { SuiTestnetWalletInfo } from '../lib/blockchain';
 import { MyYetiPreview3D } from './MyYetiPreview3D';
+import { CharacterSelectPanel } from './CharacterSelectPanel';
 
 interface MyYetiViewProps {
   yeti: YetiObject | null;
@@ -63,6 +75,16 @@ interface MyYetiViewProps {
   onClaimQuest: (questId: string) => Promise<void>;
   onSyncBlockchain: () => Promise<void>;
   onGoToArena: () => void;
+  progressDoc?: PlayerProgressDoc;
+  saveStatus?: SaveSyncStatus;
+  walletSignedIn?: boolean;
+  authBusy?: boolean;
+  onSignCloudSave?: () => void;
+  onRetrySync?: () => void;
+  onUnlockCharacter: (
+    characterId: RosterCharacterId,
+    method: 'coins' | 'progress' | 'nft_stub'
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const STAGES: YetiStage[] = ['Frost Cub', 'Glacier Runner', 'Blizzard Guardian', 'Apex Lofi'];
@@ -90,7 +112,15 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
   onClaimQuest,
   onSyncBlockchain,
   onGoToArena,
+  progressDoc,
+  saveStatus = 'guest',
+  walletSignedIn = false,
+  authBusy = false,
+  onSignCloudSave,
+  onRetrySync,
+  onUnlockCharacter,
 }) => {
+  const progStats = progressDoc ? getTotalProgressStats(progressDoc) : null;
   const [nameInput, setNameInput] = useState('Lofi Frosty');
   const [starterOutfit, setStarterOutfit] = useState('outfit_hoodie');
   const [authMethod, setAuthMethod] = useState<YetiObject['authMethod']>(
@@ -196,6 +226,25 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
   if (!yeti) {
     return (
       <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-800 bg-[#0D1C30] p-4 sm:p-6">
+          <CharacterSelectPanel
+            selectedCharacterId={activeCharacterId}
+            selectedColorway={selectedColorway}
+            customColors={activeCustomColors}
+            hatId="hat_goggles"
+            scarfId="scarf_lofi"
+            outfitId={starterOutfit}
+            progressDoc={progressDoc}
+            walletAddress={walletAddress}
+            onSelectCharacter={async (charId) => {
+              await onChangeCharacter(charId);
+            }}
+            onUnlockCharacter={onUnlockCharacter}
+            onChangeColorway={onChangeColorway}
+            onChangeCustomColors={onChangeCustomColors}
+          />
+        </div>
+
         <div className="grid gap-8 lg:grid-cols-[1.05fr_0.95fr] items-stretch rounded-2xl border border-slate-800 bg-[#0D1C30] p-6 md:p-8">
           <div className="space-y-5 flex flex-col justify-center">
             <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
@@ -205,18 +254,18 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
               Create Your Playable Hero
             </h2>
             <p className="text-sm leading-relaxed text-slate-300">
-              Choose your hero from 6 Lofi Yeti fighters (Lofi Yeti, Dojo Yeti, Street Bucket Yeti, Neon Arcade Yeti, Cryo-Mech Yeti &amp; Emerald Mint Yeti), customize their clothes and colors, and mint your owned <code className="font-mono text-sky-300">PlayerProfile</code> on Sui + Walrus.
+              Pick any unlocked hero above, choose your starter outfit, and mint your owned <code className="font-mono text-sky-300">PlayerProfile</code> on Sui + Walrus.
             </p>
 
             <form onSubmit={handleMint} className="space-y-4 pt-1">
-              {/* Playable Character Picker */}
+              {/* Quick Active Hero Confirmation */}
               <div>
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 mb-2">
                   <Users className="h-3.5 w-3.5 text-sky-400" />
-                  1. Pick Playable Yeti Hero (6 Styles)
+                  1. Active Hero Selected
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {PLAYABLE_CHARACTERS.map((ch) => {
+                  {PLAYABLE_CHARACTERS.filter((ch) => ch.id === activeCharacterId).map((ch) => {
                     const selected = activeCharacterId === ch.id;
                     return (
                       <button
@@ -426,6 +475,26 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
 
   return (
     <div className="space-y-8">
+      {/* Multi-Character Roster & Rotating 3D Preview */}
+      <div className="rounded-2xl border border-slate-800 bg-[#0D1C30] p-4 sm:p-6">
+        <CharacterSelectPanel
+          selectedCharacterId={activeCharacterId}
+          selectedColorway={selectedColorway}
+          customColors={activeCustomColors}
+          hatId={yeti.equipped.hat}
+          scarfId={yeti.equipped.scarf}
+          outfitId={activeOutfit}
+          progressDoc={progressDoc}
+          walletAddress={walletAddress}
+          onSelectCharacter={async (charId) => {
+            await onChangeCharacter(charId);
+          }}
+          onUnlockCharacter={onUnlockCharacter}
+          onChangeColorway={onChangeColorway}
+          onChangeCustomColors={onChangeCustomColors}
+        />
+      </div>
+
       {/* Owned Sui Object Profile + 3D Turntable + Multi-Character & Color Customizer */}
       <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr] items-stretch rounded-2xl border border-slate-800 bg-[#0D1C30] p-6">
         <div className="flex flex-col justify-between gap-4">
@@ -505,31 +574,10 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             </div>
           </div>
 
-          {/* Playable Character Switcher (6 Yeti Heroes) */}
-          <div className="space-y-2">
-            <span className="text-xs font-semibold text-slate-300 block">
-              Switch Playable Yeti Hero (6 Styles)
-            </span>
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-              {PLAYABLE_CHARACTERS.map((ch) => {
-                const selected = activeCharacterId === ch.id;
-                return (
-                  <button
-                    key={ch.id}
-                    type="button"
-                    onClick={() => void onChangeCharacter(ch.id)}
-                    className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                      selected
-                        ? 'border-sky-400 bg-sky-500/15 text-white'
-                        : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    <span className="block text-[11px] font-bold truncate">{ch.name}</span>
-                    <span className="block text-[10px] text-sky-300/90 truncate">{ch.title}</span>
-                  </button>
-                );
-              })}
-            </div>
+          {/* Active Hero Summary (switch heroes via Character Roster above) */}
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <span className="text-slate-400">Active Roster Hero</span>
+            <span className="font-semibold text-sky-300">{activeCharacter.name} · {activeCharacter.title}</span>
           </div>
 
           {/* Preset Colorways + Custom Color Studio */}
@@ -651,6 +699,97 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Level Progression & Cloud Save Summary Card */}
+      {progStats && progressDoc && (
+        <div className="rounded-2xl border border-amber-400/30 bg-[#0B1A2E] p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <Star className="h-5 w-5 text-amber-400 fill-amber-400" />
+                <h3 className="font-display text-2xl text-white">
+                  Level Progression &amp; Rewards
+                </h3>
+                <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} />
+              </div>
+              <p className="text-xs text-slate-400">
+                Clear levels across all 6 arcade games to earn stars, coins, special badges, and unlock Endless &amp; Bonus stages.
+              </p>
+            </div>
+
+            {walletAddress && !walletSignedIn && onSignCloudSave && (
+              <button
+                type="button"
+                disabled={authBusy}
+                onClick={onSignCloudSave}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-sky-400/50 bg-sky-500/15 px-4 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                <Cloud className="h-4 w-4" />
+                {authBusy ? 'Verifying Signature...' : 'Sign In Cloud Save'}
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <span className="text-xs text-slate-400 block">Levels Cleared</span>
+              <span className="font-mono text-xl font-bold text-white">
+                {progStats.levelsCompleted} / 60
+              </span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <span className="text-xs text-slate-400 block">Total Stars</span>
+              <span className="font-mono text-xl font-bold text-amber-300">
+                {progStats.totalStars} / 180
+              </span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <span className="text-xs text-slate-400 block">Arcade Coins</span>
+              <span className="font-mono text-xl font-bold text-cyan-300">
+                {progressDoc.coins.toLocaleString()}
+              </span>
+            </div>
+            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
+              <span className="text-xs text-slate-400 block">Achievements</span>
+              <span className="font-mono text-xl font-bold text-emerald-300">
+                {progressDoc.achievements.length}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {PROGRESSION_GAME_KEYS.map((gk) => {
+              const gp = progressDoc.progress[gk];
+              let done = 0;
+              let stars = 0;
+              for (let i = 1; i <= 10; i++) {
+                const rec = gp?.levels?.[String(i)];
+                if (rec) {
+                  done += 1;
+                  stars += rec.stars || 0;
+                }
+              }
+              return (
+                <div key={gk} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-1.5">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">{GAME_KEY_LABELS[gk]}</span>
+                    <span className="font-mono text-amber-300">{stars}/30 ★</span>
+                  </div>
+                  <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-sky-400 to-amber-300 transition-all"
+                      style={{ width: `${Math.round((done / 10) * 100)}%` }}
+                    />
+                  </div>
+                  <div className="text-[10px] text-slate-400 font-mono">
+                    {done}/10 regular levels cleared
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* On-Chain Blockchain Storage & Walrus Archival Panel */}
       <div className="rounded-2xl border border-sky-500/30 bg-[#0B1A2E] p-6 space-y-5">

@@ -1,0 +1,43 @@
+{
+  "version": "1.0.0",
+  "note": "Optional .glb models placed under /public/assets/racing/models/ will be lazy-loaded automatically. Missing files gracefully fall back to detailed procedural multi-part meshes with a console warning.",
+  "textures": {
+    "snow": "/assets/racing/textures/snow_albedo.jpg",
+    "ice": "/assets/racing/textures/ice_albedo.jpg",
+    "rock": "/assets/racing/textures/rock_albedo.jpg",
+    "packedDirt": "/assets/racing/textures/packed_dirt_albedo.jpg",
+    "wood": "/assets/racing/textures/wood_albedo.jpg",
+    "fur": "/assets/racing/textures/fur_albedo.jpg",
+    "pineBillboard": "/assets/racing/textures/pine_billboard.jpg"
+  },
+  "skyboxes": {
+    "glacier_well": "/assets/racing/skyboxes/sky_glacier_village.jpg",
+    "aurora_summit": "/assets/racing/skyboxes/sky_aurora_ridge.jpg",
+    "orbital_rift": "/assets/racing/skyboxes/sky_orbital_rift.jpg"
+  },
+  "models": {
+    "pine_a": "/assets/racing/models/pine_a.glb",
+    "pine_b": "/assets/racing/models/pine_b.glb",
+    "pine_c": "/assets/racing/models/pine_c.glb",
+    "rock_boulder": "/assets/racing/models/rock_boulder.glb",
+    "wooden_bridge": "/assets/racing/models/wooden_bridge.glb",
+    "fence": "/assets/racing/models/fence.glb",
+    "banner_flag": "/assets/racing/models/banner_flag.glb",
+    "torch": "/assets/racing/models/torch.glb",
+    "log_pile": "/assets/racing/models/log_pile.glb",
+    "cabin": "/assets/racing/models/cabin.glb",
+    "ice_formation": "/assets/racing/models/ice_formation.glb",
+    "start_gantry": "/assets/racing/models/start_gantry.glb",
+    "grandstand": "/assets/racing/models/grandstand.glb",
+    "tire_barrier": "/assets/racing/models/tire_barrier.glb",
+    "buggy_player": "/assets/racing/models/buggy_player.glb",
+    "buggy_rival": "/assets/racing/models/buggy_rival.glb"
+  },
+  "audio": {
+    "crowdCheer": "/assets/racing/audio/crowd_cheer.mp3",
+    "hornStart": "/assets/racing/audio/horn_start.mp3",
+    "engineLoop": "/assets/racing/audio/engine_loop.mp3",
+    "driftSnow": "/assets/racing/audio/drift_snow.mp3",
+    "fireworks": "/assets/racing/audio/fireworks.mp3"
+  }
+}

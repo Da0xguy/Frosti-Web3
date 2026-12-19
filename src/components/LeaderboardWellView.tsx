@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Droplets, Trophy, Copy, Check } from 'lucide-react';
-import type { LeaderboardEntry, WellImpactState } from '../types';
+import { Droplets, Trophy, Copy, Check, Star, Award } from 'lucide-react';
+import type { LeaderboardEntry, LevelId, LevelLeaderboardEntry, ProgressionGameKey, WellImpactState } from '../types';
 import { getGameModeSpec, getMapSpec } from '../data/gameCatalog';
+import { PROGRESSION_GAME_KEYS, GAME_KEY_LABELS } from '../data/levelConfigs';
+import { fetchLevelLeaderboard } from '../lib/progressionClient';
 
 interface LeaderboardWellViewProps {
   leaderboard: LeaderboardEntry[];
@@ -22,12 +24,37 @@ export const LeaderboardWellView: React.FC<LeaderboardWellViewProps> = ({
   wellImpact,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'solo' | 'tunnel'>('all');
+  const [lbGameKey, setLbGameKey] = useState<ProgressionGameKey>('survival3d');
+  const [lbLevelFilter, setLbLevelFilter] = useState<string>('all');
+  const [levelRows, setLevelRows] = useState<LevelLeaderboardEntry[]>([]);
+  const [lbLoading, setLbLoading] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [justFundedWell, setJustFundedWell] = useState<number | null>(null);
   const [recentDropRipple, setRecentDropRipple] = useState(false);
 
   const prevWellsRef = useRef<number>(wellImpact.wellsFunded);
   const prevDropsRef = useRef<number>(wellImpact.totalDropsCollected);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLbLoading(true);
+    void fetchLevelLeaderboard(
+      lbGameKey,
+      lbLevelFilter === 'all' ? undefined : (lbLevelFilter as LevelId)
+    )
+      .then((rows) => {
+        if (!cancelled) setLevelRows(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setLevelRows([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLbLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lbGameKey, lbLevelFilter]);
 
   useEffect(() => {
     let fundedTimer: number | undefined;
@@ -240,6 +267,119 @@ export const LeaderboardWellView: React.FC<LeaderboardWellViewProps> = ({
               </div>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Level Progression & Daily/Endless Backend Leaderboard */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Award className="h-5 w-5 text-amber-400" aria-hidden="true" />
+            <h3 className="font-display text-2xl font-bold text-white">
+              Level &amp; Challenge Ranks
+            </h3>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter game"
+              value={lbGameKey}
+              onChange={(e) => setLbGameKey(e.target.value as ProgressionGameKey)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-100 focus:border-sky-400 focus:outline-none"
+            >
+              {PROGRESSION_GAME_KEYS.map((gk) => (
+                <option key={gk} value={gk}>
+                  {GAME_KEY_LABELS[gk]}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter level"
+              value={lbLevelFilter}
+              onChange={(e) => setLbLevelFilter(e.target.value)}
+              className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-100 focus:border-sky-400 focus:outline-none"
+            >
+              <option value="all">All Levels</option>
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'].map((id) => (
+                <option key={id} value={id}>
+                  Level {id}
+                </option>
+              ))}
+              <option value="bonus_1">Bonus I</option>
+              <option value="bonus_2">Bonus II</option>
+              <option value="bonus_3">Bonus III</option>
+              <option value="endless">Endless Challenge</option>
+              <option value="daily">Daily Challenge</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-2xl border border-slate-800 bg-[#0D1C30]">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-slate-800 text-xs text-slate-400">
+              <tr>
+                <th className="px-4 py-3 font-medium">Rank</th>
+                <th className="px-4 py-3 font-medium">Wallet / Hero</th>
+                <th className="px-4 py-3 font-medium">Level</th>
+                <th className="px-4 py-3 font-medium text-center">Stars</th>
+                <th className="px-4 py-3 font-medium text-right">Best Score</th>
+                <th className="px-4 py-3 font-medium text-right">Time</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/70 tabular-nums">
+              {lbLoading ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-400">
+                    Loading verified cloud rankings...
+                  </td>
+                </tr>
+              ) : levelRows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-6 text-center text-xs text-slate-400">
+                    No cloud-verified clears recorded yet for this filter. Sign in with your Sui wallet and clear a level to claim #1!
+                  </td>
+                </tr>
+              ) : (
+                levelRows.map((row, idx) => (
+                  <tr key={row.id || `${row.walletAddress}-${row.level}-${idx}`} className="hover:bg-slate-800/30 transition-colors">
+                    <td className="px-4 py-3 font-mono font-semibold text-amber-300">#{idx + 1}</td>
+                    <td className="px-4 py-3">
+                      <div className="font-mono text-xs font-semibold text-white">
+                        {row.playerName || `${row.walletAddress.slice(0, 6)}...${row.walletAddress.slice(-4)}`}
+                      </div>
+                      <div className="text-[11px] text-slate-400 capitalize">
+                        {row.selectedYeti.replace('_', ' ')}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-sky-200 uppercase">
+                      {row.level.replace('_', ' ')}
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="flex items-center justify-center gap-0.5">
+                        {[1, 2, 3].map((st) => (
+                          <Star
+                            key={st}
+                            className={`h-3.5 w-3.5 ${
+                              st <= row.stars
+                                ? 'text-amber-400 fill-amber-400'
+                                : 'text-slate-700'
+                            }`}
+                          />
+                        ))}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono font-semibold text-white">
+                      {row.score.toLocaleString()}
+                    </td>
+                    <td className="px-4 py-3 text-right font-mono text-slate-300">
+                      {row.timeSec}s
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       </section>
 

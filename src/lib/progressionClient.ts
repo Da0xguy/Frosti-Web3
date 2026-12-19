@@ -1,0 +1,536 @@
+import type {
+  LevelCompletionMetrics,
+  LevelId,
+  LevelLeaderboardEntry,
+  PlayerProgressDoc,
+  ProgressionGameKey,
+  RosterCharacterId,
+} from '../types';
+import { getRosterCharacter, getUnlockedCharactersList, toRosterCharacterId } from '../data/characterRoster';
+import {
+  computeLevelStars,
+  createDefaultPlayerProgress,
+  getLevelConfig,
+  getTodayUtcDateString,
+  isLevelUnlocked,
+} from '../data/levelConfigs';
+
+const GUEST_STORAGE_KEY = 'yeti_flurry_guest_progress_v1';
+const PENDING_QUEUE_KEY = 'yeti_flurry_pending_saves_v1';
+
+// Security: keep the JWT session token in JS memory only (never in localStorage/sessionStorage).
+let inMemorySessionToken: string | null = null;
+let inMemoryWalletAddress: string | null = null;
+
+export interface PendingLevelSave {
+  id: string;
+  game: ProgressionGameKey;
+  level: LevelId;
+  score: number;
+  timeSec: number;
+  hpPct: number;
+  collectiblesFound: number;
+  collectiblesTotal: number;
+  dailyDate?: string;
+  playerName?: string;
+  queuedAt: string;
+}
+
+export interface SaveResult {
+  player: PlayerProgressDoc;
+  coinsEarned: number;
+  newAchievements: string[];
+  unlockedNext: string | null;
+  syncedToCloud: boolean;
+  offlineQueued: boolean;
+}
+
+export function getSessionToken(): string | null {
+  return inMemorySessionToken;
+}
+
+export function getSessionWallet(): string | null {
+  return inMemoryWalletAddress;
+}
+
+export function clearWalletSession(): void {
+  inMemorySessionToken = null;
+  inMemoryWalletAddress = null;
+}
+
+export function loadGuestProgress(): PlayerProgressDoc | null {
+  try {
+    const raw = localStorage.getItem(GUEST_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PlayerProgressDoc;
+    if (!parsed || typeof parsed !== 'object' || !parsed.progress) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function hasMeaningfulGuestProgress(doc: PlayerProgressDoc | null): boolean {
+  if (!doc?.progress) return false;
+  return Object.values(doc.progress).some((gp) => Object.keys(gp?.levels || {}).length > 0);
+}
+
+export function saveGuestProgress(doc: PlayerProgressDoc): void {
+  try {
+    localStorage.setItem(GUEST_STORAGE_KEY, JSON.stringify(doc));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+export function clearGuestProgress(): void {
+  try {
+    localStorage.removeItem(GUEST_STORAGE_KEY);
+  } catch {
+    // noop
+  }
+}
+
+function loadPendingQueue(): PendingLevelSave[] {
+  try {
+    const raw = localStorage.getItem(PENDING_QUEUE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingQueue(queue: PendingLevelSave[]): void {
+  try {
+    if (queue.length === 0) localStorage.removeItem(PENDING_QUEUE_KEY);
+    else localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(queue.slice(-30)));
+  } catch {
+    // noop
+  }
+}
+
+export function applyCompletionLocally(
+  current: PlayerProgressDoc,
+  metrics: LevelCompletionMetrics
+): {
+  player: PlayerProgressDoc;
+  coinsEarned: number;
+  unlockedNext: string | null;
+} {
+  const next: PlayerProgressDoc = JSON.parse(JSON.stringify(current));
+  const today = metrics.dailyDate || getTodayUtcDateString();
+  const config = getLevelConfig(metrics.game, metrics.level, today);
+  const gp = next.progress[metrics.game] || { highestLevel: 1, levels: {} };
+  next.progress[metrics.game] = gp;
+
+  const stars = computeLevelStars(config, {
+    cleared: metrics.cleared,
+    timeSec: metrics.timeSec,
+    hpPct: metrics.hpPct,
+    collectiblesFound: metrics.collectiblesFound,
+    collectiblesTotal: metrics.collectiblesTotal,
+  });
+
+  if (!metrics.cleared || stars <= 0) {
+    return { player: next, coinsEarned: 0, unlockedNext: null };
+  }
+
+  const existing = gp.levels[metrics.level];
+  const nowIso = new Date().toISOString();
+  gp.levels[metrics.level] = existing
+    ? {
+        stars: Math.max(existing.stars, stars),
+        bestScore: Math.max(existing.bestScore, Math.round(metrics.score)),
+        bestTime: Math.min(existing.bestTime, metrics.timeSec),
+        completedAt: nowIso,
+      }
+    : {
+        stars,
+        bestScore: Math.round(metrics.score),
+        bestTime: metrics.timeSec,
+        completedAt: nowIso,
+      };
+
+  let coinsEarned = 0;
+  if (!existing) coinsEarned = config.reward.coins + stars * 15;
+  else if (stars > existing.stars) coinsEarned = (stars - existing.stars) * 20;
+  else coinsEarned = Math.min(25, Math.round(config.reward.coins * 0.15));
+  next.coins += coinsEarned;
+
+  if (config.reward.badge && !next.achievements.includes(config.reward.badge)) {
+    next.achievements.push(config.reward.badge);
+  }
+  if (config.reward.colorwayId === 'golden_frost' && !next.unlockedYetis.includes('golden_yeti')) {
+    next.unlockedYetis.push('golden_yeti');
+  }
+
+  let unlockedNext: string | null = null;
+  const num = Number(metrics.level);
+  if (Number.isInteger(num) && num >= 1 && num < 10) {
+    if (gp.highestLevel < num + 1) {
+      gp.highestLevel = num + 1;
+      unlockedNext = String(num + 1);
+    }
+    if (num === 3 && !existing) unlockedNext = 'bonus_1';
+    if (num === 6 && !existing) unlockedNext = 'bonus_2';
+    if (num === 9 && !existing) unlockedNext = 'bonus_3';
+  } else if (num === 10 && !existing) {
+    unlockedNext = 'endless';
+  }
+
+  if (metrics.level === 'daily') {
+    if (next.dailyChallenge.lastDate !== today || metrics.score > next.dailyChallenge.score) {
+      next.dailyChallenge = { lastDate: today, score: Math.round(metrics.score) };
+    }
+  }
+
+  return { player: next, coinsEarned, unlockedNext };
+}
+
+export interface WalletSignerLike {
+  signPersonalMessage: (args: {
+    message: Uint8Array;
+  }) => Promise<{ signature?: string; bytes?: string }>;
+}
+
+/**
+ * Full Sui wallet signature auth flow:
+ *  1) POST /auth/nonce
+ *  2) wallet.signPersonalMessage(messageBytes)
+ *  3) POST /auth/verify -> HS256 JWT stored in memory only
+ *  4) Hydrate cloud player doc (and merge any guest localStorage progress)
+ */
+export async function authenticateWithSuiWallet(
+  walletAddress: string,
+  signer: WalletSignerLike
+): Promise<{ player: PlayerProgressDoc; mergedGuestCount: number }> {
+  const nonceRes = await fetch('/auth/nonce', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ walletAddress }),
+  });
+  const nonceData = (await nonceRes.json()) as {
+    nonce?: string;
+    message?: string;
+    error?: string;
+  };
+  if (!nonceRes.ok || !nonceData.nonce || !nonceData.message) {
+    throw new Error(nonceData.error || 'Could not request login nonce');
+  }
+
+  const msgBytes = new TextEncoder().encode(nonceData.message);
+  const signed = await signer.signPersonalMessage({ message: msgBytes });
+  if (!signed?.signature) {
+    throw new Error('Wallet signature was cancelled or missing');
+  }
+
+  const verifyRes = await fetch('/auth/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      walletAddress,
+      nonce: nonceData.nonce,
+      signature: signed.signature,
+    }),
+  });
+  const verifyData = (await verifyRes.json()) as {
+    token?: string;
+    player?: PlayerProgressDoc;
+    error?: string;
+  };
+  if (!verifyRes.ok || !verifyData.token || !verifyData.player) {
+    throw new Error(verifyData.error || 'Signature verification failed');
+  }
+
+  inMemorySessionToken = verifyData.token;
+  inMemoryWalletAddress = walletAddress.toLowerCase();
+
+  let player = verifyData.player;
+  let mergedGuestCount = 0;
+
+  // Merge guest localStorage progress if present, then clear local data
+  const guestDoc = loadGuestProgress();
+  if (hasMeaningfulGuestProgress(guestDoc)) {
+    const mergeRes = await fetch('/progress/sync-guest', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${inMemorySessionToken}`,
+      },
+      body: JSON.stringify({ guest: guestDoc }),
+    });
+    if (mergeRes.ok) {
+      const mergeData = (await mergeRes.json()) as {
+        player?: PlayerProgressDoc;
+        mergedCount?: number;
+      };
+      if (mergeData.player) player = mergeData.player;
+      mergedGuestCount = mergeData.mergedCount || 0;
+      clearGuestProgress();
+    }
+  }
+
+  // Flush any queued offline saves
+  const flushed = await flushPendingLevelSaves();
+  if (flushed) player = flushed;
+
+  return { player, mergedGuestCount };
+}
+
+export async function fetchCloudProgress(): Promise<PlayerProgressDoc | null> {
+  if (!inMemorySessionToken) return null;
+  const res = await fetch('/progress', {
+    headers: {
+      Authorization: `Bearer ${inMemorySessionToken}`,
+    },
+  });
+  if (res.status === 401) {
+    clearWalletSession();
+    return null;
+  }
+  if (!res.ok) return null;
+  const data = (await res.json()) as { player?: PlayerProgressDoc };
+  return data.player || null;
+}
+
+export async function saveSelectedYetiCloud(selectedYeti: string): Promise<PlayerProgressDoc | null> {
+  const rid = toRosterCharacterId(selectedYeti);
+  if (!inMemorySessionToken) {
+    const guest = loadGuestProgress() || createDefaultPlayerProgress('guest');
+    guest.selectedYeti = rid;
+    guest.selectedCharacter = rid;
+    guest.unlockedCharacters = getUnlockedCharactersList(guest);
+    saveGuestProgress(guest);
+    return guest;
+  }
+  try {
+    const res = await fetch('/progress/select-yeti', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${inMemorySessionToken}`,
+      },
+      body: JSON.stringify({ selectedYeti: rid }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { player?: PlayerProgressDoc };
+    return data.player || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function unlockCharacterCloud(
+  currentDoc: PlayerProgressDoc,
+  characterId: RosterCharacterId,
+  method: 'coins' | 'progress' | 'nft_stub'
+): Promise<{ ok: boolean; player: PlayerProgressDoc; error?: string }> {
+  const cfg = getRosterCharacter(characterId);
+  if (!inMemorySessionToken) {
+    const next: PlayerProgressDoc = {
+      ...currentDoc,
+      unlockedCharacters: [...getUnlockedCharactersList(currentDoc)],
+    };
+    if (next.unlockedCharacters!.includes(characterId)) {
+      next.selectedCharacter = characterId;
+      next.selectedYeti = characterId;
+      saveGuestProgress(next);
+      return { ok: true, player: next };
+    }
+    if (method === 'coins') {
+      const cost = cfg.unlockCondition.coinCost ?? 0;
+      if (cost <= 0 || next.coins < cost) {
+        return { ok: false, player: currentDoc, error: `Need ${cost} coins to unlock ${cfg.name}.` };
+      }
+      next.coins -= cost;
+      next.unlockedCharacters!.push(characterId);
+      next.selectedCharacter = characterId;
+      next.selectedYeti = characterId;
+      saveGuestProgress(next);
+      return { ok: true, player: next };
+    }
+    if (method === 'nft_stub') {
+      return { ok: false, player: currentDoc, error: 'Connect a Sui wallet to verify NFT pass ownership.' };
+    }
+    return { ok: false, player: currentDoc, error: cfg.unlockCondition.label };
+  }
+
+  try {
+    const res = await fetch('/progress/unlock-character', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${inMemorySessionToken}`,
+      },
+      body: JSON.stringify({ characterId, method }),
+    });
+    const data = (await res.json()) as { player?: PlayerProgressDoc; error?: string };
+    if (!res.ok || !data.player) {
+      return { ok: false, player: currentDoc, error: data.error || 'Could not unlock character.' };
+    }
+    return { ok: true, player: data.player };
+  } catch {
+    return { ok: false, player: currentDoc, error: 'Network error while unlocking character.' };
+  }
+}
+
+export async function submitLevelComplete(
+  currentDoc: PlayerProgressDoc,
+  metrics: LevelCompletionMetrics
+): Promise<SaveResult> {
+  // Always compute optimistic update locally so UI responds immediately
+  const local = applyCompletionLocally(currentDoc, metrics);
+
+  if (!inMemorySessionToken) {
+    // Guest mode: persist locally in localStorage
+    saveGuestProgress(local.player);
+    return {
+      player: local.player,
+      coinsEarned: local.coinsEarned,
+      newAchievements: [],
+      unlockedNext: local.unlockedNext,
+      syncedToCloud: false,
+      offlineQueued: false,
+    };
+  }
+
+  const payload: PendingLevelSave = {
+    id: `save_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    game: metrics.game,
+    level: metrics.level,
+    score: Math.round(metrics.score),
+    timeSec: Math.max(1, Math.round(metrics.timeSec * 10) / 10),
+    hpPct: Math.max(0, Math.min(100, Math.round(metrics.hpPct))),
+    collectiblesFound: Math.max(0, Math.round(metrics.collectiblesFound)),
+    collectiblesTotal: Math.max(1, Math.round(metrics.collectiblesTotal)),
+    dailyDate: metrics.dailyDate || getTodayUtcDateString(),
+    playerName: metrics.playerName,
+    queuedAt: new Date().toISOString(),
+  };
+
+  try {
+    const res = await fetch('/progress/level-complete', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${inMemorySessionToken}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (res.status === 401) {
+      clearWalletSession();
+      saveGuestProgress(local.player);
+      return {
+        player: local.player,
+        coinsEarned: local.coinsEarned,
+        newAchievements: [],
+        unlockedNext: local.unlockedNext,
+        syncedToCloud: false,
+        offlineQueued: true,
+      };
+    }
+
+    if (!res.ok) {
+      // Queue for retry if transient server error (5xx), otherwise keep local snapshot safely
+      if (res.status >= 500) {
+        const q = loadPendingQueue();
+        q.push(payload);
+        savePendingQueue(q);
+      }
+      return {
+        player: local.player,
+        coinsEarned: local.coinsEarned,
+        newAchievements: [],
+        unlockedNext: local.unlockedNext,
+        syncedToCloud: false,
+        offlineQueued: res.status >= 500,
+      };
+    }
+
+    const data = (await res.json()) as {
+      player: PlayerProgressDoc;
+      coinsEarned: number;
+      newAchievements: string[];
+      unlockedNext: string | null;
+    };
+    return {
+      player: data.player,
+      coinsEarned: data.coinsEarned,
+      newAchievements: data.newAchievements || [],
+      unlockedNext: data.unlockedNext || null,
+      syncedToCloud: true,
+      offlineQueued: false,
+    };
+  } catch {
+    // Offline: queue save for automatic retry when reconnected
+    const q = loadPendingQueue();
+    q.push(payload);
+    savePendingQueue(q);
+    return {
+      player: local.player,
+      coinsEarned: local.coinsEarned,
+      newAchievements: [],
+      unlockedNext: local.unlockedNext,
+      syncedToCloud: false,
+      offlineQueued: true,
+    };
+  }
+}
+
+export async function flushPendingLevelSaves(): Promise<PlayerProgressDoc | null> {
+  if (!inMemorySessionToken) return null;
+  const queue = loadPendingQueue();
+  if (queue.length === 0) return null;
+
+  const remaining: PendingLevelSave[] = [];
+  let latestPlayer: PlayerProgressDoc | null = null;
+
+  for (const item of queue) {
+    try {
+      const res = await fetch('/progress/level-complete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${inMemorySessionToken}`,
+        },
+        body: JSON.stringify(item),
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { player?: PlayerProgressDoc };
+        if (data.player) latestPlayer = data.player;
+      } else if (res.status >= 500 || res.status === 429) {
+        remaining.push(item);
+      }
+      // Drop 4xx permanently (invalid/duplicate)
+    } catch {
+      remaining.push(item);
+    }
+  }
+
+  savePendingQueue(remaining);
+  return latestPlayer;
+}
+
+export async function fetchLevelLeaderboard(
+  game?: ProgressionGameKey | '',
+  level?: LevelId | '',
+  date?: string
+): Promise<LevelLeaderboardEntry[]> {
+  try {
+    const params = new URLSearchParams();
+    if (game) params.set('game', game);
+    if (level) params.set('level', level);
+    if (date) params.set('date', date);
+    const res = await fetch(`/leaderboard?${params.toString()}`);
+    if (!res.ok) return [];
+    const data = (await res.json()) as { entries?: LevelLeaderboardEntry[] };
+    return Array.isArray(data.entries) ? data.entries : [];
+  } catch {
+    return [];
+  }
+}
+
+export { createDefaultPlayerProgress, isLevelUnlocked };

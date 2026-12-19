@@ -36,12 +36,23 @@ import {
   Home,
   Axe,
   Swords,
+  Gamepad2,
+  SlidersHorizontal,
+  Palette,
+  X,
 } from 'lucide-react';
+import {
+  MobileRotateOverlay,
+  MobileTogglesDrawer,
+  requestLandscapeOrientation,
+  useMobileViewportPrefs,
+} from './MobilePlayGate';
 import type {
   ArenaTaskProgress,
   CharacterId,
   CustomCharacterColors,
   GameModeId,
+  GraphicsQualityLevel,
   MapId,
   RunSummary,
   TunnelRoomSnapshot,
@@ -50,6 +61,18 @@ import type {
   YetiEmoteKind,
   YetiObject,
 } from '../types';
+import {
+  getCharacterStatMultipliers,
+  getRosterCharacter,
+  toRosterCharacterId,
+} from '../data/characterRoster';
+import {
+  FpsQualityMonitor,
+  GRAPHICS_QUALITY_PRESETS,
+  createPostPipeline,
+  getProceduralIceNormalMap,
+  type PostPipeline,
+} from '../three/graphicsPipeline';
 import { soundEngine } from '../lib/sound';
 import { COSMETICS_CATALOG } from '../data/moveContracts';
 import {
@@ -116,10 +139,27 @@ import {
 } from '../three/questEntities';
 import { ArenaMiniMap, type MiniMapDot } from './ArenaMiniMap';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
+import { LevelSelectOverlay } from './LevelSelectOverlay';
+import { LevelCompleteOverlay } from './LevelCompleteOverlay';
+import { SaveStatusBadge } from './SaveStatusBadge';
+import {
+  computeLevelStars,
+  getLevelConfig,
+  getNextRegularLevelId,
+  isLevelUnlocked,
+  toProgressionGameKey,
+} from '../data/levelConfigs';
+import type {
+  LevelConfig,
+  LevelCompletionMetrics,
+  LevelId,
+  PlayerProgressDoc,
+  SaveSyncStatus,
+} from '../types';
 
-type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER';
+type GameState = 'TITLE_MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER' | 'LEVEL_COMPLETE';
 type PlayMode = 'solo' | 'tunnel';
-type LauncherStep = 'choose_game' | 'choose_map';
+type LauncherStep = 'choose_game' | 'choose_map' | 'choose_level';
 
 interface YetiArenaCanvasProps {
   yeti: YetiObject | null;
@@ -140,6 +180,13 @@ interface YetiArenaCanvasProps {
   onRecordRun: (summary: RunSummary) => Promise<void>;
   onShareRun: (summary: RunSummary) => void;
   onReturnHome: () => void;
+  onPlayingStateChange?: (playing: boolean) => void;
+  progressDoc?: PlayerProgressDoc;
+  saveStatus?: SaveSyncStatus;
+  onRetrySync?: () => void;
+  onLevelComplete?: (
+    metrics: LevelCompletionMetrics
+  ) => Promise<{ coinsEarned: number; unlockedNext: string | null }>;
 }
 
 const W = ARENA_W;
@@ -210,6 +257,7 @@ interface LocalYeti {
   gatherAtWellUntil?: number;
   magnetUntil: number;
   tripleUntil: number;
+  rageUntil?: number;
   weaponKind?: 'standard' | QuestWeaponKind;
   weaponAmmo?: number;
   weaponUntil?: number;
@@ -217,11 +265,14 @@ interface LocalYeti {
 
 interface Pickup {
   id: string;
-  kind: 'drop' | 'gem' | 'shield' | 'boost' | 'magnet' | 'triple' | 'medkit';
+  kind: 'drop' | 'gem' | 'shield' | 'boost' | 'magnet' | 'triple' | 'medkit' | 'rage';
   x: number;
   y: number;
   bobOffset: number;
   respawnAt?: number;
+  strategicKind?: 'shield' | 'rage' | 'magnet' | 'heal';
+  riskySidePath?: boolean;
+  respawnSeconds?: number;
 }
 
 type DestructiblePropKind = 'ice_pillar' | 'frozen_barrel' | 'ice_crate';
@@ -288,6 +339,7 @@ interface KartRacer {
   shieldUntil: number;
   tripleUntil: number;
   magnetUntil: number;
+  rageUntil?: number;
   missiles: number;
   stunUntil: number;
   hopHeight: number;
@@ -488,9 +540,10 @@ function formatClock(totalSeconds: number): string {
 
 function getPowerUpRadarColor(kind: string): string {
   if (kind === 'shield') return '#22d3ee';
+  if (kind === 'rage') return '#f97316';
   if (kind === 'magnet') return '#f43f5e';
   if (kind === 'triple') return '#c084fc';
-  if (kind === 'medkit') return '#34d399';
+  if (kind === 'medkit' || kind === 'heal') return '#34d399';
   return '#2dd4bf';
 }
 
@@ -513,6 +566,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   onRecordRun,
   onShareRun,
   onReturnHome,
+  onPlayingStateChange,
+  progressDoc,
+  saveStatus = 'guest',
+  onRetrySync,
+  onLevelComplete,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -520,10 +578,46 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [launcherStep, setLauncherStep] = useState<LauncherStep>('choose_game');
   const [playMode, setPlayMode] = useState<PlayMode>('solo');
+  const [selectedLevelId, setSelectedLevelId] = useState<LevelId>('1');
+  const activeLevelRef = useRef<LevelConfig | null>(null);
+  const [levelCompleteData, setLevelCompleteData] = useState<{
+    level: LevelConfig;
+    stars: 1 | 2 | 3;
+    score: number;
+    timeSeconds: number;
+    healthLeftPct: number;
+    collectiblesFound: number;
+    collectiblesTarget: number;
+    coinsEarned: number;
+    unlockedNext: string | null;
+    isNewBest?: boolean;
+  } | null>(null);
+  const [bossHud, setBossHud] = useState<{
+    name: string;
+    hp: number;
+    maxHp: number;
+    phase: number;
+  } | null>(null);
   const [muted, setMuted] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isTheaterFullscreen, setIsTheaterFullscreen] = useState(false);
   const activeFullscreen = isFullscreen || isTheaterFullscreen;
+  const {
+    isPortrait,
+    isLandscapeMobile,
+    isMobileDevice,
+    showTouchControls,
+    prefs: mobilePrefs,
+    updatePrefs: updateMobilePrefs,
+  } = useMobileViewportPrefs();
+  const [togglesOpen, setTogglesOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [colorPopoverOpen, setColorPopoverOpen] = useState(false);
+  const [padKnob, setPadKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const padPointerIdRef = useRef<number | null>(null);
+  const isPortraitBlocked =
+    gameState === 'PLAYING' && isMobileDevice && isPortrait && mobilePrefs.requireLandscape;
+  const isMobileInGame = isMobileDevice && (gameState === 'PLAYING' || gameState === 'PAUSED');
   const [tunnelConnected, setTunnelConnected] = useState(false);
   const [tunnelPlayersCount, setTunnelPlayersCount] = useState(1);
   const [summary, setSummary] = useState<RunSummary | null>(null);
@@ -581,7 +675,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     activeWeapon: 'standard' as 'standard' | QuestWeaponKind,
     weaponAmmo: 0,
     weaponSec: 0,
+    specialReady: true,
+    specialCdSec: 0,
   });
+  const [specialBanner, setSpecialBanner] = useState<string | null>(null);
+  const [qualityNotice, setQualityNotice] = useState<string | null>(null);
 
   const [minimapData, setMinimapData] = useState<{
     dots: MiniMapDot[];
@@ -600,8 +698,16 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   // Refs synced for 3D render loop
   const keysRef = useRef<Record<string, boolean>>({});
   const pointerDownRef = useRef(false);
+  const touchFireHeldRef = useRef(false);
   const aimLogicalRef = useRef({ x: ARENA_CENTER_X, y: ARENA_CENTER_Y - 120 });
   const touchDirRef = useRef({ dx: 0, dy: 0 });
+  const portraitBlockedRef = useRef(false);
+  const togglesOpenRef = useRef(false);
+  const mobileMenuOpenRef = useRef(false);
+  const touchLookYawRef = useRef(0);
+  const lookPointerRef = useRef<{ id: number; lastX: number; lastY: number } | null>(null);
+  const autoFireRef = useRef(false);
+  const isMobileDeviceRef = useRef(false);
   const gameStateRef = useRef<GameState>('TITLE_MENU');
   const gameModeRef = useRef<GameModeId>(selectedGameMode);
   const playModeRef = useRef<PlayMode>('solo');
@@ -615,6 +721,14 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   const yetiPropRef = useRef<YetiObject | null>(yeti);
   const wellImpactRef = useRef<WellImpactState>(wellImpact);
   const rigVersionDirtyRef = useRef(true);
+  const graphicsQualityRef = useRef<GraphicsQualityLevel>(mobilePrefs.graphicsQuality);
+  graphicsQualityRef.current = mobilePrefs.graphicsQuality;
+  const specialCdUntilRef = useRef<number>(0);
+  const shellReflectUntilRef = useRef<number>(0);
+  const decoyClonesRef = useRef<Array<{ x: number; y: number; expiresAt: number }>>([]);
+  const laserBeamsRef = useRef<Array<{ points: Array<{ x: number; y: number }>; expiresAt: number }>>([]);
+  const updateMobilePrefsRef = useRef(updateMobilePrefs);
+  updateMobilePrefsRef.current = updateMobilePrefs;
 
   const wsRef = useRef<WebSocket | null>(null);
   const tunnelPlayerIdRef = useRef<string>('');
@@ -816,8 +930,12 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
   const spawnShooterWave = useCallback((waveNum: number, mapId: MapId) => {
     const s = simRef.current;
+    const lvl = activeLevelRef.current;
     const gallery = getShooterGalleryLayout(mapId);
-    const droneCount = 5 + Math.min(7, waveNum);
+    const extraCount = lvl ? Math.max(0, Math.round((lvl.enemyCount - 5) * 0.5)) : 0;
+    const droneCount = Math.min(16, 4 + Math.min(6, waveNum) + extraCount);
+    const hpMult = lvl?.enemyHpMult ?? 1;
+    const dmgScale = lvl?.spawnRateMult ?? 1;
     const enemies: ShooterEnemy[] = [];
     const rivalColors: YetiColorId[] = ['glacier_mint', 'sunset_ember', 'aurora_violet'];
 
@@ -831,7 +949,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         mapId,
         'shooting'
       );
-      const droneHp = waveNum >= 4 ? 3 : waveNum >= 2 ? 2 : 1;
+      const baseHp = waveNum >= 4 ? 3 : waveNum >= 2 ? 2 : 1;
+      const droneHp = Math.max(1, Math.round(baseHp * hpMult));
       enemies.push({
         id: `dr_${waveNum}_${i}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'drone',
@@ -841,7 +960,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         vy: 0,
         hp: droneHp,
         maxHp: droneHp,
-        fireCd: 1.0 + Math.random() * 1.1,
+        fireCd: (1.0 + Math.random() * 1.1) / Math.max(0.65, dmgScale),
         orbitAngle: a,
         colorway: 'midnight_cyan',
       });
@@ -865,10 +984,12 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     });
 
     const rivalSpecies: CharacterId[] = ['glacier_ronin', 'street_yeti', 'mecha_bot', 'neon_yeti'];
-    const rivalTotal = waveNum >= 2 ? Math.min(3, 1 + Math.floor(waveNum / 2)) : 1;
+    const baseRivals = waveNum >= 2 ? Math.min(3, 1 + Math.floor(waveNum / 2)) : 1;
+    const rivalTotal = lvl?.unlockedEnemyTypes?.includes('yeti_rival') ? Math.min(4, baseRivals + 1) : baseRivals;
     for (let r = 0; r < rivalTotal; r++) {
       const perch = gallery.rivalPoints[r % gallery.rivalPoints.length];
       const pos = nudgeOutsideObstacles(perch.x, perch.y, 24, mapId, 'shooting');
+      const rHp = Math.max(3, Math.round((4 + Math.floor(waveNum / 2)) * hpMult));
       enemies.push({
         id: `rv_${waveNum}_${r}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'yeti_rival',
@@ -876,16 +997,20 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         y: pos.y,
         vx: 0,
         vy: 0,
-        hp: 4 + Math.floor(waveNum / 2),
-        maxHp: 4 + Math.floor(waveNum / 2),
-        fireCd: 1.05 + r * 0.45,
+        hp: rHp,
+        maxHp: rHp,
+        fireCd: (1.05 + r * 0.45) / Math.max(0.65, dmgScale),
         orbitAngle: Math.atan2(pos.y - ARENA_CENTER_Y, pos.x - ARENA_CENTER_X),
         colorway: rivalColors[(waveNum + r) % rivalColors.length],
         characterId: rivalSpecies[(waveNum + r) % rivalSpecies.length],
       });
     }
 
-    if (waveNum % 2 === 0) {
+    const shouldSpawnBoss = Boolean(
+      (lvl?.boss && waveNum >= (lvl.waveCount ?? 1)) ||
+        (!lvl?.boss && waveNum % 2 === 0 && lvl?.kind !== 'bonus')
+    );
+    if (shouldSpawnBoss) {
       const bossPos = nudgeOutsideObstacles(
         gallery.bossPoint.x,
         gallery.bossPoint.y,
@@ -893,7 +1018,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         mapId,
         'shooting'
       );
-      const bossHp = 22 + waveNum * 4;
+      const bossHp = lvl?.boss ? Math.max(18, Math.round(lvl.boss.maxHp / 18)) : 22 + waveNum * 4;
       enemies.push({
         id: `boss_${waveNum}_${Math.random().toString(36).slice(2, 6)}`,
         kind: 'boss_yeti',
@@ -919,15 +1044,26 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       spawnX?: number,
       spawnY?: number
     ): QuestMonster => {
+      const lvl = activeLevelRef.current;
+      const hpMult = lvl?.enemyHpMult ?? 1;
+      const speedMult = lvl?.enemySpeedMult ?? 1;
       const ang = Math.random() * Math.PI * 2;
       const dist = 420 + Math.random() * 210;
       const rawX = spawnX ?? ARENA_CENTER_X + Math.cos(ang) * dist;
       const rawY = spawnY ?? ARENA_CENTER_Y + Math.sin(ang) * (dist * 0.8);
       const pos = nudgeOutsideObstacles(rawX, rawY, kind === 'boss' ? 46 : 28, mapId);
-      const maxHp =
-        kind === 'boss' ? 820 : kind === 'brute' ? 260 : kind === 'wraith' ? 135 : 95;
-      const speed =
+      const baseHp =
+        kind === 'boss'
+          ? lvl?.boss?.maxHp ?? 820
+          : kind === 'brute'
+          ? 260
+          : kind === 'wraith'
+          ? 135
+          : 95;
+      const maxHp = Math.round(baseHp * (kind === 'boss' ? 1 : hpMult));
+      const baseSpeed =
         kind === 'stalker' ? 168 : kind === 'wraith' ? 136 : kind === 'boss' ? 130 : 114;
+      const speed = Math.round(baseSpeed * speedMult);
       const radius = kind === 'boss' ? 44 : kind === 'brute' ? 32 : kind === 'wraith' ? 24 : 22;
       return {
         id: `mon_${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -1114,6 +1250,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       s.tasks = createTasksForMode(gm);
       setTasks(s.tasks.map((x) => ({ ...x })));
 
+      specialCdUntilRef.current = 0;
+      shellReflectUntilRef.current = 0;
+      decoyClonesRef.current = [];
+      laserBeamsRef.current = [];
+      const heroStats = getCharacterStatMultipliers(characterIdRef.current);
+      const heroMaxHp = Math.round(100 * heroStats.maxHpMult);
+
       const playerYeti: LocalYeti = {
         id: 'player',
         name: currentYeti?.name || playerName || 'Lofi Cub',
@@ -1121,8 +1264,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         y: ARENA_CENTER_Y + 185,
         vx: 0,
         vy: 0,
-        hp: 100,
-        maxHp: 100,
+        hp: heroMaxHp,
+        maxHp: heroMaxHp,
         score: 0,
         wellDrops: 0,
         carriedDrops: 0,
@@ -1307,10 +1450,51 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             respawnAt: 0,
           });
         });
-        s.pickups = trackOrbs;
+        // Build hand-placed strategic power-ups for active level
+        const lvl = activeLevelRef.current;
+        const strategicOrbs: Pickup[] = [];
+        if (lvl) {
+          lvl.powerUps.forEach((pu, pIdx) => {
+            const wpIdx = Math.min(wps.length - 1, Math.max(1, Math.floor(pu.nx * wps.length)));
+            const wp = wps[wpIdx];
+            const nextWp = wps[(wpIdx + 1) % wps.length];
+            const dx = nextWp.x - wp.x;
+            const dy = nextWp.y - wp.y;
+            const len = Math.hypot(dx, dy) || 1;
+            const laneShift = pu.riskySidePath ? 64 : pIdx % 2 === 0 ? -36 : 36;
+            const mappedKind: Pickup['kind'] =
+              pu.kind === 'heal' ? 'medkit' : pu.kind === 'rage' ? 'rage' : pu.kind;
+            strategicOrbs.push({
+              id: `strat_rk_${pIdx}_${pu.kind}`,
+              kind: mappedKind,
+              strategicKind: pu.kind,
+              riskySidePath: pu.riskySidePath,
+              respawnSeconds: pu.respawnSeconds,
+              x: wp.x + (-dy / len) * laneShift,
+              y: wp.y + (dx / len) * laneShift,
+              bobOffset: pIdx * 0.9,
+              respawnAt: 0,
+            });
+          });
+        }
+        // Apply level AI speed bias & time limit for racing
+        if (lvl) {
+          s.timeLeft = lvl.timeLimitSec;
+          const aiMult = lvl.aiSpeedMult ?? 1;
+          s.karts.forEach((k) => {
+            if (k.isBot) k.aiSpeedBias = Math.min(1.22, k.aiSpeedBias * aiMult);
+          });
+          setHud((prev) => ({
+            ...prev,
+            totalLaps: lvl.laps ?? 3,
+            totalCheckpoints: Math.max(4, Math.min(8, lvl.checkpoints ?? 4)),
+          }));
+        }
+        s.pickups = [...strategicOrbs, ...trackOrbs.slice(0, lvl?.kind === 'bonus' ? trackOrbs.length : 8)];
         s.crates = [];
       } else if (gm === 'shooting') {
-        s.timeLeft = 135;
+        const lvl = activeLevelRef.current;
+        s.timeLeft = lvl ? lvl.timeLimitSec : 135;
         s.ringRadius = ARENA_INITIAL_RING_RADIUS;
         s.shooterWave = 1;
         s.shooterElims = 0;
@@ -1329,15 +1513,40 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         );
         playerYeti.x = pShootSpawn.x;
         playerYeti.y = pShootSpawn.y;
+        playerYeti.rageUntil = 0;
         s.entities = [playerYeti];
-        s.pickups = Array.from({ length: 16 }, (_, i) => spawnPickup(i, mapId));
+        const coinPickups: Pickup[] = Array.from(
+          { length: lvl?.kind === 'bonus' ? 28 : 10 },
+          (_, i) => ({
+            ...spawnPickup(i, mapId),
+            kind: i % 5 === 0 ? 'gem' : 'drop',
+          })
+        );
+        const stratPickups: Pickup[] = (lvl?.powerUps || []).map((pu, pIdx) => {
+          const sx = 240 + pu.nx * (ARENA_W - 480);
+          const sy = 200 + pu.ny * (ARENA_H - 400);
+          const pos = nudgeOutsideObstacles(sx, sy, 26, mapId, 'shooting');
+          return {
+            id: `strat_sh_${pIdx}_${pu.kind}`,
+            kind: pu.kind === 'heal' ? 'medkit' : pu.kind === 'rage' ? 'rage' : pu.kind,
+            strategicKind: pu.kind,
+            riskySidePath: pu.riskySidePath,
+            respawnSeconds: pu.respawnSeconds,
+            x: pos.x,
+            y: pos.y,
+            bobOffset: pIdx * 0.85,
+            respawnAt: 0,
+          };
+        });
+        s.pickups = [...stratPickups, ...coinPickups];
         s.crates = Array.from({ length: 8 }, (_, i) => spawnCrate(i, mapId));
         spawnShooterWave(1, mapId);
       } else {
-        // 5-Yeti Squad Monster Ambush & Escape Quest (180s)
-        s.timeLeft = 180;
+        // 5-Yeti Squad Monster Ambush & Escape Quest
+        const lvl = activeLevelRef.current;
+        s.timeLeft = lvl ? lvl.timeLimitSec : 180;
         s.ringRadius = ARENA_INITIAL_RING_RADIUS + 40;
-        s.nextHazardIn = 5.0;
+        s.nextHazardIn = lvl?.kind === 'bonus' ? 999 : 5.0;
         s.karts = [];
         s.shooterEnemies = [];
         s.monsters = [];
@@ -1345,7 +1554,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         s.strategicPodStage = 0;
         s.lootDropCd = 9.0;
         s.monstersSlain = 0;
-        s.monsterSpawnCd = 2.6;
+        s.monsterSpawnCd = lvl ? Math.max(1.2, 2.8 / (lvl.spawnRateMult || 1)) : 2.6;
         s.bossSpawned = false;
         s.escaped = false;
         s.activeRelicCharge = 0;
@@ -1369,6 +1578,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         );
         playerYeti.x = pQuestSpawn.x;
         playerYeti.y = pQuestSpawn.y;
+        playerYeti.rageUntil = 0;
 
         const allySpecs: {
           id: string;
@@ -1457,30 +1667,75 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           'survival'
         );
         s.escapePortal = {
-          open: false,
+          open: lvl?.kind === 'bonus',
           x: portalPos.x,
           y: portalPos.y,
           radius: 96,
           extractProgress: 0,
         };
 
-        // Initial Monster Ambush closing in on the 5-Yeti party
-        const initialKinds: QuestMonsterKind[] = ['stalker', 'stalker', 'wraith', 'brute'];
-        s.monsters = initialKinds.map((mk, idx) => {
-          const ang = -Math.PI * 0.85 + idx * (Math.PI * 0.55);
-          const dist = 420 + idx * 35;
-          return spawnQuestMonster(
-            mk,
-            mapId,
-            ARENA_CENTER_X + Math.cos(ang) * dist,
-            ARENA_CENTER_Y + Math.sin(ang) * (dist * 0.8)
-          );
-        });
+        // Initial Monster Ambush scaled by active LevelConfig
+        if (lvl?.kind !== 'bonus') {
+          const initialCount = lvl ? Math.max(3, Math.min(8, lvl.enemyCount)) : 4;
+          const allowedTypes: QuestMonsterKind[] =
+            lvl?.unlockedEnemyTypes && lvl.unlockedEnemyTypes.length > 0
+              ? (lvl.unlockedEnemyTypes.map((t) =>
+                  t === 'brutes' || t === 'brute'
+                    ? 'brute'
+                    : t === 'wraiths' || t === 'wraith'
+                    ? 'wraith'
+                    : 'stalker'
+                ) as QuestMonsterKind[])
+              : ['stalker', 'wraith', 'brute'];
+          s.monsters = Array.from({ length: initialCount }, (_, idx) => {
+            const mk = allowedTypes[idx % allowedTypes.length];
+            const ang = -Math.PI * 0.85 + idx * ((Math.PI * 1.8) / Math.max(1, initialCount));
+            const dist = 420 + (idx % 3) * 40;
+            return spawnQuestMonster(
+              mk,
+              mapId,
+              ARENA_CENTER_X + Math.cos(ang) * dist,
+              ARENA_CENTER_Y + Math.sin(ang) * (dist * 0.8)
+            );
+          });
+          if (lvl?.boss) {
+            s.monsters.push(
+              spawnQuestMonster('boss', mapId, ARENA_CENTER_X, ARENA_CENTER_Y - 340)
+            );
+            s.bossSpawned = true;
+          }
+        } else {
+          s.monsters = [];
+        }
 
-        s.pickups = Array.from({ length: 24 }, (_, i) => spawnPickup(i, mapId));
+        const coinPickups: Pickup[] = Array.from(
+          { length: lvl?.kind === 'bonus' ? 32 : 16 },
+          (_, i) => ({
+            ...spawnPickup(i, mapId),
+            kind: i % 4 === 0 ? 'gem' : 'drop',
+          })
+        );
+        const stratPickups: Pickup[] = (lvl?.powerUps || []).map((pu, pIdx) => {
+          const sx = 240 + pu.nx * (ARENA_W - 480);
+          const sy = 200 + pu.ny * (ARENA_H - 400);
+          const pos = nudgeOutsideObstacles(sx, sy, 28, mapId, 'survival');
+          return {
+            id: `strat_sv_${pIdx}_${pu.kind}`,
+            kind: pu.kind === 'heal' ? 'medkit' : pu.kind === 'rage' ? 'rage' : pu.kind,
+            strategicKind: pu.kind,
+            riskySidePath: pu.riskySidePath,
+            respawnSeconds: pu.respawnSeconds,
+            x: pos.x,
+            y: pos.y,
+            bobOffset: pIdx * 0.9,
+            respawnAt: 0,
+          };
+        });
+        s.pickups = [...stratPickups, ...coinPickups];
         s.crates = Array.from({ length: 10 }, (_, i) => spawnCrate(i, mapId));
       }
 
+      setBossHud(null);
       rigVersionDirtyRef.current = true;
     },
     [playerName, spawnCrate, spawnPickup, spawnQuestMonster, spawnShooterWave]
@@ -1780,123 +2035,235 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     return () => disconnectTunnel();
   }, [disconnectTunnel]);
 
-  const finishSoloMatch = useCallback((player: LocalYeti) => {
-    const s = simRef.current;
-    const gm = gameModeRef.current;
-    const tasksDone = s.tasks.filter((t) => t.completed).length;
+  const finishSoloMatch = useCallback(
+    (player: LocalYeti, forceWin?: boolean) => {
+      const s = simRef.current;
+      const gm = gameModeRef.current;
+      const tasksDone = s.tasks.filter((t) => t.completed).length;
+      const lvl = activeLevelRef.current;
+      const gameKey = toProgressionGameKey(gm);
 
-    if (gm === 'car_racing') {
-      const sortedKarts = [...s.karts].sort((a, b) => {
-        if (a.finished && b.finished) return a.finishTime - b.finishTime;
-        if (a.finished) return -1;
-        if (b.finished) return 1;
-        return b.totalProgress - a.totalProgress;
-      });
-      const playerKart = s.karts.find((k) => k.id === 'player')!;
-      const rank = Math.max(1, sortedKarts.findIndex((k) => k.id === 'player') + 1);
-      const podiumPts = rank === 1 ? 420 : rank === 2 ? 260 : rank === 3 ? 140 : 60;
-      const podiumDrops = rank === 1 ? 10 : rank === 2 ? 7 : 4;
-      const podiumGems = rank === 1 ? 14 : rank === 2 ? 9 : 5;
-      const finalScore = playerKart.score + podiumPts;
-      const finalDrops = playerKart.dropsCollected + podiumDrops;
-      const finalGems = playerKart.gemsCollected + podiumGems;
-
-      const runSum: RunSummary = {
-        score: finalScore,
-        wellDrops: finalDrops,
-        frostGems: finalGems,
-        knockouts: 0,
-        survivalSeconds: Math.max(1, Math.round(s.elapsed)),
-        mode: 'solo',
-        gameMode: 'car_racing',
-        mapId: mapIdRef.current,
-        hitsLanded: s.racePadsHit,
-        cratesSmashed: playerKart.lap - 1,
-        wellBanks: 1,
-        tasksDone,
-        rank,
-        totalContenders: s.karts.length,
-        xpEarned: Math.round(finalScore / 5) + 30 + tasksDone * 20,
-        extraStatLabel: 'Finish / Laps',
-        extraStatValue: `#${rank} · ${Math.min(3, playerKart.lap)}/3 Laps`,
+      const handleLevelResult = (
+        won: boolean,
+        score: number,
+        timeSeconds: number,
+        healthLeftPct: number,
+        collectiblesFound: number,
+        collectiblesTarget: number,
+        runSum: RunSummary,
+        defeated: boolean
+      ) => {
+        if (lvl && won) {
+          const stars = Math.max(
+            1,
+            Math.min(
+              3,
+              computeLevelStars(lvl, {
+                cleared: true,
+                timeSec: timeSeconds,
+                hpPct: healthLeftPct,
+                collectiblesFound,
+                collectiblesTotal: collectiblesTarget,
+              })
+            )
+          ) as 1 | 2 | 3;
+          setSummary(runSum);
+          setLifeDepleted(false);
+          setClaimStatus('idle');
+          setBossHud(null);
+          setLevelCompleteData({
+            level: lvl,
+            stars,
+            score,
+            timeSeconds,
+            healthLeftPct,
+            collectiblesFound,
+            collectiblesTarget,
+            coinsEarned: lvl.reward.coins,
+            unlockedNext: null,
+          });
+          setGameState('LEVEL_COMPLETE');
+          gameStateRef.current = 'LEVEL_COMPLETE';
+          soundEngine.playRoundEnd(true);
+          if (onLevelComplete) {
+            void onLevelComplete({
+              game: gameKey,
+              level: lvl.id,
+              cleared: true,
+              score,
+              timeSec: timeSeconds,
+              hpPct: healthLeftPct,
+              collectiblesFound,
+              collectiblesTotal: collectiblesTarget,
+              stars,
+              coinsEarned: lvl.reward.coins,
+              dailyDate: lvl.dailyDate,
+              mapId: mapIdRef.current,
+            }).then((res) => {
+              setLevelCompleteData((prev) =>
+                prev && prev.level.id === lvl.id
+                  ? {
+                      ...prev,
+                      coinsEarned: res.coinsEarned,
+                      unlockedNext: res.unlockedNext,
+                    }
+                  : prev
+              );
+            });
+          }
+          return true;
+        }
+        if (defeated) {
+          setHud((prev) => ({ ...prev, hp: 0 }));
+        }
+        setBossHud(null);
+        setSummary(runSum);
+        setLifeDepleted(defeated);
+        setClaimStatus('idle');
+        setGameState('GAME_OVER');
+        gameStateRef.current = 'GAME_OVER';
+        soundEngine.playRoundEnd(won);
+        return false;
       };
-      setSummary(runSum);
-      setLifeDepleted(false);
-      setClaimStatus('idle');
-      setGameState('GAME_OVER');
-      soundEngine.playRoundEnd(rank <= 2);
-      return;
-    }
 
-    if (gm === 'shooting') {
-      const finalScore = player.score + s.shooterMaxCombo * 25;
+      if (gm === 'car_racing') {
+        const sortedKarts = [...s.karts].sort((a, b) => {
+          if (a.finished && b.finished) return a.finishTime - b.finishTime;
+          if (a.finished) return -1;
+          if (b.finished) return 1;
+          return b.totalProgress - a.totalProgress;
+        });
+        const playerKart = s.karts.find((k) => k.id === 'player')!;
+        const rank = Math.max(1, sortedKarts.findIndex((k) => k.id === 'player') + 1);
+        const podiumPts = rank === 1 ? 420 : rank === 2 ? 260 : rank === 3 ? 140 : 60;
+        const podiumDrops = rank === 1 ? 10 : rank === 2 ? 7 : 4;
+        const podiumGems = rank === 1 ? 14 : rank === 2 ? 9 : 5;
+        const finalScore = playerKart.score + podiumPts;
+        const finalDrops = playerKart.dropsCollected + podiumDrops;
+        const finalGems = playerKart.gemsCollected + podiumGems;
+        const totalLaps = lvl?.laps ?? 3;
+        const won = Boolean(
+          forceWin ||
+            playerKart.finished ||
+            (lvl?.kind === 'bonus' && s.timeLeft <= 0) ||
+            (lvl?.kind === 'endless' && s.elapsed >= 30)
+        );
+        const runSum: RunSummary = {
+          score: finalScore,
+          wellDrops: finalDrops,
+          frostGems: finalGems,
+          knockouts: 0,
+          survivalSeconds: Math.max(1, Math.round(s.elapsed)),
+          mode: 'solo',
+          gameMode: 'car_racing',
+          mapId: mapIdRef.current,
+          hitsLanded: s.racePadsHit,
+          cratesSmashed: playerKart.lap - 1,
+          wellBanks: 1,
+          tasksDone,
+          rank,
+          totalContenders: s.karts.length,
+          xpEarned: Math.round(finalScore / 5) + 30 + tasksDone * 20,
+          extraStatLabel: 'Finish / Laps',
+          extraStatValue: `#${rank} · ${Math.min(totalLaps, playerKart.lap)}/${totalLaps} Laps`,
+        };
+        handleLevelResult(
+          won,
+          finalScore,
+          Math.max(1, Math.round(s.elapsed)),
+          rank === 1 ? 100 : rank === 2 ? 80 : 60,
+          playerKart.dropsCollected,
+          lvl?.targetCollectibles ?? 6,
+          runSum,
+          !won && s.timeLeft <= 0
+        );
+        return;
+      }
+
+      if (gm === 'shooting') {
+        const finalScore = player.score + s.shooterMaxCombo * 25;
+        const defeated = player.eliminated || player.hp <= 0;
+        const won = Boolean(
+          !defeated &&
+            (forceWin ||
+              (lvl?.kind === 'bonus' && s.timeLeft <= 0) ||
+              (lvl?.waveCount && s.shooterWave > lvl.waveCount))
+        );
+        const runSum: RunSummary = {
+          score: finalScore,
+          wellDrops: player.wellDrops,
+          frostGems: Math.max(4, player.frostGems),
+          knockouts: s.shooterElims,
+          survivalSeconds: Math.max(1, Math.round(s.elapsed)),
+          mode: 'solo',
+          gameMode: 'shooting',
+          mapId: mapIdRef.current,
+          hitsLanded: s.hitsLanded,
+          cratesSmashed: s.shooterBullseyes,
+          wellBanks: s.shooterWave,
+          tasksDone,
+          rank: defeated ? 2 : 1,
+          totalContenders: 1,
+          xpEarned: Math.round(finalScore / 5) + 30 + tasksDone * 20,
+          extraStatLabel: 'Elims / Streak',
+          extraStatValue: `${s.shooterElims} · ${s.shooterMaxCombo}×`,
+        };
+        handleLevelResult(
+          won,
+          finalScore,
+          Math.max(1, Math.round(s.elapsed)),
+          Math.round((Math.max(0, player.hp) / Math.max(1, player.maxHp)) * 100),
+          player.wellDrops + player.frostGems,
+          lvl?.targetCollectibles ?? 6,
+          runSum,
+          defeated
+        );
+        return;
+      }
+
+      // Survival 5-Yeti Escape Quest Summary
       const defeated = player.eliminated || player.hp <= 0;
+      const won = Boolean(
+        !defeated && (forceWin || s.escaped || (lvl?.kind === 'bonus' && s.timeLeft <= 0))
+      );
+      const squadAlive = s.entities.filter((e) => !e.eliminated).length;
+      const relicsDone = s.relics.filter((r) => r.completed).length;
+      const escapeBonusPts = won ? 320 + squadAlive * 65 : 0;
+      const escapeBonusDrops = won ? 4 + squadAlive * 2 : 0;
+      const finalScore = player.score + escapeBonusPts;
+
       const runSum: RunSummary = {
         score: finalScore,
-        wellDrops: player.wellDrops,
-        frostGems: Math.max(4, player.frostGems),
-        knockouts: s.shooterElims,
+        wellDrops: player.wellDrops + escapeBonusDrops,
+        frostGems: player.frostGems + (won ? 5 : 0),
+        knockouts: s.monstersSlain,
         survivalSeconds: Math.max(1, Math.round(s.elapsed)),
         mode: 'solo',
-        gameMode: 'shooting',
+        gameMode: 'survival',
         mapId: mapIdRef.current,
         hitsLanded: s.hitsLanded,
-        cratesSmashed: s.shooterBullseyes,
-        wellBanks: s.shooterWave,
+        cratesSmashed: s.cratesSmashed,
+        wellBanks: relicsDone,
         tasksDone,
-        rank: defeated ? 2 : 1,
-        totalContenders: 1,
+        rank: won ? 1 : 2,
+        totalContenders: s.entities.length,
         xpEarned: Math.round(finalScore / 5) + 30 + tasksDone * 20,
-        extraStatLabel: 'Elims / Streak',
-        extraStatValue: `${s.shooterElims} · ${s.shooterMaxCombo}×`,
+        extraStatLabel: 'Squad / Slain',
+        extraStatValue: `${squadAlive}/${s.entities.length} · ${s.monstersSlain} KO`,
       };
-      if (defeated) {
-        setHud((prev) => ({ ...prev, hp: 0 }));
-      }
-      setSummary(runSum);
-      setLifeDepleted(defeated);
-      setClaimStatus('idle');
-      setGameState('GAME_OVER');
-      soundEngine.playRoundEnd(!defeated);
-      return;
-    }
-
-    // Survival 5-Yeti Escape Quest Summary
-    const defeated = player.eliminated || player.hp <= 0;
-    const won = s.escaped && !defeated;
-    const squadAlive = s.entities.filter((e) => !e.eliminated).length;
-    const relicsDone = s.relics.filter((r) => r.completed).length;
-    const escapeBonusPts = won ? 320 + squadAlive * 65 : 0;
-    const escapeBonusDrops = won ? 4 + squadAlive * 2 : 0;
-
-    const runSum: RunSummary = {
-      score: player.score + escapeBonusPts,
-      wellDrops: player.wellDrops + escapeBonusDrops,
-      frostGems: player.frostGems + (won ? 5 : 0),
-      knockouts: s.monstersSlain,
-      survivalSeconds: Math.max(1, Math.round(s.elapsed)),
-      mode: 'solo',
-      gameMode: 'survival',
-      mapId: mapIdRef.current,
-      hitsLanded: s.hitsLanded,
-      cratesSmashed: s.cratesSmashed,
-      wellBanks: relicsDone,
-      tasksDone,
-      rank: won ? 1 : 2,
-      totalContenders: s.entities.length,
-      xpEarned: Math.round((player.score + escapeBonusPts) / 5) + 30 + tasksDone * 20,
-      extraStatLabel: 'Squad / Slain',
-      extraStatValue: `${squadAlive}/${s.entities.length} · ${s.monstersSlain} KO`,
-    };
-    if (defeated) {
-      setHud((prev) => ({ ...prev, hp: 0 }));
-    }
-    setSummary(runSum);
-    setLifeDepleted(defeated);
-    setClaimStatus('idle');
-    setGameState('GAME_OVER');
-    soundEngine.playRoundEnd(won);
-  }, []);
+      handleLevelResult(
+        won,
+        finalScore,
+        Math.max(1, Math.round(s.elapsed)),
+        Math.round((Math.max(0, player.hp) / Math.max(1, player.maxHp)) * 100),
+        player.wellDrops + player.frostGems,
+        lvl?.targetCollectibles ?? 6,
+        runSum,
+        defeated
+      );
+    },
+    [onLevelComplete]
+  );
 
   const triggerDashOrSpecial = useCallback(() => {
     if (gameStateRef.current !== 'PLAYING') return;
@@ -1963,6 +2330,233 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     const trailCol = getCosmeticColor(player.trail, getYetiColorway(player.colorway).accentHex);
     queueBurst(player.x, player.y, trailCol, 12);
     queueRing(player.x, player.y, trailCol, 2.8);
+  }, [queueBurst, queueRing]);
+
+  const triggerHeroSpecial = useCallback(() => {
+    if (gameStateRef.current !== 'PLAYING') return;
+    const s = simRef.current;
+    const now = Date.now();
+    if (now < specialCdUntilRef.current) return;
+
+    const roster = getRosterCharacter(toRosterCharacterId(characterIdRef.current));
+    const stats = getCharacterStatMultipliers(roster.id);
+    const special = roster.abilities.special;
+    const cdMs = (special.cooldownSec ?? 8) * 1000;
+
+    if (gameModeRef.current === 'car_racing') {
+      const pk = s.karts.find((k) => k.id === 'player');
+      if (!pk || s.raceCountdown > 0) return;
+      specialCdUntilRef.current = now + cdMs;
+      pk.boostUntil = now + 2200;
+      pk.shieldUntil = now + (special.specialId === 'shell_guard' ? 3000 : 1400);
+      pk.nitro = Math.min(100, pk.nitro + 30);
+      s.shake = Math.max(s.shake, 0.35);
+      soundEngine.playBoost();
+      queueBurst(pk.x, pk.y, roster.colors.accentHex, 20);
+      queueRing(pk.x, pk.y, roster.colors.accentHex, 4.5);
+      setSpecialBanner(special.name);
+      window.setTimeout(() => setSpecialBanner((p) => (p === special.name ? null : p)), 1500);
+      return;
+    }
+
+    const player = s.entities.find((e) => e.id === 'player');
+    if (!player || player.eliminated) return;
+
+    specialCdUntilRef.current = now + cdMs;
+    const dmgScale = stats.powerMult;
+    setSpecialBanner(special.name);
+    window.setTimeout(() => setSpecialBanner((p) => (p === special.name ? null : p)), 1500);
+    soundEngine.playBoost();
+
+    switch (special.specialId) {
+      case 'flurry_rush': {
+        const mag = Math.hypot(player.facingX, player.facingY) || 1;
+        player.vx = (player.facingX / mag) * 620;
+        player.vy = (player.facingY / mag) * 620;
+        player.dashTime = 0.36;
+        s.shake = Math.max(s.shake, 0.35);
+        queueBurst(player.x, player.y, '#7dd3fc', 22);
+        queueRing(player.x, player.y, '#38bdf8', 5.2);
+        for (const m of s.monsters) {
+          if (Math.hypot(m.x - player.x, m.y - player.y) < 165) {
+            m.slowUntil = now + 3200;
+            m.hp -= Math.round(28 * dmgScale);
+            m.hitUntil = now + 260;
+          }
+        }
+        for (const e of s.shooterEnemies) {
+          if (Math.hypot(e.x - player.x, e.y - player.y) < 165) {
+            e.hp -= Math.round(24 * dmgScale);
+            e.vx *= 0.15;
+            e.vy *= 0.15;
+          }
+        }
+        break;
+      }
+      case 'tusk_slam': {
+        s.shake = Math.max(s.shake, 0.65);
+        queueBurst(player.x, player.y, '#14b8a6', 26);
+        queueRing(player.x, player.y, '#2dd4bf', 7.2);
+        for (const m of s.monsters) {
+          const d = Math.hypot(m.x - player.x, m.y - player.y);
+          if (d < 195) {
+            const nx = (m.x - player.x) / (d || 1);
+            const ny = (m.y - player.y) / (d || 1);
+            m.vx += nx * 360;
+            m.vy += ny * 360;
+            m.hp -= Math.round(42 * dmgScale);
+            m.slowUntil = now + 1800;
+            m.hitUntil = now + 300;
+          }
+        }
+        for (const e of s.shooterEnemies) {
+          const d = Math.hypot(e.x - player.x, e.y - player.y);
+          if (d < 195) {
+            e.hp -= Math.round(36 * dmgScale);
+          }
+        }
+        break;
+      }
+      case 'split_signature': {
+        decoyClonesRef.current = [
+          { x: player.x - 44, y: player.y + 18, expiresAt: now + 5000 },
+          { x: player.x + 44, y: player.y - 18, expiresAt: now + 5000 },
+        ];
+        player.boostUntil = Math.max(player.boostUntil, now + 2600);
+        queueBurst(player.x - 44, player.y + 18, '#e879f9', 16);
+        queueBurst(player.x + 44, player.y - 18, '#a855f7', 16);
+        queueRing(player.x, player.y, '#c084fc', 4.6);
+        break;
+      }
+      case 'tidal_wave': {
+        s.shake = Math.max(s.shake, 0.38);
+        queueBurst(player.x, player.y, '#38bdf8', 24);
+        queueRing(player.x, player.y, '#0ea5e9', 6.8);
+        player.hp = Math.min(player.maxHp, player.hp + 28);
+        for (const ally of s.entities) {
+          if (ally.isBot && !ally.eliminated && Math.hypot(ally.x - player.x, ally.y - player.y) < 220) {
+            ally.hp = Math.min(ally.maxHp, ally.hp + 24);
+          }
+        }
+        for (const m of s.monsters) {
+          const d = Math.hypot(m.x - player.x, m.y - player.y);
+          if (d < 210) {
+            const nx = (m.x - player.x) / (d || 1);
+            const ny = (m.y - player.y) / (d || 1);
+            m.vx += nx * 420;
+            m.vy += ny * 420;
+            m.hp -= Math.round(22 * dmgScale);
+          }
+        }
+        break;
+      }
+      case 'shell_guard': {
+        player.shieldUntil = Math.max(player.shieldUntil, now + 3200);
+        shellReflectUntilRef.current = now + 3200;
+        queueBurst(player.x, player.y, '#facc15', 22);
+        queueRing(player.x, player.y, '#2dd4bf', 4.8);
+        break;
+      }
+      case 'liquidity_burst': {
+        s.shake = Math.max(s.shake, 0.6);
+        queueBurst(player.x, player.y, '#10b981', 28);
+        queueRing(player.x, player.y, '#34d399', 7.6);
+        for (const m of s.monsters) {
+          const d = Math.hypot(m.x - player.x, m.y - player.y);
+          if (d < 240) {
+            const nx = (player.x - m.x) / (d || 1);
+            const ny = (player.y - m.y) / (d || 1);
+            m.vx += nx * 320;
+            m.vy += ny * 320;
+            m.hp -= Math.round(48 * dmgScale);
+            m.hitUntil = now + 300;
+          }
+        }
+        for (const e of s.shooterEnemies) {
+          if (Math.hypot(e.x - player.x, e.y - player.y) < 240) {
+            e.hp -= Math.round(44 * dmgScale);
+          }
+        }
+        break;
+      }
+      case 'bubble_barrage': {
+        queueBurst(player.x, player.y, '#fb7185', 20);
+        queueRing(player.x, player.y, '#7dd3fc', 4.4);
+        const baseAngle = Math.atan2(player.facingY, player.facingX);
+        for (let i = 0; i < 10; i++) {
+          const spread = (i - 4.5) * 0.14;
+          const a = baseAngle + spread;
+          s.snowballs.push({
+            id: `bubble_${now}_${i}`,
+            ownerId: 'player',
+            x: player.x + Math.cos(a) * 18,
+            y: player.y + Math.sin(a) * 18,
+            vx: Math.cos(a) * 520,
+            vy: Math.sin(a) * 520,
+            ttl: 0.95,
+            isBlaster: true,
+          });
+        }
+        break;
+      }
+      case 'consensus_overload': {
+        s.shake = Math.max(s.shake, 0.55);
+        const targets: Array<{ x: number; y: number }> = [{ x: player.x, y: player.y }];
+        let curX = player.x;
+        let curY = player.y;
+        const used = new Set<string>();
+        for (let hop = 0; hop < 5; hop++) {
+          let bestDist = 260;
+          let bestM: QuestMonster | null = null;
+          let bestE: ShooterEnemy | null = null;
+          for (const m of s.monsters) {
+            if (used.has(m.id) || m.hp <= 0) continue;
+            const d = Math.hypot(m.x - curX, m.y - curY);
+            if (d < bestDist) {
+              bestDist = d;
+              bestM = m;
+              bestE = null;
+            }
+          }
+          for (const e of s.shooterEnemies) {
+            if (used.has(e.id) || e.hp <= 0) continue;
+            const d = Math.hypot(e.x - curX, e.y - curY);
+            if (d < bestDist) {
+              bestDist = d;
+              bestE = e;
+              bestM = null;
+            }
+          }
+          if (bestM) {
+            used.add(bestM.id);
+            bestM.hp -= Math.round(52 * dmgScale);
+            bestM.hitUntil = now + 320;
+            curX = bestM.x;
+            curY = bestM.y;
+            targets.push({ x: curX, y: curY });
+            queueBurst(curX, curY, '#22d3ee', 14);
+          } else if (bestE) {
+            used.add(bestE.id);
+            bestE.hp -= Math.round(48 * dmgScale);
+            curX = bestE.x;
+            curY = bestE.y;
+            targets.push({ x: curX, y: curY });
+            queueBurst(curX, curY, '#22d3ee', 14);
+          } else {
+            if (hop === 0) {
+              const tx = player.x + player.facingX * 220;
+              const ty = player.y + player.facingY * 220;
+              targets.push({ x: tx, y: ty });
+              queueBurst(tx, ty, '#22d3ee', 16);
+            }
+            break;
+          }
+        }
+        laserBeamsRef.current.push({ points: targets, expiresAt: now + 450 });
+        queueRing(player.x, player.y, '#00f5ff', 5.8);
+        break;
+      }
+    }
   }, [queueBurst, queueRing]);
 
   const damageDestructibleProp = useCallback(
@@ -2504,36 +3098,56 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   );
 
   const startGame = useCallback(
-    (selectedMode: PlayMode, gmOverride?: GameModeId) => {
+    (selectedMode: PlayMode, gmOverride?: GameModeId, levelOverride?: LevelId) => {
       const gm = gmOverride || gameModeRef.current;
       const effectiveMode: PlayMode =
         selectedMode === 'tunnel' && (gm === 'survival' || gm === 'car_racing') ? 'tunnel' : 'solo';
       setPlayMode(effectiveMode);
       playModeRef.current = effectiveMode;
       setSummary(null);
+      setLevelCompleteData(null);
+      setBossHud(null);
       setLifeDepleted(false);
       setClaimStatus('idle');
       if (effectiveMode === 'solo') {
+        const chosenLevelId = levelOverride || selectedLevelId;
+        setSelectedLevelId(chosenLevelId);
+        const cfg = getLevelConfig(toProgressionGameKey(gm), chosenLevelId);
+        activeLevelRef.current = cfg;
         disconnectTunnel();
-        const nextSeed = rotateMapLayoutSeed(mapIdRef.current);
+        const nextSeed = cfg.kind === 'daily' && cfg.dailySeed
+          ? cfg.dailySeed
+          : rotateMapLayoutSeed(mapIdRef.current);
+        if (cfg.kind === 'daily' && cfg.dailySeed) {
+          setActiveMapLayoutSeed(mapIdRef.current, cfg.dailySeed);
+        }
         layoutSeedRef.current = nextSeed;
         setLayoutSeed(nextSeed);
         mapDirtyRef.current = true;
         initSoloMatch(gm);
       } else {
+        activeLevelRef.current = null;
         setActiveMapLayoutSeed(mapIdRef.current, 0);
         layoutSeedRef.current = 0;
         setLayoutSeed(0);
         mapDirtyRef.current = true;
         connectTunnel(gm);
       }
+      setMobileMenuOpen(false);
+      setColorPopoverOpen(false);
+      touchLookYawRef.current = 0;
       setGameState('PLAYING');
       gameStateRef.current = 'PLAYING';
       const viewport = viewportRef.current;
-      if (viewport && document.fullscreenEnabled && !document.fullscreenElement) {
+      if (isMobileDeviceRef.current) {
+        void requestLandscapeOrientation(viewport);
+      } else if (viewport && document.fullscreenEnabled && !document.fullscreenElement) {
         void viewport.requestFullscreen().catch(() => {});
       }
-      if (gm === 'car_racing') {
+      const lvl = activeLevelRef.current;
+      if (lvl) {
+        flashBanner(`${lvl.title}: ${lvl.objective}`);
+      } else if (gm === 'car_racing') {
         flashBanner('Beach Buggy Circuit! Clear Checkpoints 1–4 & Grab Orbs');
       } else if (gm === 'shooting') {
         flashBanner('Wave 1: Aim with Mouse, Grab Power-Ups & Shatter Drones!');
@@ -2541,7 +3155,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         flashBanner('5-Yeti Quest! Awaken 3 Waystones, Slay Monsters & Escape!');
       }
     },
-    [connectTunnel, disconnectTunnel, flashBanner, initSoloMatch]
+    [connectTunnel, disconnectTunnel, flashBanner, initSoloMatch, selectedLevelId]
   );
 
   const toggleFullscreen = useCallback(() => {
@@ -2577,14 +3191,48 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   const clearArenaInputs = useCallback(() => {
     keysRef.current = {};
     pointerDownRef.current = false;
+    touchFireHeldRef.current = false;
     touchDirRef.current = { dx: 0, dy: 0 };
+    padPointerIdRef.current = null;
+    lookPointerRef.current = null;
+    setPadKnob({ x: 0, y: 0 });
   }, []);
 
   useEffect(() => {
-    if (gameState !== 'PLAYING') {
+    onPlayingStateChange?.(gameState === 'PLAYING' || gameState === 'PAUSED');
+  }, [gameState, onPlayingStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onPlayingStateChange?.(false);
+    };
+  }, [onPlayingStateChange]);
+
+  useEffect(() => {
+    portraitBlockedRef.current = isPortraitBlocked;
+  }, [isPortraitBlocked]);
+
+  useEffect(() => {
+    togglesOpenRef.current = togglesOpen;
+  }, [togglesOpen]);
+
+  useEffect(() => {
+    mobileMenuOpenRef.current = mobileMenuOpen;
+  }, [mobileMenuOpen]);
+
+  useEffect(() => {
+    autoFireRef.current = mobilePrefs.autoFire;
+  }, [mobilePrefs.autoFire]);
+
+  useEffect(() => {
+    isMobileDeviceRef.current = isMobileDevice;
+  }, [isMobileDevice]);
+
+  useEffect(() => {
+    if (gameState !== 'PLAYING' || isPortraitBlocked || togglesOpen || mobileMenuOpen) {
       clearArenaInputs();
     }
-  }, [gameState, clearArenaInputs]);
+  }, [gameState, isPortraitBlocked, togglesOpen, mobileMenuOpen, clearArenaInputs]);
 
   const openGameMapLauncher = useCallback((step: LauncherStep = 'choose_game') => {
     disconnectTunnel();
@@ -2608,6 +3256,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
       if (e.key === ' ') {
         triggerDashOrSpecial();
+      } else if (e.key.toLowerCase() === 'q' || e.key.toLowerCase() === 'r') {
+        if (!e.repeat) triggerHeroSpecial();
       } else if (e.key.toLowerCase() === 'j' || e.key === 'Enter') {
         if (gameStateRef.current === 'PLAYING') triggerThrowOrFire();
       } else if (e.key.toLowerCase() === 'k') {
@@ -2643,7 +3293,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       window.removeEventListener('blur', clearArenaInputs);
       document.removeEventListener('visibilitychange', onVis);
     };
-  }, [clearArenaInputs, triggerDashOrSpecial, triggerEmote, triggerMelee, triggerThrowOrFire]);
+  }, [clearArenaInputs, triggerDashOrSpecial, triggerEmote, triggerHeroSpecial, triggerMelee, triggerThrowOrFire]);
 
   // Send Tunnel inputs at 20Hz
   useEffect(() => {
@@ -2764,6 +3414,70 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     const envContainer = new THREE.Group();
     scene.add(envContainer);
 
+    // Lightweight graphics pipeline: post-processing only on HIGH & hardware WebGL
+    let postPipeline: PostPipeline | null = isSoftwareGl
+      ? null
+      : createPostPipeline(
+          renderer,
+          scene,
+          camera,
+          container.clientWidth || 960,
+          container.clientHeight || 540
+        );
+    const fpsMonitor = new FpsQualityMonitor();
+
+    // Crisp procedural ice normal map reused across quality tiers
+    const iceNormalMap = getProceduralIceNormalMap();
+
+    // Lightweight footprint trail ring buffer (40 snow decals)
+    const MAX_FOOTPRINTS = 40;
+    const fpGeo = new THREE.CircleGeometry(0.32, 10);
+    fpGeo.rotateX(-Math.PI / 2);
+    const fpMat = new THREE.MeshBasicMaterial({
+      color: '#1e3a5f',
+      transparent: true,
+      opacity: 0.28,
+      depthWrite: false,
+    });
+    const fpMesh = new THREE.InstancedMesh(fpGeo, fpMat, MAX_FOOTPRINTS);
+    fpMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(fpMesh);
+    const fpDummy = new THREE.Object3D();
+    for (let i = 0; i < MAX_FOOTPRINTS; i++) {
+      fpDummy.position.set(0, -10, 0);
+      fpDummy.scale.set(0.001, 0.001, 0.001);
+      fpDummy.updateMatrix();
+      fpMesh.setMatrixAt(i, fpDummy.matrix);
+    }
+    fpMesh.instanceMatrix.needsUpdate = true;
+    let fpCursor = 0;
+    let fpLastX = 9999;
+    let fpLastZ = 9999;
+
+    // Decoy clones (Ika Split Signature) & Chain laser (NODE-X Consensus Overload)
+    const decoyGroup = new THREE.Group();
+    scene.add(decoyGroup);
+    const decoyMat = new THREE.MeshStandardMaterial({
+      color: '#c084fc',
+      emissive: '#a855f7',
+      emissiveIntensity: 1.5,
+      transparent: true,
+      opacity: 0.58,
+      roughness: 0.25,
+    });
+    const decoyMeshes: THREE.Mesh[] = [];
+    for (let i = 0; i < 2; i++) {
+      const dm = new THREE.Mesh(new THREE.CapsuleGeometry(0.45, 0.9, 6, 12), decoyMat);
+      dm.visible = false;
+      decoyGroup.add(dm);
+      decoyMeshes.push(dm);
+    }
+    const laserMat = new THREE.LineBasicMaterial({ color: '#00f5ff', transparent: true, opacity: 0.95 });
+    const laserGeo = new THREE.BufferGeometry();
+    const laserLine = new THREE.Line(laserGeo, laserMat);
+    laserLine.visible = false;
+    scene.add(laserLine);
+
     const rebuildMapEnvironment = (mId: MapId, gm: GameModeId) => {
       if (envHandles) {
         envHandles.group.traverse((obj) => {
@@ -2786,6 +3500,19 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         layoutSeedRef.current
       );
       envContainer.add(envHandles.group);
+      // Apply procedural ice normal map to primary arena floor for crisp specular highlights
+      if (graphicsQualityRef.current !== 'low') {
+        envHandles.group.traverse((obj) => {
+          const m = obj as THREE.Mesh;
+          if (!m.isMesh) return;
+          const std = m.material as THREE.MeshStandardMaterial;
+          if (std && std.isMeshStandardMaterial && m.geometry.type.includes('Circle') || m.name === 'arena_floor') {
+            std.normalMap = iceNormalMap;
+            std.normalScale = new THREE.Vector2(0.32, 0.32);
+            std.needsUpdate = true;
+          }
+        });
+      }
       scene.background = new THREE.Color(envHandles.skyColorHex);
       scene.fog = new THREE.FogExp2(envHandles.skyColorHex, 0.0095);
 
@@ -2945,6 +3672,15 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       emissiveIntensity: 0.65,
       roughness: 0.2,
     });
+    const ragePkGeo = new THREE.OctahedronGeometry(0.36, 1);
+    const ragePkMat = new THREE.MeshStandardMaterial({
+      color: '#f97316',
+      emissive: '#ea580c',
+      emissiveIntensity: 0.85,
+      roughness: 0.16,
+    });
+    const strategicPulseRingGeo = new THREE.RingGeometry(0.45, 0.62, 24);
+    strategicPulseRingGeo.rotateX(-Math.PI / 2);
 
     const crateBoxGeo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
     const crateBandGeo = new THREE.BoxGeometry(1.08, 0.18, 1.08);
@@ -3156,7 +3892,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       const ch = container.clientHeight || 540;
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
+      const preset = GRAPHICS_QUALITY_PRESETS[graphicsQualityRef.current];
+      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap));
       renderer.setSize(cw, ch, false);
+      postPipeline?.resize(cw, ch);
     };
     const scheduleResize = () => {
       if (resizeRaf) return;
@@ -3165,7 +3904,14 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         onResize();
       });
     };
+    let orientTimer = 0;
+    const onOrientationResize = () => {
+      scheduleResize();
+      window.clearTimeout(orientTimer);
+      orientTimer = window.setTimeout(scheduleResize, 220);
+    };
     window.addEventListener('resize', scheduleResize);
+    window.addEventListener('orientationchange', onOrientationResize);
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
     resizeObserver?.observe(container);
@@ -3214,7 +3960,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       }
 
       // ---- 1. Advance Solo Simulation by Selected Game Mode ----
-      if (gameStateRef.current === 'PLAYING' && playModeRef.current === 'solo') {
+      if (
+        gameStateRef.current === 'PLAYING' &&
+        playModeRef.current === 'solo' &&
+        !portraitBlockedRef.current &&
+        !togglesOpenRef.current &&
+        !mobileMenuOpenRef.current
+      ) {
         const mapSpec = getMapSpec(mapIdRef.current);
         s.meleeCd = Math.max(0, s.meleeCd - dt);
         s.shake = Math.max(0, s.shake - dt * 16);
@@ -3438,6 +4190,15 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   k.tripleUntil = now + 10000;
                   k.score += 80;
                   if (!k.isBot) flashBanner('3× Cryo Missiles Armed! [Click or J to Fire]');
+                } else if (pk.kind === 'rage') {
+                  k.rageUntil = now + 8000;
+                  k.nitro = 100;
+                  k.boostUntil = Math.max(k.boostUntil, now + 3000);
+                  k.score += 110;
+                  if (!k.isBot) {
+                    queueRing(k.x, k.y, '#f97316', 3.4);
+                    flashBanner('RAGE OVERDRIVE (8s)! Max Nitro & Speed!');
+                  }
                 } else if (pk.kind === 'shield') {
                   k.shieldUntil = now + 10000;
                   k.score += 60;
@@ -3514,11 +4275,12 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 k.checkpointsCleared = 0;
                 k.nextCheckpoint = 1;
                 k.lap += 1;
+                const lapGoal = activeLevelRef.current?.laps ?? 3;
                 if (!k.isBot) {
                   updateTaskProgress('race_laps', k.lap - 1, s.entities[0]);
                   if (s.entities[0]) s.entities[0].hp = s.entities[0].maxHp;
                 }
-                if (k.lap > 3) {
+                if (k.lap > lapGoal) {
                   k.finished = true;
                   k.finishTime = s.elapsed;
                   k.gemsCollected += 8;
@@ -3526,11 +4288,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                     soundEngine.playLap(true);
                   }
                 } else if (!k.isBot) {
-                  soundEngine.playLap(k.lap === 3);
+                  soundEngine.playLap(k.lap === lapGoal);
                   flashBanner(
-                    k.lap === 3
-                      ? 'FINAL LAP (3/3) · FULL HULL RESTORED!'
-                      : `Lap ${k.lap}/3 · Full Hull Restored!`
+                    k.lap === lapGoal
+                      ? `FINAL LAP (${lapGoal}/${lapGoal}) · FULL HULL RESTORED!`
+                      : `Lap ${k.lap}/${lapGoal} · Full Hull Restored!`
                   );
                 }
               }
@@ -3644,6 +4406,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                       y: pk.y,
                       kind: 'powerup' as const,
                       color: getPowerUpRadarColor(pk.kind),
+                      label: pk.strategicKind,
                     })),
                   ...s.karts.map((k) => ({
                     x: k.x,
@@ -3685,8 +4448,28 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             player.throwCd = Math.max(0, player.throwCd - dt);
             player.throwPulse = Math.max(0, player.throwPulse - dt);
 
-            if (pointerDownRef.current && player.throwCd <= 0) {
-              triggerThrowOrFire(aimLogicalRef.current.x, aimLogicalRef.current.y);
+            if (
+              (pointerDownRef.current || touchFireHeldRef.current || autoFireRef.current) &&
+              player.throwCd <= 0
+            ) {
+              if (pointerDownRef.current) {
+                triggerThrowOrFire(aimLogicalRef.current.x, aimLogicalRef.current.y);
+              } else {
+                let bestEnemy: ShooterEnemy | null = null;
+                let bestDist = Infinity;
+                for (const enemy of s.shooterEnemies) {
+                  const d = Math.hypot(enemy.x - player.x, enemy.y - player.y);
+                  if (d < bestDist) {
+                    bestDist = d;
+                    bestEnemy = enemy;
+                  }
+                }
+                if (bestEnemy) {
+                  triggerThrowOrFire(bestEnemy.x, bestEnemy.y);
+                } else if (touchFireHeldRef.current) {
+                  triggerThrowOrFire(player.x + player.facingX * 180, player.y + player.facingY * 180);
+                }
+              }
             }
 
             const k = keysRef.current;
@@ -3696,8 +4479,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             if (k['s'] || k['arrowdown']) iy += 1;
             if (k['a'] || k['arrowleft']) ix -= 1;
             if (k['d'] || k['arrowright']) ix += 1;
+            if (Math.abs(touchLookYawRef.current) > 0.001) {
+              const cy = Math.cos(touchLookYawRef.current);
+              const sy = Math.sin(touchLookYawRef.current);
+              const rix = ix * cy + iy * sy;
+              const riy = -ix * sy + iy * cy;
+              ix = rix;
+              iy = riy;
+            }
             const mag = Math.hypot(ix, iy);
-            const moveSpd = 265 * mapSpec.speedMult * (now < player.boostUntil ? 1.32 : 1);
+            const heroMoveMult = getCharacterStatMultipliers(characterIdRef.current).speedMult;
+            const moveSpd = 265 * mapSpec.speedMult * heroMoveMult * (now < player.boostUntil ? 1.32 : 1);
             if (mag > 0.05) {
               const accelAlpha = 1 - Math.exp(-19.5 * dt);
               player.vx += ((ix / mag) * moveSpd - player.vx) * accelAlpha;
@@ -3753,6 +4545,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             const magnetActive = now < player.magnetUntil;
             for (let i = s.pickups.length - 1; i >= 0; i--) {
               const pk = s.pickups[i];
+              if (pk.respawnAt && now < pk.respawnAt) continue;
               const dPk = Math.hypot(pk.x - player.x, pk.y - player.y);
               if (magnetActive && (pk.kind === 'drop' || pk.kind === 'gem') && dPk > 16 && dPk < 240) {
                 pk.x += ((player.x - pk.x) / dPk) * 420 * dt;
@@ -3784,13 +4577,23 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   player.tripleUntil = now + 10000;
                   soundEngine.playPickup('power');
                   flashBanner('Tri-Shot Blaster Active (10s)!');
+                } else if (pk.kind === 'rage') {
+                  player.rageUntil = now + 8000;
+                  player.tripleUntil = Math.max(player.tripleUntil, now + 8000);
+                  soundEngine.playPickup('power');
+                  queueRing(player.x, player.y, '#f97316', 3.4);
+                  flashBanner('RAGE SURGE (8s) — Tri-Shot Overdrive!');
                 } else {
                   player.hp = Math.min(player.maxHp, player.hp + 30);
                   soundEngine.playPickup('gem');
                   flashBanner('+30 HP Restored!');
                 }
                 queueBurst(pk.x, pk.y, '#22d3ee', 7);
-                s.pickups.splice(i, 1);
+                if (pk.respawnSeconds && activeLevelRef.current?.kind === 'endless') {
+                  pk.respawnAt = now + pk.respawnSeconds * 1000;
+                } else {
+                  s.pickups.splice(i, 1);
+                }
               }
             }
 
@@ -3949,13 +4752,27 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               } else if (Math.hypot(player.x - sb.x, player.y - sb.y) < 22) {
                 hit = true;
                 if (now >= player.shieldUntil && now >= player.hurtUntil) {
-                  player.hp = Math.max(0, player.hp - 20);
+                  const defMult = getCharacterStatMultipliers(characterIdRef.current).damageTakenMult;
+                  player.hp = Math.max(0, player.hp - Math.round(20 * defMult));
                   player.hurtUntil = now + 850;
                   s.shooterCombo = 1;
                   s.shake = 0.45;
                   soundEngine.playHit();
                   queueBurst(player.x, player.y, '#f43f5e', 10);
                   if (player.hp === 0) player.eliminated = true;
+                } else if (now < shellReflectUntilRef.current) {
+                  // Scallop Shell Guard reflects incoming shot back toward nearest enemy
+                  queueBurst(player.x, player.y, '#facc15', 8);
+                  s.snowballs.push({
+                    id: `reflect_${now}`,
+                    ownerId: 'player',
+                    x: player.x,
+                    y: player.y,
+                    vx: -sb.vx * 1.25,
+                    vy: -sb.vy * 1.25,
+                    ttl: 0.9,
+                    isBlaster: true,
+                  });
                 }
               }
 
@@ -3992,9 +4809,20 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             }
 
             if (s.shooterEnemies.length === 0) {
+              const targetWaves = activeLevelRef.current?.waveCount;
               s.shooterWave += 1;
               player.score += 120;
               player.hp = player.maxHp;
+              if (
+                activeLevelRef.current &&
+                activeLevelRef.current.kind !== 'endless' &&
+                activeLevelRef.current.kind !== 'bonus' &&
+                targetWaves &&
+                s.shooterWave > targetWaves
+              ) {
+                finishSoloMatch(player, true);
+                return;
+              }
               while (s.crates.length < 8) {
                 s.crates.push(spawnCrate(s.crates.length, mapIdRef.current));
               }
@@ -4025,17 +4853,30 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 combo: s.shooterCombo,
                 novaReady: s.shooterNovaCd <= 0,
               }));
+              const bossEnemy = s.shooterEnemies.find((en) => en.kind === 'boss_yeti');
+              if (bossEnemy) {
+                const ratio = bossEnemy.hp / Math.max(1, bossEnemy.maxHp);
+                setBossHud({
+                  name: activeLevelRef.current?.boss?.name || 'Frost Warlord',
+                  hp: Math.max(0, Math.round(bossEnemy.hp)),
+                  maxHp: Math.max(1, Math.round(bossEnemy.maxHp)),
+                  phase: ratio <= 0.33 ? 3 : ratio <= 0.66 ? 2 : 1,
+                });
+              } else {
+                setBossHud((prev) => (prev ? null : prev));
+              }
               setMinimapData({
                 dots: [
                   { x: ARENA_CENTER_X, y: ARENA_CENTER_Y, kind: 'well' },
                   ...s.crates.map((cr) => ({ x: cr.x, y: cr.y, kind: 'crate' as const })),
                   ...s.pickups
-                    .filter((pk) => pk.kind !== 'drop' && pk.kind !== 'gem')
+                    .filter((pk) => pk.kind !== 'drop' && pk.kind !== 'gem' && (!pk.respawnAt || now >= pk.respawnAt))
                     .map((pk) => ({
                       x: pk.x,
                       y: pk.y,
                       kind: 'powerup' as const,
                       color: getPowerUpRadarColor(pk.kind),
+                      label: pk.strategicKind,
                     })),
                   ...s.shooterEnemies.map((en) => ({
                     x: en.x,
@@ -4264,13 +5105,45 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             let iy = 0;
 
             if (!ent.isBot) {
+              if (
+                (pointerDownRef.current || touchFireHeldRef.current || autoFireRef.current) &&
+                ent.throwCd <= 0
+              ) {
+                if (pointerDownRef.current) {
+                  triggerThrowOrFire(aimLogicalRef.current.x, aimLogicalRef.current.y);
+                } else {
+                  let bestMon: QuestMonster | null = null;
+                  let bestDist = 480;
+                  for (const m of s.monsters) {
+                    const dm = Math.hypot(m.x - ent.x, m.y - ent.y);
+                    if (dm < bestDist) {
+                      bestDist = dm;
+                      bestMon = m;
+                    }
+                  }
+                  if (bestMon) {
+                    triggerThrowOrFire(bestMon.x, bestMon.y);
+                  } else if (touchFireHeldRef.current) {
+                    triggerThrowOrFire(ent.x + ent.facingX * 180, ent.y + ent.facingY * 180);
+                  }
+                }
+              }
               const k = keysRef.current;
-              ix += touchDirRef.current.dx;
-              iy += touchDirRef.current.dy;
-              if (k['w'] || k['arrowup']) iy -= 1;
-              if (k['s'] || k['arrowdown']) iy += 1;
-              if (k['a'] || k['arrowleft']) ix -= 1;
-              if (k['d'] || k['arrowright']) ix += 1;
+              let rawX = touchDirRef.current.dx;
+              let rawY = touchDirRef.current.dy;
+              if (k['w'] || k['arrowup']) rawY -= 1;
+              if (k['s'] || k['arrowdown']) rawY += 1;
+              if (k['a'] || k['arrowleft']) rawX -= 1;
+              if (k['d'] || k['arrowright']) rawX += 1;
+              if (Math.abs(touchLookYawRef.current) > 0.001) {
+                const cy = Math.cos(touchLookYawRef.current);
+                const sy = Math.sin(touchLookYawRef.current);
+                ix += rawX * cy + rawY * sy;
+                iy += -rawX * sy + rawY * cy;
+              } else {
+                ix += rawX;
+                iy += rawY;
+              }
             } else {
               // Allied AI Squadmate: fight monsters, follow quest objective (Relics -> Escape Portal)
               let nearestMon: QuestMonster | null = null;
@@ -4450,6 +5323,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             const magnetActive = now < ent.magnetUntil;
             for (let i = s.pickups.length - 1; i >= 0; i--) {
               const pk = s.pickups[i];
+              if (pk.respawnAt && now < pk.respawnAt) continue;
               const dPk = Math.hypot(pk.x - ent.x, pk.y - ent.y);
               if (magnetActive && (pk.kind === 'drop' || pk.kind === 'gem') && dPk > 16 && dPk < 240) {
                 pk.x += ((ent.x - pk.x) / dPk) * 420 * dt;
@@ -4494,6 +5368,16 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                     soundEngine.playPickup('power');
                     flashBanner('Tri-Shot Flurry Active (10s)!');
                   }
+                } else if (pk.kind === 'rage') {
+                  ent.rageUntil = now + 8000;
+                  ent.tripleUntil = Math.max(ent.tripleUntil, now + 8000);
+                  ent.boostUntil = Math.max(ent.boostUntil, now + 5000);
+                  ent.score += 50;
+                  if (!ent.isBot) {
+                    soundEngine.playPickup('power');
+                    queueRing(ent.x, ent.y, '#f97316', 3.4);
+                    flashBanner('RAGE SURGE (8s) — Double Flurry Power!');
+                  }
                 } else {
                   ent.hp = Math.min(ent.maxHp, ent.hp + 30);
                   ent.score += 20;
@@ -4503,7 +5387,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   }
                 }
                 queueBurst(pk.x, pk.y, '#bae6fd', 7);
-                s.pickups.splice(i, 1);
+                if (pk.respawnSeconds && activeLevelRef.current?.kind === 'endless') {
+                  pk.respawnAt = now + pk.respawnSeconds * 1000;
+                } else {
+                  s.pickups.splice(i, 1);
+                }
               }
             }
 
@@ -4986,6 +5874,18 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   ? Math.max(1, Math.ceil(((player.weaponUntil || 0) - now) / 1000))
                   : 0,
               }));
+              const bossMon = s.monsters.find((m) => m.kind === 'boss');
+              if (bossMon) {
+                const ratio = bossMon.hp / Math.max(1, bossMon.maxHp);
+                setBossHud({
+                  name: activeLevelRef.current?.boss?.name || 'Glacier Titan',
+                  hp: Math.max(0, Math.round(bossMon.hp)),
+                  maxHp: Math.max(1, Math.round(bossMon.maxHp)),
+                  phase: ratio <= 0.33 ? 3 : ratio <= 0.66 ? 2 : 1,
+                });
+              } else {
+                setBossHud((prev) => (prev ? null : prev));
+              }
               setMinimapData({
                 dots: [
                   { x: ARENA_CENTER_X, y: ARENA_CENTER_Y, kind: 'well' },
@@ -5006,12 +5906,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   })),
                   ...s.crates.map((cr) => ({ x: cr.x, y: cr.y, kind: 'crate' as const })),
                   ...s.pickups
-                    .filter((pk) => pk.kind !== 'drop' && pk.kind !== 'gem')
+                    .filter((pk) => pk.kind !== 'drop' && pk.kind !== 'gem' && (!pk.respawnAt || now >= pk.respawnAt))
                     .map((pk) => ({
                       x: pk.x,
                       y: pk.y,
                       kind: 'powerup' as const,
                       color: getPowerUpRadarColor(pk.kind),
+                      label: pk.strategicKind,
                     })),
                   ...s.monsters.map((m) => ({
                     x: m.x,
@@ -5538,33 +6439,63 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         }
       }
 
-      // Sync Pickups (including Beach-Buggy respawning orbs & new power-ups)
+      // Sync Pickups (including Beach-Buggy respawning orbs & strategic power-ups with pulsing glow)
       const activePickups = tunnelSnap ? tunnelSnap.pickups : s.pickups;
       const seenPickupIds = new Set<string>();
       for (const pk of activePickups) {
-        const respawnAt = (pk as Pickup).respawnAt;
+        const pkTyped = pk as Pickup;
+        const respawnAt = pkTyped.respawnAt;
         if (respawnAt && now < respawnAt) continue;
         seenPickupIds.add(pk.id);
         let mesh = pickupMeshes.get(pk.id);
         if (!mesh) {
-          if (pk.kind === 'drop') mesh = new THREE.Mesh(dropGeo, dropMat);
-          else if (pk.kind === 'gem') mesh = new THREE.Mesh(gemGeo, gemMat);
-          else if (pk.kind === 'shield') mesh = new THREE.Mesh(shieldPkGeo, shieldPkMat);
-          else if (pk.kind === 'magnet') mesh = new THREE.Mesh(magnetPkGeo, magnetPkMat);
-          else if (pk.kind === 'triple') mesh = new THREE.Mesh(triplePkGeo, triplePkMat);
-          else if (pk.kind === 'medkit') mesh = new THREE.Mesh(medkitPkGeo, medkitPkMat);
-          else mesh = new THREE.Mesh(boostPkGeo, boostPkMat);
-          mesh.castShadow = !isSoftwareGl;
+          let inner: THREE.Mesh;
+          if (pk.kind === 'drop') inner = new THREE.Mesh(dropGeo, dropMat);
+          else if (pk.kind === 'gem') inner = new THREE.Mesh(gemGeo, gemMat);
+          else if (pk.kind === 'shield') inner = new THREE.Mesh(shieldPkGeo, shieldPkMat);
+          else if (pk.kind === 'rage') inner = new THREE.Mesh(ragePkGeo, ragePkMat);
+          else if (pk.kind === 'magnet') inner = new THREE.Mesh(magnetPkGeo, magnetPkMat);
+          else if (pk.kind === 'triple') inner = new THREE.Mesh(triplePkGeo, triplePkMat);
+          else if (pk.kind === 'medkit') inner = new THREE.Mesh(medkitPkGeo, medkitPkMat);
+          else inner = new THREE.Mesh(boostPkGeo, boostPkMat);
+          inner.castShadow = !isSoftwareGl;
+          if (pkTyped.strategicKind) {
+            const grp = new THREE.Group();
+            grp.add(inner);
+            const ringMat = new THREE.MeshBasicMaterial({
+              color: getPowerUpRadarColor(pkTyped.strategicKind),
+              side: THREE.DoubleSide,
+              transparent: true,
+              opacity: 0.72,
+              depthWrite: false,
+            });
+            const ring = new THREE.Mesh(strategicPulseRingGeo, ringMat);
+            ring.position.y = -0.35;
+            ring.userData.pulseRing = true;
+            grp.add(ring);
+            mesh = grp;
+            mesh.userData.strategic = true;
+          } else {
+            mesh = inner;
+          }
           pickupMeshes.set(pk.id, mesh);
           pickupsGroup.add(mesh);
         }
         mesh.position.set(
           toWorldX(pk.x),
-          0.56 + Math.sin(elapsedTime * 4 + ((pk as Pickup).bobOffset || 0)) * 0.14,
+          0.56 + Math.sin(elapsedTime * 4 + (pkTyped.bobOffset || 0)) * 0.14,
           toWorldZ(pk.y)
         );
         mesh.rotation.y += dt * 2.4;
         if (pk.kind === 'magnet') mesh.rotation.x = Math.sin(elapsedTime * 2) * 0.25;
+        if (mesh.userData.strategic) {
+          const pulse = 1 + Math.sin(elapsedTime * 5.2 + (pkTyped.bobOffset || 0)) * 0.26;
+          mesh.children.forEach((ch) => {
+            if (ch.userData.pulseRing) {
+              ch.scale.set(pulse, pulse, 1);
+            }
+          });
+        }
       }
       for (const [id, mesh] of pickupMeshes.entries()) {
         if (!seenPickupIds.has(id)) {
@@ -5851,14 +6782,22 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       let lookZ = focusZ * 0.8;
 
       if (gm === 'car_racing' && chaseYaw !== null && gameStateRef.current !== 'TITLE_MENU') {
-        const fwdX = Math.sin(chaseYaw);
-        const fwdZ = Math.cos(chaseYaw);
+        const effYaw = chaseYaw + touchLookYawRef.current * 0.65;
+        const fwdX = Math.sin(effYaw);
+        const fwdZ = Math.cos(effYaw);
         targetCamX = focusX - fwdX * 8.2;
         targetCamY = 3.85;
         targetCamZ = focusZ - fwdZ * 8.2;
         lookX = focusX + fwdX * 4.6;
         lookY = 1.0;
         lookZ = focusZ + fwdZ * 4.6;
+      } else if (Math.abs(touchLookYawRef.current) > 0.001 && gameStateRef.current !== 'TITLE_MENU') {
+        const offX = targetCamX - focusX;
+        const offZ = targetCamZ - focusZ;
+        const cy = Math.cos(touchLookYawRef.current);
+        const sy = Math.sin(touchLookYawRef.current);
+        targetCamX = focusX + offX * cy + offZ * sy;
+        targetCamZ = focusZ - offX * sy + offZ * cy;
       }
 
       const camLambda = gm === 'car_racing' ? 10.5 : 8.5;
@@ -5884,7 +6823,84 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       _v3B.set(smoothLookX, smoothLookY, smoothLookZ);
       camera.lookAt(_v3B);
 
-      renderer.render(scene, camera);
+      // Update lightweight snow footprint trail ring buffer
+      const pEnt = s.entities.find((e) => e.id === 'player');
+      if (pEnt && gameStateRef.current === 'PLAYING' && gm !== 'car_racing') {
+        const pwx = toWorldX(pEnt.x);
+        const pwz = toWorldZ(pEnt.y);
+        if (Math.hypot(pwx - fpLastX, pwz - fpLastZ) > 0.9) {
+          fpLastX = pwx;
+          fpLastZ = pwz;
+          fpDummy.position.set(pwx, 0.04, pwz);
+          fpDummy.rotation.set(0, Math.atan2(pEnt.facingX, pEnt.facingY), 0);
+          fpDummy.scale.set(0.95, 1, 1.35);
+          fpDummy.updateMatrix();
+          fpMesh.setMatrixAt(fpCursor, fpDummy.matrix);
+          fpMesh.instanceMatrix.needsUpdate = true;
+          fpCursor = (fpCursor + 1) % MAX_FOOTPRINTS;
+        }
+      }
+
+      // Sync Ika decoy clone meshes & NODE-X chain lightning beam
+      const nowMs = Date.now();
+      const elapsedSec = clock.elapsedTime;
+      decoyClonesRef.current = decoyClonesRef.current.filter((d) => nowMs < d.expiresAt);
+      for (let i = 0; i < decoyMeshes.length; i++) {
+        const dc = decoyClonesRef.current[i];
+        if (dc) {
+          decoyMeshes[i].visible = true;
+          decoyMeshes[i].position.set(toWorldX(dc.x), 1.05 + Math.sin(elapsedSec * 6 + i) * 0.12, toWorldZ(dc.y));
+          decoyMeshes[i].rotation.y = elapsedSec * 2.5 + i;
+        } else {
+          decoyMeshes[i].visible = false;
+        }
+      }
+      laserBeamsRef.current = laserBeamsRef.current.filter((b) => nowMs < b.expiresAt);
+      if (laserBeamsRef.current.length > 0) {
+        const beam = laserBeamsRef.current[laserBeamsRef.current.length - 1];
+        const pts = beam.points.map((pt) => new THREE.Vector3(toWorldX(pt.x), 1.35, toWorldZ(pt.y)));
+        laserGeo.setFromPoints(pts);
+        laserLine.visible = true;
+      } else {
+        laserLine.visible = false;
+      }
+
+      // Sync graphics quality shadow/composer dynamically & auto-downgrade if FPS < 40
+      const qLevel = graphicsQualityRef.current;
+      const qPreset = GRAPHICS_QUALITY_PRESETS[qLevel];
+      keyLight.castShadow = !isSoftwareGl && qPreset.shadows;
+      renderer.shadowMap.enabled = !isSoftwareGl && qPreset.shadows;
+      const usePost = Boolean(postPipeline && !isSoftwareGl && qPreset.postProcessing);
+      if (usePost && postPipeline) {
+        postPipeline.vignettePass.uniforms.uGrain.value =
+          gameStateRef.current === 'TITLE_MENU' ? 0.032 : 0.0;
+        postPipeline.vignettePass.uniforms.uTime.value = elapsedSec;
+        postPipeline.composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+
+      if (!isSoftwareGl && gameStateRef.current === 'PLAYING') {
+        const downgraded = fpsMonitor.update(dt, qLevel);
+        if (downgraded) {
+          graphicsQualityRef.current = downgraded;
+          updateMobilePrefsRef.current({ graphicsQuality: downgraded });
+          const nextPreset = GRAPHICS_QUALITY_PRESETS[downgraded];
+          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, nextPreset.pixelRatioCap));
+          setQualityNotice(`Auto-adjusted graphics to ${downgraded.toUpperCase()} for smoother FPS`);
+          window.setTimeout(() => setQualityNotice(null), 3200);
+        }
+      }
+
+      // Keep Special cooldown HUD flag fresh
+      if (hudSyncAccum > 0.14) {
+        const cdRem = Math.max(0, specialCdUntilRef.current - nowMs);
+        setHud((prev) =>
+          prev.specialReady === (cdRem <= 0) && prev.specialCdSec === Math.ceil(cdRem / 1000)
+            ? prev
+            : { ...prev, specialReady: cdRem <= 0, specialCdSec: Math.ceil(cdRem / 1000) }
+        );
+      }
 
       if (isSoftwareGl) afterDraw(tick);
       else frameId = requestAnimationFrame(tick);
@@ -5898,7 +6914,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(frameId);
       clearTimeout(frameId);
+      window.clearTimeout(orientTimer);
       window.removeEventListener('resize', scheduleResize);
+      window.removeEventListener('orientationchange', onOrientationResize);
       resizeObserver?.disconnect();
       renderer.domElement.removeEventListener('pointermove', onCanvasPointerMove);
       renderer.domElement.removeEventListener('pointerdown', onCanvasPointerDown);
@@ -5908,6 +6926,14 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       window.removeEventListener('blur', onCanvasPointerUp);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
+      postPipeline?.dispose();
+      postPipeline = null;
+      fpGeo.dispose();
+      fpMat.dispose();
+      decoyMat.dispose();
+      decoyMeshes.forEach((dm) => dm.geometry.dispose());
+      laserGeo.dispose();
+      laserMat.dispose();
       crateBoxGeo.dispose();
       crateBandGeo.dispose();
       pillarCoreGeo.dispose();
@@ -6032,18 +7058,22 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       className={
         isTheaterFullscreen
           ? 'fixed inset-0 z-50 flex flex-col justify-between gap-2 bg-[#040B16] p-2 sm:p-3 overflow-hidden'
+          : isMobileInGame
+          ? 'flex h-full flex-col overflow-hidden bg-[#040B16] mobile-game-lock'
           : 'space-y-3'
       }
     >
       {/* Main 3D WebGL Game Viewport */}
       <div
         ref={viewportRef}
-        className={`relative overflow-hidden rounded-2xl border-2 border-sky-400/30 bg-[#050E1C] shadow-[0_24px_60px_rgba(2,8,20,0.75)] ${
-          isTheaterFullscreen
-            ? 'flex-1 min-h-0'
+        className={`relative overflow-hidden bg-[#050E1C] ${
+          isMobileInGame
+            ? 'flex-1 min-h-0 rounded-none border-0 mobile-game-lock'
+            : isTheaterFullscreen
+            ? 'flex-1 min-h-0 rounded-2xl border-2 border-sky-400/30 shadow-[0_24px_60px_rgba(2,8,20,0.75)]'
             : gameState === 'TITLE_MENU'
-            ? 'min-h-[480px] sm:min-h-0 sm:aspect-[16/9]'
-            : 'aspect-[16/9]'
+            ? 'min-h-[calc(100dvh-148px)] md:min-h-0 md:aspect-[16/9] rounded-2xl border-2 border-sky-400/30 shadow-[0_24px_60px_rgba(2,8,20,0.75)]'
+            : 'aspect-[16/9] rounded-2xl border-2 border-sky-400/30 shadow-[0_24px_60px_rgba(2,8,20,0.75)]'
         }`}
       >
         <div ref={mountRef} className="w-full h-full cursor-crosshair select-none touch-none" />
@@ -6052,7 +7082,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         {gameState === 'PLAYING' && (
           <>
             {/* Top-Left: Life Bar + Nitro/Ability + Power-Ups + Mission Pips */}
-            <div className="pointer-events-none absolute left-2 top-2 sm:left-3 sm:top-3 z-20 flex flex-col gap-1.5 arcade-hud px-2.5 py-2 sm:px-3 sm:py-2.5 min-w-[165px] sm:min-w-[218px] origin-top-left scale-90 sm:scale-100">
+            <div
+              className={`pointer-events-none absolute z-20 flex flex-col gap-1 arcade-hud origin-top-left ${
+                isMobileInGame
+                  ? 'left-[max(0.5rem,env(safe-area-inset-left))] top-[max(0.5rem,env(safe-area-inset-top))] px-2.5 py-1.5 min-w-[144px] scale-95'
+                  : 'left-2 top-2 sm:left-3 sm:top-3 gap-1.5 px-2.5 py-2 sm:px-3 sm:py-2.5 min-w-[165px] sm:min-w-[218px] scale-90 sm:scale-100'
+              }`}
+            >
               <div className="flex items-center justify-between gap-3 text-[11px] font-bold uppercase tracking-wider text-slate-100">
                 <span className="inline-flex items-center gap-1.5">
                   <Heart className="h-3.5 w-3.5 text-rose-400 fill-rose-400" />
@@ -6101,7 +7137,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                       ? 'Dash Ready'
                       : 'Dash Charging'}
                   </span>
-                  <span className="arcade-kbd">SPACE</span>
+                  {!isMobileDevice && <span className="arcade-kbd hidden md:inline">SPACE</span>}
                 </div>
               )}
 
@@ -6192,8 +7228,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               </div>
             </div>
 
-            {/* Top-Center: Crisp Arcade Scoreboard Strip */}
-            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 hidden sm:flex items-center gap-3.5 arcade-hud px-4 py-2 text-xs tabular-nums whitespace-nowrap">
+            {/* Top-Center: Crisp Arcade Scoreboard Strip + Active Level & Boss HP */}
+            <div className="pointer-events-none absolute top-3 left-1/2 -translate-x-1/2 z-20 hidden sm:flex flex-col items-center gap-1.5">
+              <div className="flex items-center gap-3.5 arcade-hud px-4 py-2 text-xs tabular-nums whitespace-nowrap">
+                {activeLevelRef.current && (
+                  <>
+                    <span className="rounded bg-amber-500/20 border border-amber-400/45 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-200">
+                      {activeLevelRef.current.title}
+                    </span>
+                    <span className="text-slate-600">·</span>
+                  </>
+                )}
               <span className="font-mono font-bold text-sm text-white">{formatClock(hud.timeLeft)}</span>
               <span className="text-slate-600">·</span>
               <span className="font-mono font-bold text-sky-300">{hud.score} PTS</span>
@@ -6240,62 +7285,110 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   </span>
                 </>
               )}
+              </div>
+              {activeLevelRef.current && (
+                <div className="rounded-lg border border-sky-400/25 bg-[#040B16]/75 px-3 py-0.5 text-[10px] font-semibold text-sky-100/90 max-w-[380px] truncate">
+                  {activeLevelRef.current.objective}
+                </div>
+              )}
+              {bossHud && (
+                <div className="w-72 rounded-lg border border-rose-400/55 bg-[#040B16]/90 px-3 py-1.5 space-y-1 shadow-lg">
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider">
+                    <span className="text-rose-200 truncate">{bossHud.name}</span>
+                    <span className="text-amber-300 font-mono">
+                      P{bossHud.phase} · {bossHud.hp}/{bossHud.maxHp}
+                    </span>
+                  </div>
+                  <div className="h-2 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-rose-500 to-amber-400 transition-all duration-150"
+                      style={{ width: `${Math.max(0, Math.min(100, (bossHud.hp / bossHud.maxHp) * 100))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
             </div>
 
-            {/* Top-Right: Arcade Quick Controls */}
-            <div className="absolute right-2 top-2 sm:right-3 sm:top-3 z-20 flex items-center gap-1 sm:gap-1.5">
-              <button
-                type="button"
-                onClick={handleExitToLanding}
-                aria-label="Return Home"
-                className="arcade-hud inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Home className="h-3.5 w-3.5 text-sky-400" />
-                <span className="hidden sm:inline">Home</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (playMode === 'solo') setGameState('PAUSED');
-                  else openGameMapLauncher('choose_game');
-                }}
-                aria-label="Game Menu"
-                className="arcade-hud inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-sky-200 hover:border-sky-300 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Menu className="h-3.5 w-3.5 text-sky-400" />
-                <span className="hidden sm:inline">Menu</span>
-              </button>
-
-              {playMode === 'solo' && (
+            {/* Top-Right: Mobile Single Corner Menu OR Desktop Arcade Quick Controls */}
+            {isMobileInGame ? (
+              <div className="absolute right-[max(0.5rem,env(safe-area-inset-right))] top-[max(0.5rem,env(safe-area-inset-top))] z-30 flex items-center gap-1.5">
+                <div className="pointer-events-none arcade-hud px-2 py-1 text-[11px] font-mono font-bold text-sky-200 tabular-nums">
+                  {hud.score} PTS · {formatClock(hud.timeLeft)}
+                </div>
                 <button
                   type="button"
-                  onClick={() => setGameState('PAUSED')}
-                  aria-label="Pause game"
+                  onClick={() => setMobileMenuOpen(true)}
+                  aria-label="Open pause menu"
+                  className="arcade-hud inline-flex h-11 w-11 items-center justify-center rounded-xl border-sky-400/50 bg-slate-950/80 text-white active:scale-95 cursor-pointer"
+                >
+                  <Menu className="h-5 w-5 text-sky-300" />
+                </button>
+              </div>
+            ) : (
+              <div className="absolute right-2 top-2 sm:right-3 sm:top-3 z-20 flex items-center gap-1 sm:gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleExitToLanding}
+                  aria-label="Return Home"
+                  className="arcade-hud inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Home className="h-3.5 w-3.5 text-sky-400" />
+                  <span className="hidden sm:inline">Home</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (playMode === 'solo') setGameState('PAUSED');
+                    else openGameMapLauncher('choose_game');
+                  }}
+                  aria-label="Game Menu"
+                  className="arcade-hud inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-sky-200 hover:border-sky-300 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <Menu className="h-3.5 w-3.5 text-sky-400" />
+                  <span className="hidden sm:inline">Menu</span>
+                </button>
+
+                {playMode === 'solo' && (
+                  <button
+                    type="button"
+                    onClick={() => setGameState('PAUSED')}
+                    aria-label="Pause game"
+                    className="arcade-hud inline-flex items-center justify-center p-1.5 text-slate-100 hover:border-sky-400 cursor-pointer"
+                  >
+                    <Pause className="h-4 w-4" />
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setTogglesOpen(true)}
+                  aria-label="Open mobile toggles"
+                  className="arcade-hud inline-flex items-center gap-1 px-2 sm:px-2.5 py-1.5 text-xs font-bold text-sky-200 hover:border-sky-400 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                  <span className="hidden sm:inline">Toggles</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  aria-label={activeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                   className="arcade-hud inline-flex items-center justify-center p-1.5 text-slate-100 hover:border-sky-400 cursor-pointer"
                 >
-                  <Pause className="h-4 w-4" />
+                  {activeFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                 </button>
-              )}
 
-              <button
-                type="button"
-                onClick={toggleFullscreen}
-                aria-label={activeFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
-                className="arcade-hud inline-flex items-center justify-center p-1.5 text-slate-100 hover:border-sky-400 cursor-pointer"
-              >
-                {activeFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-              </button>
-
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-                className="arcade-hud inline-flex items-center justify-center p-1.5 text-slate-100 hover:border-sky-400 cursor-pointer"
-              >
-                {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={toggleMute}
+                  aria-label={muted ? 'Unmute audio' : 'Mute audio'}
+                  className="arcade-hud inline-flex items-center justify-center p-1.5 text-slate-100 hover:border-sky-400 cursor-pointer"
+                >
+                  {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                </button>
+              </div>
+            )}
 
             {/* Bottom-Left: Real-Time Mini-Map Overlay Component */}
             <div className={activeFullscreen ? 'block' : 'hidden sm:block'}>
@@ -6317,6 +7410,21 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         {bannerMsg && gameState === 'PLAYING' && (
           <div className="pointer-events-none absolute top-14 left-1/2 -translate-x-1/2 z-20 arcade-hud border-sky-400/60 px-4 py-1.5 text-xs font-bold text-sky-200">
             {bannerMsg}
+          </div>
+        )}
+
+        {(specialBanner || qualityNotice) && (
+          <div className="pointer-events-none absolute top-24 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1">
+            {specialBanner && (
+              <div className="rounded-lg border border-amber-400/65 bg-slate-950/90 px-3.5 py-1 text-xs font-black uppercase tracking-wider text-amber-300 shadow-lg">
+                {specialBanner}
+              </div>
+            )}
+            {qualityNotice && (
+              <div className="rounded-lg border border-sky-400/55 bg-slate-950/90 px-3 py-1 text-[11px] font-semibold text-sky-200 shadow-lg">
+                {qualityNotice}
+              </div>
+            )}
           </div>
         )}
 
@@ -6355,6 +7463,292 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             </div>
           )}
 
+        {/* TOUCH-DRAG CAMERA LOOK AREA (Right Half Behind Buttons, Mobile In-Game Only) */}
+        {isMobileInGame &&
+          gameState === 'PLAYING' &&
+          !isPortraitBlocked &&
+          !togglesOpen &&
+          !mobileMenuOpen && (
+            <div
+              aria-hidden="true"
+              className={`absolute inset-y-0 z-10 w-1/2 touch-none select-none ${
+                mobilePrefs.swapHands ? 'left-0' : 'right-0'
+              }`}
+              onPointerDown={(e) => {
+                if (lookPointerRef.current) return;
+                lookPointerRef.current = { id: e.pointerId, lastX: e.clientX, lastY: e.clientY };
+                try {
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                } catch {
+                  // noop
+                }
+              }}
+              onPointerMove={(e) => {
+                const lp = lookPointerRef.current;
+                if (!lp || lp.id !== e.pointerId) return;
+                const dx = e.clientX - lp.lastX;
+                lp.lastX = e.clientX;
+                lp.lastY = e.clientY;
+                touchLookYawRef.current -= dx * 0.0085;
+              }}
+              onPointerUp={(e) => {
+                if (lookPointerRef.current?.id === e.pointerId) lookPointerRef.current = null;
+              }}
+              onPointerCancel={() => {
+                lookPointerRef.current = null;
+              }}
+              onLostPointerCapture={() => {
+                lookPointerRef.current = null;
+              }}
+            />
+          )}
+
+        {/* TRANSLUCENT LANDSCAPE MOBILE THUMB OVERLAY (Circular Neon-Blue Buttons) */}
+        {gameState === 'PLAYING' &&
+          showTouchControls &&
+          !isPortraitBlocked &&
+          !mobileMenuOpen &&
+          (isMobileDevice || activeFullscreen || isLandscapeMobile) && (
+            <div
+              className={`pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-3 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.7rem,env(safe-area-inset-bottom))] pt-2 mobile-game-lock ${
+                mobilePrefs.swapHands ? 'flex-row-reverse' : 'flex-row'
+              }`}
+            >
+              {/* Left Virtual Analog Joystick */}
+              <div className="pointer-events-auto flex flex-col items-center gap-1">
+                <div
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    try {
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                    } catch {
+                      // noop
+                    }
+                    padPointerIdRef.current = e.pointerId;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const cx = rect.left + rect.width / 2;
+                    const cy = rect.top + rect.height / 2;
+                    const maxR = Math.max(1, rect.width * 0.36);
+                    const rx = e.clientX - cx;
+                    const ry = e.clientY - cy;
+                    const dist = Math.hypot(rx, ry);
+                    const scale = dist > maxR && dist > 0 ? maxR / dist : 1;
+                    const kx = rx * scale;
+                    const ky = ry * scale;
+                    setPadKnob({ x: kx, y: ky });
+                    touchDirRef.current = {
+                      dx: Math.abs(kx / maxR) > 0.16 ? kx / maxR : 0,
+                      dy: Math.abs(ky / maxR) > 0.16 ? ky / maxR : 0,
+                    };
+                  }}
+                  onPointerMove={(e) => {
+                    if (padPointerIdRef.current !== e.pointerId) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const cx = rect.left + rect.width / 2;
+                    const cy = rect.top + rect.height / 2;
+                    const maxR = Math.max(1, rect.width * 0.36);
+                    const rx = e.clientX - cx;
+                    const ry = e.clientY - cy;
+                    const dist = Math.hypot(rx, ry);
+                    const scale = dist > maxR && dist > 0 ? maxR / dist : 1;
+                    const kx = rx * scale;
+                    const ky = ry * scale;
+                    setPadKnob({ x: kx, y: ky });
+                    touchDirRef.current = {
+                      dx: Math.abs(kx / maxR) > 0.16 ? kx / maxR : 0,
+                      dy: Math.abs(ky / maxR) > 0.16 ? ky / maxR : 0,
+                    };
+                  }}
+                  onPointerUp={(e) => {
+                    if (padPointerIdRef.current !== e.pointerId) return;
+                    padPointerIdRef.current = null;
+                    setPadKnob({ x: 0, y: 0 });
+                    touchDirRef.current = { dx: 0, dy: 0 };
+                  }}
+                  onPointerCancel={() => {
+                    padPointerIdRef.current = null;
+                    setPadKnob({ x: 0, y: 0 });
+                    touchDirRef.current = { dx: 0, dy: 0 };
+                  }}
+                  onLostPointerCapture={() => {
+                    padPointerIdRef.current = null;
+                    setPadKnob({ x: 0, y: 0 });
+                    touchDirRef.current = { dx: 0, dy: 0 };
+                  }}
+                  className="relative flex h-28 w-28 items-center justify-center rounded-full border-2 border-sky-400/50 bg-slate-950/50 backdrop-blur-sm touch-none"
+                  aria-label="Movement virtual joystick"
+                >
+                  <div className="pointer-events-none absolute inset-3 rounded-full border border-sky-400/20" />
+                  <div
+                    className="pointer-events-none h-11 w-11 rounded-full border-2 border-sky-300 bg-sky-400/35 shadow-[0_0_16px_rgba(56,189,248,0.45)]"
+                    style={{ transform: `translate(${padKnob.x}px, ${padKnob.y}px)` }}
+                  />
+                </div>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-sky-100/75">
+                  {selectedGameMode === 'car_racing' ? 'Steer / Gas' : 'Move'}
+                </span>
+              </div>
+
+              {/* Right Circular Action Buttons */}
+              <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none">
+                {selectedGameMode === 'survival' && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        triggerEmote('wave');
+                      }}
+                      aria-label="Wave emote"
+                      className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-amber-400/55 bg-slate-950/65 text-[9px] font-bold uppercase text-amber-200 backdrop-blur-sm active:scale-95 active:bg-amber-400 active:text-slate-950 touch-none cursor-pointer"
+                    >
+                      <Hand className="h-4 w-4" />
+                      Wave
+                    </button>
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        triggerEmote('dance');
+                      }}
+                      aria-label="Dance emote"
+                      className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-cyan-400/55 bg-slate-950/65 text-[9px] font-bold uppercase text-cyan-200 backdrop-blur-sm active:scale-95 active:bg-cyan-400 active:text-slate-950 touch-none cursor-pointer"
+                    >
+                      <Music className="h-4 w-4" />
+                      Dance
+                    </button>
+                  </div>
+                )}
+
+                <div className="flex items-end gap-2.5">
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      triggerDashOrSpecial();
+                    }}
+                    disabled={
+                      selectedGameMode === 'survival'
+                        ? !hud.dashReady
+                        : selectedGameMode === 'shooting'
+                        ? !hud.novaReady
+                        : hud.nitroPct < 22
+                    }
+                    aria-label={
+                      selectedGameMode === 'car_racing'
+                        ? 'Nitro'
+                        : selectedGameMode === 'shooting'
+                        ? 'Nova'
+                        : 'Dash'
+                    }
+                    className="flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-sky-400/65 bg-slate-950/70 text-[10px] font-bold uppercase text-sky-200 backdrop-blur-sm active:scale-95 active:bg-sky-400 active:text-slate-950 disabled:opacity-40 touch-none cursor-pointer"
+                  >
+                    <Wind className="h-4 w-4" />
+                    {selectedGameMode === 'car_racing'
+                      ? 'Nitro'
+                      : selectedGameMode === 'shooting'
+                      ? 'Nova'
+                      : 'Dash'}
+                  </button>
+
+                  <button
+                    type="button"
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      triggerHeroSpecial();
+                    }}
+                    disabled={!hud.specialReady}
+                    aria-label={getRosterCharacter(toRosterCharacterId(characterIdRef.current)).abilities.special.name}
+                    className="flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-amber-400/75 bg-slate-950/75 px-1 text-[9px] font-bold uppercase leading-tight text-amber-200 active:scale-95 active:bg-amber-400 active:text-slate-950 disabled:opacity-45 touch-none cursor-pointer"
+                  >
+                    <Zap className="h-4 w-4 shrink-0" />
+                    <span className="truncate max-w-full">
+                      {hud.specialReady ? 'Special' : `${hud.specialCdSec}s`}
+                    </span>
+                  </button>
+
+                  {selectedGameMode === 'survival' && (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        triggerMelee();
+                      }}
+                      aria-label="Strike"
+                      className="flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-cyan-400/65 bg-slate-950/70 text-[10px] font-bold uppercase text-cyan-200 backdrop-blur-sm active:scale-95 active:bg-cyan-400 active:text-slate-950 touch-none cursor-pointer"
+                    >
+                      <Swords className="h-4 w-4" />
+                      {hud.activeWeapon === 'ice_axe'
+                        ? 'Cleave'
+                        : hud.activeWeapon === 'frost_spear'
+                        ? 'Thrust'
+                        : 'Strike'}
+                    </button>
+                  )}
+
+                  {selectedGameMode === 'car_racing' ? (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        triggerThrowOrFire();
+                      }}
+                      disabled={hud.carMissiles <= 0}
+                      aria-label="Fire missile"
+                      className="flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-purple-400/80 bg-purple-600/70 text-[10px] font-bold uppercase text-white backdrop-blur-sm shadow-[0_0_20px_rgba(168,85,247,0.35)] active:scale-95 disabled:opacity-40 touch-none cursor-pointer"
+                    >
+                      <Crosshair className="h-5 w-5" />
+                      {hud.carMissiles > 0 ? `Msl ${hud.carMissiles}` : 'Msl'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        try {
+                          e.currentTarget.setPointerCapture(e.pointerId);
+                        } catch {
+                          // noop
+                        }
+                        touchFireHeldRef.current = true;
+                        const s = simRef.current;
+                        const p = s.entities[0];
+                        if (p) {
+                          triggerThrowOrFire(p.x + p.facingX * 180, p.y + p.facingY * 180);
+                        } else {
+                          triggerThrowOrFire();
+                        }
+                      }}
+                      onPointerUp={() => {
+                        touchFireHeldRef.current = false;
+                      }}
+                      onPointerCancel={() => {
+                        touchFireHeldRef.current = false;
+                      }}
+                      onLostPointerCapture={() => {
+                        touchFireHeldRef.current = false;
+                      }}
+                      aria-label={selectedGameMode === 'shooting' ? 'Blast' : 'Throw'}
+                      className="flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-sky-300 bg-sky-500/75 text-[10px] font-bold uppercase text-slate-950 backdrop-blur-sm shadow-[0_0_22px_rgba(56,189,248,0.45)] active:scale-95 touch-none cursor-pointer"
+                    >
+                      {selectedGameMode === 'shooting' ? (
+                        <>
+                          <Crosshair className="h-5 w-5" />
+                          Blast
+                        </>
+                      ) : (
+                        <>
+                          <Snowflake className="h-5 w-5" />
+                          Throw
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
         {webglFallback && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#081322] p-6 text-center space-y-3">
             <p className="title-3d-game-sm text-2xl">Lofi Yeti Arcade</p>
@@ -6364,34 +7758,59 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           </div>
         )}
 
-        {/* GAMISH TWO-STEP LAUNCHER OVERLAY (ZERO TEXT WALLS, ZERO BACKDROP-BLUR) */}
-        {gameState === 'TITLE_MENU' && (
-          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#040B16]/80 p-3 sm:p-5 overflow-y-auto">
-            <div className="w-full max-w-4xl arcade-panel p-4 sm:p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-sky-400/15 pb-3.5">
-                <div className="flex items-center gap-3">
+        {/* GAMISH LAUNCHER & LEVEL SELECT OVERLAY */}
+        {gameState === 'TITLE_MENU' && launcherStep === 'choose_level' && (
+          <LevelSelectOverlay
+            gameMode={selectedGameMode}
+            stageLabel={activeMap.name}
+            progressDoc={progressDoc ?? null}
+            selectedLevelId={selectedLevelId}
+            saveStatus={saveStatus}
+            onRetrySync={onRetrySync}
+            onSelectLevel={(id) => setSelectedLevelId(id)}
+            onBack={() => setLauncherStep('choose_map')}
+            onPlayLevel={(lvl) => {
+              setSelectedLevelId(lvl.id);
+              startGame('solo', selectedGameMode, lvl.id);
+            }}
+          />
+        )}
+        {gameState === 'TITLE_MENU' && launcherStep !== 'choose_level' && (
+          <div className="absolute inset-0 z-10 flex items-start md:items-center justify-center bg-[#040B16]/85 p-2.5 sm:p-5 overflow-y-auto overscroll-contain">
+            <div className="w-full max-w-4xl arcade-panel p-3.5 sm:p-6 space-y-3.5 md:space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-sky-400/15 pb-3">
+                <div className="flex items-center gap-2.5">
                   <h2 className="title-3d-game text-2xl sm:text-4xl leading-none">
                     Lofi Arena
                   </h2>
                   <span className="rounded bg-sky-500/15 border border-sky-400/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-300">
                     {launcherStep === 'choose_game' ? '1 · Game' : `2 · ${activeGame.shortLabel}`}
                   </span>
+                  <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} className="hidden sm:inline-flex" />
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleExitToLanding}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    className="inline-flex min-h-[44px] md:min-h-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Home className="h-3.5 w-3.5 text-sky-400" />
-                    Home
+                    <span className="hidden sm:inline">Home</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTogglesOpen(true)}
+                    className="inline-flex min-h-[44px] md:min-h-0 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-sky-200 hover:border-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                    Toggles
                   </button>
                   <button
                     type="button"
                     onClick={toggleFullscreen}
                     aria-label={activeFullscreen ? 'Exit fullscreen' : 'Fullscreen'}
-                    className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:border-sky-400 cursor-pointer"
+                    className="hidden md:inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-900 p-1.5 text-slate-200 hover:border-sky-400 cursor-pointer"
                   >
                     {activeFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                   </button>
@@ -6399,18 +7818,18 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                     <button
                       type="button"
                       onClick={() => setLauncherStep('choose_game')}
-                      className="inline-flex items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/10 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex min-h-[44px] md:min-h-0 items-center gap-1 rounded-lg border border-sky-400/40 bg-sky-500/10 px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <ChevronLeft className="h-3.5 w-3.5" />
-                      All Games
+                      Games
                     </button>
                   )}
                 </div>
               </div>
 
               {launcherStep === 'choose_game' ? (
-                <div className="space-y-4">
-                  <div className="grid gap-3 md:grid-cols-3">
+                <div className="space-y-3.5">
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3 md:gap-3">
                     {GAME_MODES.filter((g) => g.dimension === '3D').map((gm) => {
                       const Icon =
                         gm.id === 'car_racing' ? Car : gm.id === 'shooting' ? Crosshair : Snowflake;
@@ -6435,21 +7854,28 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                             onChangeGameMode(gm.id);
                             setLauncherStep('choose_map');
                           }}
-                          className={`group flex flex-col justify-between rounded-xl border-2 overflow-hidden text-left transition-all cursor-pointer ${
+                          className={`group flex flex-row items-center md:flex-col md:items-stretch justify-between rounded-xl border-2 overflow-hidden text-left transition-all min-h-[60px] cursor-pointer ${
                             isSel
                               ? 'border-sky-400 bg-sky-500/15 shadow-[0_0_24px_rgba(56,189,248,0.22)]'
                               : 'border-slate-700/80 bg-slate-900/90 hover:border-sky-400/60'
                           }`}
                         >
-                          <div className={`w-full bg-gradient-to-br ${grad} px-4 py-3.5 border-b border-white/10 flex items-center justify-between`}>
-                            <Icon className="h-7 w-7 text-sky-300" />
-                            <span className="rounded bg-slate-950/70 border border-sky-400/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-200">
+                          <div
+                            className={`flex items-center gap-3 md:w-full bg-gradient-to-br ${grad} px-3.5 py-3 md:py-3.5 md:border-b border-white/10 md:justify-between shrink-0`}
+                          >
+                            <Icon className="h-6 w-6 md:h-7 md:w-7 text-sky-300" />
+                            <span className="hidden md:inline rounded bg-slate-950/70 border border-sky-400/35 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-sky-200">
                               3D
                             </span>
                           </div>
-                          <div className="p-3.5 space-y-2">
-                            <h3 className="font-display text-xl text-white leading-tight">{gm.name}</h3>
-                            <div className="flex items-center justify-between text-[11px] font-semibold text-sky-300">
+                          <div className="flex-1 px-3 py-2.5 md:p-3.5 flex items-center justify-between md:block md:space-y-2">
+                            <h3 className="font-display text-lg md:text-xl text-white leading-tight">
+                              {gm.name}
+                            </h3>
+                            <span className="md:hidden text-xs font-bold text-sky-300 whitespace-nowrap">
+                              Map →
+                            </span>
+                            <div className="hidden md:flex items-center justify-between text-[11px] font-semibold text-sky-300">
                               <span>{quickTag}</span>
                               <span>Pick Map →</span>
                             </div>
@@ -6460,17 +7886,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   </div>
 
                   {/* Quick 2D Stickman Games Switcher */}
-                  <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3.5 py-2.5">
-                    <span className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                      2D Stickman Games
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2.5">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                      2D Stickman
                     </span>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {GAME_MODES.filter((g) => g.dimension === '2D').map((gm) => (
                         <button
                           key={gm.id}
                           type="button"
                           onClick={() => onChangeGameMode(gm.id)}
-                          className="rounded-lg border border-amber-400/45 bg-[#081322] px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-400 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          className="min-h-[44px] md:min-h-0 rounded-lg border border-amber-400/45 bg-[#081322] px-3 py-1.5 text-xs font-bold text-amber-200 hover:bg-amber-400 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           {gm.shortLabel}
                         </button>
@@ -6478,9 +7904,64 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                     </div>
                   </div>
 
-                  {/* Colorway Swatches + Mint Link */}
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
+                  {/* Colorway Selector: Compact Color Popover on Mobile, Inline Swatches on Desktop */}
+                  <div className="relative flex flex-wrap items-center justify-between gap-3">
+                    {/* Mobile Color Button + Popover */}
+                    <div className="md:hidden">
+                      <button
+                        type="button"
+                        onClick={() => setColorPopoverOpen((v) => !v)}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-xs font-bold text-slate-100 hover:border-sky-400 cursor-pointer"
+                      >
+                        <span
+                          className="h-4 w-4 rounded-sm border border-white/50"
+                          style={{ backgroundColor: getYetiColorway(selectedColorway).skinHex }}
+                        />
+                        <Palette className="h-3.5 w-3.5 text-sky-400" />
+                        Color
+                      </button>
+
+                      {colorPopoverOpen && (
+                        <div className="absolute bottom-full left-0 z-30 mb-2 w-60 rounded-xl border border-sky-400/40 bg-[#081322] p-3 shadow-2xl space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">
+                              {getYetiColorway(selectedColorway).name}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setColorPopoverOpen(false)}
+                              aria-label="Close color picker"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-white cursor-pointer"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          </div>
+                          <div className="grid grid-cols-5 gap-2">
+                            {YETI_COLORWAYS.map((cw) => (
+                              <button
+                                key={cw.id}
+                                type="button"
+                                onClick={() => {
+                                  onChangeColorway(cw.id);
+                                  setColorPopoverOpen(false);
+                                }}
+                                title={cw.name}
+                                aria-label={`Color ${cw.name}`}
+                                className={`h-9 w-9 rounded-lg border-2 transition-transform cursor-pointer ${
+                                  selectedColorway === cw.id
+                                    ? 'border-white scale-105'
+                                    : 'border-slate-700 opacity-85'
+                                }`}
+                                style={{ backgroundColor: cw.skinHex }}
+                              />
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Desktop Inline Color Swatches */}
+                    <div className="hidden md:flex flex-wrap items-center gap-2">
                       <span className="text-xs font-bold uppercase tracking-wider text-slate-400">
                         Yeti: {getYetiColorway(selectedColorway).name}
                       </span>
@@ -6506,7 +7987,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                       <button
                         type="button"
                         onClick={onMintPrompt}
-                        className="text-xs font-bold text-sky-400 hover:text-sky-300 underline underline-offset-4 cursor-pointer"
+                        className="min-h-[44px] md:min-h-0 text-xs font-bold text-sky-400 hover:text-sky-300 underline underline-offset-4 cursor-pointer"
                       >
                         Mint Starter Yeti
                       </button>
@@ -6514,9 +7995,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-3.5">
                   {/* Quick 3D Mode Tabs */}
-                  <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-950/80 p-1.5">
+                  <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar rounded-xl border border-slate-800 bg-slate-950/80 p-1.5">
                     {GAME_MODES.filter((g) => g.dimension === '3D').map((gm) => {
                       const Icon =
                         gm.id === 'car_racing' ? Car : gm.id === 'shooting' ? Crosshair : Snowflake;
@@ -6525,7 +8006,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                           key={gm.id}
                           type="button"
                           onClick={() => onChangeGameMode(gm.id)}
-                          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                          className={`inline-flex min-h-[44px] md:min-h-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                             selectedGameMode === gm.id
                               ? 'bg-sky-400 text-slate-950'
                               : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -6539,7 +8020,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   </div>
 
                   {/* Visual Biome Map Selector Cards */}
-                  <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2 md:gap-3">
                     {ARENA_MAPS.map((m) => {
                       const modeInfo = getMapModeDetails(m.id, selectedGameMode);
                       const biomeGrad =
@@ -6562,7 +8043,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                               : 'border-slate-700/80 bg-slate-900/90 hover:border-slate-500'
                           }`}
                         >
-                          <div className={`h-11 w-full bg-gradient-to-r ${biomeGrad} px-3 flex items-center justify-between border-b border-white/10`}>
+                          <div className={`h-9 md:h-11 w-full bg-gradient-to-r ${biomeGrad} px-3 flex items-center justify-between border-b border-white/10`}>
                             <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-950/75" style={{ color: m.accentHex }}>
                               {modeInfo.tag}
                             </span>
@@ -6570,9 +8051,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                               <span className="text-[10px] font-bold uppercase text-sky-300">Selected</span>
                             )}
                           </div>
-                          <div className="p-3 space-y-1">
-                            <span className="font-display text-lg text-white block leading-tight">{m.name}</span>
-                            <span className="text-[11px] font-medium text-slate-400 block truncate">
+                          <div className="p-2.5 md:p-3 space-y-0.5 md:space-y-1">
+                            <span className="font-display text-base md:text-lg text-white block leading-tight">{m.name}</span>
+                            <span className="hidden md:block text-[11px] font-medium text-slate-400 truncate">
                               {m.subtitle}
                             </span>
                           </div>
@@ -6581,34 +8062,36 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                     })}
                   </div>
 
-                  {/* Action Bar + Visual Keycap Bar */}
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1 border-t border-sky-400/15">
-                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
-                      <span className="inline-flex items-center gap-1">
-                        <span className="arcade-kbd">WASD</span> Move
-                      </span>
-                      <span className="inline-flex items-center gap-1">
-                        <span className="arcade-kbd">SPACE</span>{' '}
-                        {selectedGameMode === 'car_racing'
-                          ? 'Nitro'
-                          : selectedGameMode === 'shooting'
-                          ? 'Nova'
-                          : 'Dash'}
-                      </span>
-                      {selectedGameMode !== 'car_racing' && (
+                  {/* Sticky Mobile Action Bar + Desktop Keycap Hints */}
+                  <div className="sticky bottom-0 -mx-3.5 px-3.5 pt-2.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] md:static md:mx-0 md:px-0 md:pb-0 md:pt-1 bg-[#081322]/95 md:bg-transparent flex flex-wrap items-center justify-between gap-2.5 border-t border-sky-400/15">
+                    {!isMobileDevice && (
+                      <div className="hidden md:flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
                         <span className="inline-flex items-center gap-1">
-                          <span className="arcade-kbd">CLICK</span>{' '}
-                          {selectedGameMode === 'shooting' ? 'Fire' : 'Throw'}
+                          <span className="arcade-kbd">WASD</span> Move
                         </span>
-                      )}
-                    </div>
+                        <span className="inline-flex items-center gap-1">
+                          <span className="arcade-kbd">SPACE</span>{' '}
+                          {selectedGameMode === 'car_racing'
+                            ? 'Nitro'
+                            : selectedGameMode === 'shooting'
+                            ? 'Nova'
+                            : 'Dash'}
+                        </span>
+                        {selectedGameMode !== 'car_racing' && (
+                          <span className="inline-flex items-center gap-1">
+                            <span className="arcade-kbd">CLICK</span>{' '}
+                            {selectedGameMode === 'shooting' ? 'Fire' : 'Throw'}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
-                    <div className="flex flex-wrap items-center gap-2.5">
+                    <div className="flex w-full md:w-auto items-center gap-2">
                       {activeGame.supportsTunnel && (
                         <button
                           type="button"
                           onClick={() => startGame('tunnel', selectedGameMode)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/15 px-3.5 py-2.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          className="inline-flex min-h-[48px] md:min-h-0 flex-1 md:flex-initial items-center justify-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/15 px-3.5 py-2.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <Users className="h-4 w-4" />
                           Live Tunnel
@@ -6616,11 +8099,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                       )}
                       <button
                         type="button"
-                        onClick={() => startGame('solo', selectedGameMode)}
-                        className="arcade-btn-primary inline-flex items-center gap-2 px-6 py-2.5 text-sm uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer"
+                        onClick={() => setLauncherStep('choose_level')}
+                        className="arcade-btn-primary inline-flex min-h-[48px] md:min-h-0 flex-1 md:flex-initial items-center justify-center gap-2 px-6 py-2.5 text-sm uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <Play className="h-4 w-4 fill-current" />
-                        Play Now
+                        Select Level
                       </button>
                     </div>
                   </div>
@@ -6678,6 +8161,14 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setTogglesOpen(true)}
+                  className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-sky-200 hover:border-sky-400 transition-colors cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+                  Mobile &amp; Control Toggles
+                </button>
+                <button
+                  type="button"
                   onClick={handleExitToLanding}
                   className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-slate-200 hover:border-sky-400 hover:text-white transition-colors cursor-pointer"
                 >
@@ -6689,102 +8180,281 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           </div>
         )}
 
+        {/* LEVEL COMPLETE OVERLAY */}
+        {gameState === 'LEVEL_COMPLETE' && levelCompleteData && (
+          <LevelCompleteOverlay
+            level={levelCompleteData.level}
+            stars={levelCompleteData.stars}
+            score={levelCompleteData.score}
+            timeSec={levelCompleteData.timeSeconds}
+            hpPct={levelCompleteData.healthLeftPct}
+            collectiblesFound={levelCompleteData.collectiblesFound}
+            collectiblesTotal={levelCompleteData.collectiblesTarget}
+            coinsEarned={levelCompleteData.coinsEarned}
+            unlockedNextLabel={levelCompleteData.unlockedNext}
+            saveStatus={saveStatus}
+            onRetrySync={onRetrySync}
+            hasNextLevel={(() => {
+              const gKey = toProgressionGameKey(selectedGameMode);
+              const nId = getNextRegularLevelId(levelCompleteData.level.id);
+              if (!nId) return false;
+              return progressDoc ? isLevelUnlocked(progressDoc, gKey, nId) : true;
+            })()}
+            onNextLevel={() => {
+              const nId = getNextRegularLevelId(levelCompleteData.level.id);
+              if (nId) startGame('solo', selectedGameMode, nId);
+            }}
+            onRetry={() => startGame('solo', selectedGameMode, levelCompleteData.level.id)}
+            onLevelSelect={() => openGameMapLauncher('choose_level')}
+          />
+        )}
+
         {/* GAME OVER / RUN SUMMARY OVERLAY */}
         {gameState === 'GAME_OVER' && summary && (
           <ArenaGameOverOverlay
             summary={summary}
             lifeDepleted={lifeDepleted}
             claimStatus={claimStatus}
+            levelLabel={activeLevelRef.current?.title}
+            saveStatus={saveStatus}
+            onRetrySync={onRetrySync}
+            onLevelSelect={
+              playMode === 'solo' ? () => openGameMapLauncher('choose_level') : undefined
+            }
             onClaimSummary={handleClaimSummary}
-            onRestart={() => startGame(playMode, summary.gameMode)}
+            onRestart={() => startGame(playMode, summary.gameMode, selectedLevelId)}
             onReturnToMenu={() => openGameMapLauncher('choose_game')}
             onReturnHome={handleExitToLanding}
             onShare={() => onShareRun(summary)}
           />
         )}
+
+        {/* MOBILE IN-GAME CORNER MENU MODAL (Home, Toggles, Color, Fullscreen) */}
+        {mobileMenuOpen && isMobileInGame && (
+          <div className="absolute inset-0 z-40 flex items-center justify-center bg-[#040B16]/85 p-4 backdrop-blur-sm">
+            <div className="w-full max-w-sm arcade-panel p-4 space-y-3.5 max-h-[90dvh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-sky-400/20 pb-2.5">
+                <div>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-sky-400">
+                    Menu
+                  </p>
+                  <h3 className="font-display text-xl text-white leading-tight">
+                    {activeGame.shortLabel}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(false)}
+                  aria-label="Close menu"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-200 hover:border-sky-400 cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    if (gameState === 'PAUSED') setGameState('PLAYING');
+                  }}
+                  className="arcade-btn-primary col-span-2 inline-flex min-h-[48px] items-center justify-center gap-2 text-sm cursor-pointer"
+                >
+                  <Play className="h-4 w-4 fill-current" />
+                  Resume
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    setTogglesOpen(true);
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-sky-200 hover:border-sky-400 cursor-pointer"
+                >
+                  <SlidersHorizontal className="h-4 w-4 text-sky-400" />
+                  Toggles
+                </button>
+                <button
+                  type="button"
+                  onClick={toggleFullscreen}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 hover:border-sky-400 cursor-pointer"
+                >
+                  {activeFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                  {activeFullscreen ? 'Exit Full' : 'Fullscreen'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startGame(playMode, selectedGameMode)}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 hover:border-sky-400 cursor-pointer"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Restart
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    openGameMapLauncher('choose_game');
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 text-xs font-bold text-sky-200 cursor-pointer"
+                >
+                  <Menu className="h-4 w-4" />
+                  Games
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    void handleExitToLanding();
+                  }}
+                  className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 hover:border-sky-400 cursor-pointer"
+                >
+                  <Home className="h-4 w-4 text-sky-400" />
+                  Home
+                </button>
+              </div>
+
+              <div className="space-y-2 border-t border-slate-800 pt-2.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300 inline-flex items-center gap-1.5">
+                  <Palette className="h-3.5 w-3.5 text-sky-400" />
+                  Color · {getYetiColorway(selectedColorway).name}
+                </span>
+                <div className="grid grid-cols-5 gap-2">
+                  {YETI_COLORWAYS.map((cw) => (
+                    <button
+                      key={cw.id}
+                      type="button"
+                      onClick={() => onChangeColorway(cw.id)}
+                      aria-label={`Color ${cw.name}`}
+                      className={`h-9 w-full rounded-lg border-2 cursor-pointer ${
+                        selectedColorway === cw.id ? 'border-white scale-105' : 'border-slate-700 opacity-85'
+                      }`}
+                      style={{ backgroundColor: cw.skinHex }}
+                    />
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {isPortraitBlocked && (
+          <MobileRotateOverlay
+            gameName={activeGame.name}
+            prefs={mobilePrefs}
+            showTouchControls={showTouchControls}
+            muted={muted}
+            onUpdatePrefs={updateMobilePrefs}
+            onToggleMute={toggleMute}
+            onRotateNow={() => {
+              void requestLandscapeOrientation(viewportRef.current);
+            }}
+            onReturnMenu={() => openGameMapLauncher('choose_game')}
+          />
+        )}
+
+        <MobileTogglesDrawer
+          open={togglesOpen}
+          onClose={() => setTogglesOpen(false)}
+          prefs={mobilePrefs}
+          showTouchControls={showTouchControls}
+          muted={muted}
+          isFullscreen={activeFullscreen}
+          onUpdatePrefs={updateMobilePrefs}
+          onToggleMute={toggleMute}
+          onToggleFullscreen={toggleFullscreen}
+        />
       </div>
 
-      {/* Compact Single-Row Arcade Console Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 arcade-hud px-3.5 py-2">
+      {/* Compact Single-Row Arcade Console Bar (Hidden on mobile while in-game) */}
+      {!isMobileInGame && (
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 arcade-hud px-3.5 py-2 ${
+          mobilePrefs.swapHands ? 'flex-row-reverse' : 'flex-row'
+        }`}
+      >
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1 select-none touch-none">
-            <button
-              type="button"
-              aria-label="Move Left"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // noop
-                }
-                touchDirRef.current.dx = -1;
-              }}
-              onPointerUp={() => (touchDirRef.current.dx = 0)}
-              onPointerCancel={() => (touchDirRef.current.dx = 0)}
-              onLostPointerCapture={() => (touchDirRef.current.dx = 0)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
-            >
-              <ArrowLeft className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Move Up"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // noop
-                }
-                touchDirRef.current.dy = -1;
-              }}
-              onPointerUp={() => (touchDirRef.current.dy = 0)}
-              onPointerCancel={() => (touchDirRef.current.dy = 0)}
-              onLostPointerCapture={() => (touchDirRef.current.dy = 0)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
-            >
-              <ArrowUp className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Move Down"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // noop
-                }
-                touchDirRef.current.dy = 1;
-              }}
-              onPointerUp={() => (touchDirRef.current.dy = 0)}
-              onPointerCancel={() => (touchDirRef.current.dy = 0)}
-              onLostPointerCapture={() => (touchDirRef.current.dy = 0)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
-            >
-              <ArrowDown className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="Move Right"
-              onPointerDown={(e) => {
-                e.preventDefault();
-                try {
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                } catch {
-                  // noop
-                }
-                touchDirRef.current.dx = 1;
-              }}
-              onPointerUp={() => (touchDirRef.current.dx = 0)}
-              onPointerCancel={() => (touchDirRef.current.dx = 0)}
-              onLostPointerCapture={() => (touchDirRef.current.dx = 0)}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
-            >
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
+          {showTouchControls && !activeFullscreen && !isLandscapeMobile && (
+            <div className="flex items-center gap-1.5 select-none touch-none">
+              <button
+                type="button"
+                aria-label="Move Left"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  touchDirRef.current.dx = -1;
+                }}
+                onPointerUp={() => (touchDirRef.current.dx = 0)}
+                onPointerCancel={() => (touchDirRef.current.dx = 0)}
+                onLostPointerCapture={() => (touchDirRef.current.dx = 0)}
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Move Up"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  touchDirRef.current.dy = -1;
+                }}
+                onPointerUp={() => (touchDirRef.current.dy = 0)}
+                onPointerCancel={() => (touchDirRef.current.dy = 0)}
+                onLostPointerCapture={() => (touchDirRef.current.dy = 0)}
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
+              >
+                <ArrowUp className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Move Down"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  touchDirRef.current.dy = 1;
+                }}
+                onPointerUp={() => (touchDirRef.current.dy = 0)}
+                onPointerCancel={() => (touchDirRef.current.dy = 0)}
+                onLostPointerCapture={() => (touchDirRef.current.dy = 0)}
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
+              >
+                <ArrowDown className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="Move Right"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  try {
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                  } catch {
+                    // noop
+                  }
+                  touchDirRef.current.dx = 1;
+                }}
+                onPointerUp={() => (touchDirRef.current.dx = 0)}
+                onPointerCancel={() => (touchDirRef.current.dx = 0)}
+                onLostPointerCapture={() => (touchDirRef.current.dx = 0)}
+                className="flex h-11 w-11 items-center justify-center rounded-xl border border-slate-700 bg-slate-900 text-slate-200 active:bg-sky-500 active:text-slate-950 touch-none"
+              >
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
 
           <div className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/90 px-2 py-1">
             {YETI_COLORWAYS.map((cw) => (
@@ -6811,19 +8481,19 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 type="button"
                 onClick={() => triggerEmote('wave')}
                 disabled={gameState !== 'PLAYING'}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-200 hover:border-sky-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-200 hover:border-sky-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Hand className="h-3.5 w-3.5 text-amber-300" />
-                Wave <span className="arcade-kbd">E</span>
+                Wave <span className="arcade-kbd hidden sm:inline">E</span>
               </button>
               <button
                 type="button"
                 onClick={() => triggerEmote('dance')}
                 disabled={gameState !== 'PLAYING'}
-                className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-200 hover:border-sky-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-200 hover:border-sky-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Music className="h-3.5 w-3.5 text-cyan-300" />
-                Dance <span className="arcade-kbd">F</span>
+                Dance <span className="arcade-kbd hidden sm:inline">F</span>
               </button>
             </>
           )}
@@ -6839,7 +8509,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 ? !hud.novaReady
                 : hud.nitroPct < 22)
             }
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 px-3 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-sky-500/45 bg-sky-500/15 px-3 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Wind className="h-3.5 w-3.5" />
             {selectedGameMode === 'car_racing'
@@ -6847,7 +8517,21 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               : selectedGameMode === 'shooting'
               ? 'Nova'
               : 'Dash'}
-            <span className="arcade-kbd">SPACE</span>
+            <span className="arcade-kbd hidden sm:inline">SPACE</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={triggerHeroSpecial}
+            disabled={gameState !== 'PLAYING' || !hud.specialReady}
+            title={getRosterCharacter(toRosterCharacterId(characterIdRef.current)).abilities.special.description}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-amber-400/55 bg-amber-500/15 px-3 text-xs font-bold text-amber-200 hover:bg-amber-500/25 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            {hud.specialReady
+              ? getRosterCharacter(toRosterCharacterId(characterIdRef.current)).abilities.special.name
+              : `Special (${hud.specialCdSec}s)`}
+            <span className="arcade-kbd hidden sm:inline">Q</span>
           </button>
 
           {selectedGameMode === 'car_racing' && (
@@ -6855,11 +8539,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               type="button"
               onClick={() => triggerThrowOrFire()}
               disabled={gameState !== 'PLAYING' || hud.carMissiles <= 0}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-purple-400/55 bg-purple-500/20 px-3 text-xs font-bold text-purple-200 hover:bg-purple-500/30 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-purple-400/55 bg-purple-500/20 px-3 text-xs font-bold text-purple-200 hover:bg-purple-500/30 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Crosshair className="h-3.5 w-3.5" />
               Missile ({hud.carMissiles})
-              <span className="arcade-kbd">J</span>
+              <span className="arcade-kbd hidden sm:inline">J</span>
             </button>
           )}
 
@@ -6868,7 +8552,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               type="button"
               onClick={triggerMelee}
               disabled={gameState !== 'PLAYING'}
-              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-3 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-cyan-500/45 bg-cyan-500/15 px-3 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {hud.activeWeapon === 'ice_axe' ? (
                 <>
@@ -6886,7 +8570,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   Strike
                 </>
               )}
-              <span className="arcade-kbd">K</span>
+              <span className="arcade-kbd hidden sm:inline">K</span>
             </button>
           )}
 
@@ -6895,7 +8579,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               type="button"
               onClick={() => triggerThrowOrFire()}
               disabled={gameState !== 'PLAYING'}
-              className="arcade-btn-primary inline-flex h-9 items-center gap-1.5 px-3.5 text-xs disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+              className="arcade-btn-primary inline-flex h-10 items-center gap-1.5 px-3.5 text-xs disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {selectedGameMode === 'shooting' ? (
                 <>
@@ -6918,11 +8602,36 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   Throw
                 </>
               )}
-              <span className="arcade-kbd bg-slate-950/80 text-sky-200 border-slate-800">J</span>
+              <span className="arcade-kbd hidden sm:inline bg-slate-950/80 text-sky-200 border-slate-800">J</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() =>
+              updateMobilePrefs({ touchControls: showTouchControls ? 'off' : 'on' })
+            }
+            className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              showTouchControls
+                ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                : 'border-slate-700 bg-slate-900 text-slate-300 hover:border-sky-400'
+            }`}
+          >
+            <Gamepad2 className="h-3.5 w-3.5" />
+            Touch Pad: {showTouchControls ? 'On' : 'Off'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTogglesOpen(true)}
+            className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-sky-200 hover:border-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
+            Toggles
+          </button>
         </div>
       </div>
+      )}
     </div>
   );
 };

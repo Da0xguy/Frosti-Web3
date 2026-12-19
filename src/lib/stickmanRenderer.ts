@@ -1,4 +1,5 @@
 import type { CharacterId, CustomCharacterColors, YetiColorId } from '../types';
+import { getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { resolveCharacterId, resolveCharacterPalette } from '../data/gameCatalog';
 import { COSMETICS_CATALOG } from '../data/moveContracts';
 
@@ -278,10 +279,25 @@ export function drawStickmanCharacter(
   } = opts;
 
   const resolvedChar = resolveCharacterId(characterId);
+  const rosterCfg = getRosterCharacter(toRosterCharacterId(resolvedChar));
   const resolvedPalette = resolveCharacterPalette(colorwayId, customColors);
-  const hasCustomColorway = Boolean(colorwayId && colorwayId !== 'classic_lofi');
+  const isNewRosterHero =
+    resolvedChar === 'walrus' ||
+    resolvedChar === 'ika' ||
+    resolvedChar === 'sui_droplet' ||
+    resolvedChar === 'scallop' ||
+    resolvedChar === 'cetus' ||
+    resolvedChar === 'blub' ||
+    resolvedChar === 'node_x';
+  const hasCustomColorway = Boolean(
+    colorwayId && colorwayId !== (isNewRosterHero ? rosterCfg.defaultColorway : 'classic_lofi')
+  );
   const charDefaultFur =
-    resolvedChar === 'glacier_ronin' && !hasCustomColorway
+    isNewRosterHero && !hasCustomColorway
+      ? rosterCfg.colors.primaryHex
+      : isNewRosterHero && hasCustomColorway
+      ? resolvedPalette.skinHex
+      : resolvedChar === 'glacier_ronin' && !hasCustomColorway
       ? '#1e293b'
       : resolvedChar === 'street_yeti' && !hasCustomColorway
       ? '#f5f0e6'
@@ -294,7 +310,11 @@ export function drawStickmanCharacter(
       : resolvedPalette.furHex;
 
   const charDefaultSkin =
-    resolvedChar === 'glacier_ronin' && !hasCustomColorway
+    isNewRosterHero && !hasCustomColorway
+      ? rosterCfg.colors.skinHex
+      : isNewRosterHero && hasCustomColorway
+      ? resolvedPalette.chinHex
+      : resolvedChar === 'glacier_ronin' && !hasCustomColorway
       ? '#64748b'
       : resolvedChar === 'neon_yeti' && !hasCustomColorway
       ? '#fbcfe8'
@@ -305,7 +325,9 @@ export function drawStickmanCharacter(
       : '#7ab8e8'; // authentic @lofitheyeti frost-blue skin & feet
 
   const outfitMeta = COSMETICS_CATALOG.find((c) => c.id === outfitId);
-  const outfitColor = customColors?.outfitHex || outfitMeta?.colorHex || resolvedPalette.accentHex;
+  const outfitColor =
+    customColors?.outfitHex ||
+    (isNewRosterHero ? rosterCfg.colors.secondaryHex : outfitMeta?.colorHex || resolvedPalette.accentHex);
   const scarfMeta = COSMETICS_CATALOG.find((c) => c.id === scarfId);
   const scarfColor = scarfMeta?.colorHex || resolvedPalette.accentHex;
 
@@ -315,7 +337,9 @@ export function drawStickmanCharacter(
     ? (customColors?.furHex || charDefaultFur)
     : customStroke;
   const skinStroke = customColors?.skinHex || charDefaultSkin;
-  const accentColor = isLofiYeti ? resolvedPalette.accentHex : customAccent;
+  const accentColor = isLofiYeti
+    ? customColors?.accentHex || (isNewRosterHero && !hasCustomColorway ? rosterCfg.colors.accentHex : resolvedPalette.accentHex)
+    : customAccent;
 
   ctx.save();
   ctx.translate(x, y);
@@ -1254,6 +1278,234 @@ export function drawStickmanCharacter(
       ctx.roundRect(7.5, -5.5, 3.6, 8.8, 1.5);
       ctx.fill();
       ctx.shadowBlur = 0;
+    } else if (resolvedChar === 'node_x') {
+      // Original Validator Robot: sleek metallic helmet, glowing cyan visor & holographic ring
+      ctx.save();
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 2.2;
+      ctx.shadowColor = accentColor;
+      ctx.shadowBlur = 10;
+      ctx.beginPath();
+      ctx.arc(-8, 6, 22, animTime * 1.4, animTime * 1.4 + Math.PI * 1.4);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.restore();
+
+      ctx.fillStyle = '#cbd5e1';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.roundRect(-13, -15, 29, 25, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      // Helmet crest + twin antennas
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(-4, -22, 12, 8);
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-10, -15);
+      ctx.lineTo(-14, -28);
+      ctx.stroke();
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.arc(-14, -28, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Glowing visor bar
+      ctx.fillStyle = '#09111f';
+      ctx.fillRect(-6, -7, 23, 8.5);
+      ctx.fillStyle = accentColor;
+      ctx.shadowColor = accentColor;
+      ctx.shadowBlur = 8;
+      ctx.fillRect(-3, -5, 17, 4.5);
+      ctx.shadowBlur = 0;
+    } else if (resolvedChar === 'walrus') {
+      // Walrus: deep-ocean snout, curved ivory tusks, teal vault visor
+      ctx.fillStyle = bodyStroke;
+      ctx.strokeStyle = '#061522';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(2, -1, 17, 14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#0f293a';
+      ctx.fillRect(-13, -14, 28, 8);
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(-6, -12, 18, 4);
+      // Curved ivory tusks
+      ctx.fillStyle = '#fefce8';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      [2, 10].forEach((tx) => {
+        ctx.beginPath();
+        ctx.moveTo(tx - 2, 7);
+        ctx.quadraticCurveTo(tx + 3, 18, tx, 22);
+        ctx.quadraticCurveTo(tx - 4, 16, tx - 3, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      });
+      ctx.fillStyle = '#0b1120';
+      ctx.beginPath();
+      ctx.arc(0, -3, 2.6, 0, Math.PI * 2);
+      ctx.arc(9, -3, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (resolvedChar === 'ika') {
+      // Ika: pointed purple neon squid hood + swaying ink tentacles
+      ctx.fillStyle = bodyStroke;
+      ctx.strokeStyle = '#0f0724';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(-16, 2);
+      ctx.quadraticCurveTo(-8, -28, 6, -28);
+      ctx.quadraticCurveTo(18, -14, 16, 4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      // Mask visor with glowing neon eyes
+      ctx.fillStyle = '#1e1b4b';
+      ctx.fillRect(-6, -7, 21, 8.5);
+      ctx.fillStyle = accentColor;
+      ctx.shadowColor = accentColor;
+      ctx.shadowBlur = 7;
+      ctx.fillRect(-3, -4.5, 5.5, 4);
+      ctx.fillRect(6, -4.5, 5.5, 4);
+      ctx.shadowBlur = 0;
+      // Swaying neon tentacles at back
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = 3;
+      for (let ti = 0; ti < 3; ti++) {
+        const wave = Math.sin(animTime * 8 + ti * 1.4) * 4;
+        ctx.beginPath();
+        ctx.moveTo(-10 - ti * 2, 10);
+        ctx.quadraticCurveTo(-18 - ti * 4, 18 + wave, -12 - ti * 5, 28 + wave);
+        ctx.stroke();
+      }
+    } else if (resolvedChar === 'sui_droplet') {
+      // Sui Droplet: smooth aqua teardrop head + inner bright core
+      ctx.fillStyle = bodyStroke;
+      ctx.strokeStyle = '#082f49';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(2, -26);
+      ctx.bezierCurveTo(19, -4, 19, 14, 2, 15);
+      ctx.bezierCurveTo(-15, 14, -15, -4, 2, -26);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(224,242,254,0.65)';
+      ctx.beginPath();
+      ctx.ellipse(-3, -6, 3.2, 7.5, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      // Glossy eyes
+      [-2, 8].forEach((ex) => {
+        ctx.fillStyle = '#082f49';
+        ctx.beginPath();
+        ctx.ellipse(ex, 0, 2.8, 4.2, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex + 0.8, -1.6, 1.2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+    } else if (resolvedChar === 'scallop') {
+      // Scallop: ribbed pearl shell fan halo + golden brow helm
+      ctx.save();
+      for (let ri = -2; ri <= 2; ri++) {
+        ctx.fillStyle = ri % 2 === 0 ? '#f1f5f9' : accentColor;
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(-6, 4);
+        ctx.lineTo(-14 + ri * 7, -24 + Math.abs(ri) * 4);
+        ctx.lineTo(-6 + ri * 7, -22 + Math.abs(ri) * 4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.fillStyle = '#f8fafc';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(2, -1, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(-10, -8, 25, 4);
+      ctx.fillStyle = '#5eead4';
+      ctx.beginPath();
+      ctx.arc(-1, -1, 2.5, 0, Math.PI * 2);
+      ctx.arc(8, -1, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (resolvedChar === 'cetus') {
+      // Cetus: sapphire whale crown + emerald dorsal glow
+      ctx.fillStyle = accentColor;
+      ctx.strokeStyle = '#06281d';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-6, -10);
+      ctx.lineTo(-14, -26);
+      ctx.lineTo(2, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = bodyStroke;
+      ctx.strokeStyle = '#0b1936';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.ellipse(3, -1, 18, 12, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e0f2fe';
+      ctx.fillRect(-10, 4, 24, 5);
+      ctx.fillStyle = accentColor;
+      ctx.beginPath();
+      ctx.arc(8, -3, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (resolvedChar === 'blub') {
+      // Blub: comedic coral fish head, mohawk fin, oversized goofy eyes & bubbles
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = '#071324';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-6, -12);
+      ctx.lineTo(0, -25);
+      ctx.lineTo(8, -12);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = bodyStroke;
+      ctx.beginPath();
+      ctx.ellipse(2, 0, 15, 13, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Goofy big eyes
+      [-2, 9].forEach((ex) => {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.arc(ex, -3, 5.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = '#0f172a';
+        ctx.beginPath();
+        ctx.arc(ex + 1.5, -3, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      // Pouty bubble lips
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.ellipse(16, 4, 4, 2.6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Rising bubbles
+      ctx.strokeStyle = 'rgba(186,230,253,0.9)';
+      ctx.lineWidth = 1.4;
+      const bY = ((animTime * 22) % 24);
+      ctx.beginPath();
+      ctx.arc(20, -4 - bY, 3.2, 0, Math.PI * 2);
+      ctx.stroke();
     } else {
       // Authentic @lofitheyeti Wide Frost-Blue Chill Face Cutout
       ctx.fillStyle = skinStroke;

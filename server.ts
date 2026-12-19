@@ -42,6 +42,7 @@ import {
   getMapSpec,
   resolveArenaObstacleCollision,
 } from './src/data/gameCatalog';
+import { registerProgressionRoutes } from './server/progressionStore';
 
 const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -1139,6 +1140,9 @@ async function startServer() {
       room?.players.delete(playerId);
     });
   });
+
+  // Wallet-signed level progression & per-level leaderboard routes
+  registerProgressionRoutes(app);
 
   // REST API endpoints
   app.get('/api/state', (_req, res) => {
