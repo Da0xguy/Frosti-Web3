@@ -355,7 +355,37 @@ interface MobileTogglesDrawerProps {
   ) => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
+  debugEnabled?: boolean;
+  debugInfo?: GameDebugInfo;
+  onToggleDebug?: () => void;
 }
+
+export interface GameDebugInfo {
+  stage: string;
+  fps: number;
+  frameTimeMs: number;
+  physicsStepMs: number;
+  canvasSize: string;
+  lastError: string | null;
+}
+
+export const GameDebugOverlay: React.FC<{
+  enabled: boolean;
+  info: GameDebugInfo;
+}> = ({ enabled, info }) => {
+  if (!enabled) return null;
+
+  return (
+    <div className="pointer-events-none absolute left-3 top-3 z-40 max-w-[min(24rem,calc(100%-1.5rem))] rounded-lg border border-emerald-400/40 bg-slate-950/90 px-3 py-2 font-mono text-[10px] leading-4 text-emerald-100 shadow-xl">
+      <div>Stage: {info.stage}</div>
+      <div>FPS: {info.fps} | Canvas: {info.canvasSize}</div>
+      <div>Frame: {info.frameTimeMs.toFixed(1)} ms | Physics: {info.physicsStepMs.toFixed(2)} ms</div>
+      <div className="max-w-full break-words text-rose-300">
+        Last error: {info.lastError || 'none'}
+      </div>
+    </div>
+  );
+};
 
 export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
   open,
@@ -367,6 +397,9 @@ export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
   onUpdatePrefs,
   onToggleMute,
   onToggleFullscreen,
+  debugEnabled,
+  debugInfo,
+  onToggleDebug,
 }) => {
   if (!open) return null;
 
@@ -459,6 +492,14 @@ export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
             checked={!muted}
             onToggle={onToggleMute}
           />
+          {debugEnabled !== undefined && debugInfo && onToggleDebug && (
+            <SwitchRow
+              label="3D Debug Overlay"
+              description="Show loading stage, FPS, frame/physics time, canvas size, and the last error"
+              checked={debugEnabled}
+              onToggle={onToggleDebug}
+            />
+          )}
           <button
             type="button"
             onClick={onToggleFullscreen}

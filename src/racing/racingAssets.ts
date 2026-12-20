@@ -51,6 +51,63 @@ const OPTIONAL_GLB_KEYS = [
   'grandstand',
   'tire_barrier',
 ];
+const OPTIONAL_MODEL_TIMEOUT_MS = 5000;
+
+async function fetchWithTimeout(url: string): Promise<Response> {
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), OPTIONAL_MODEL_TIMEOUT_MS);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    window.clearTimeout(timeoutId);
+  }
+}
+
+async function loadOptionalGlb(
+  loader: GLTFLoader,
+  modelUrl: string
+): Promise<THREE.Group | null> {
+  const controller = new AbortController();
+  let timeoutId = 0;
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = window.setTimeout(() => {
+      controller.abort();
+      reject(new Error(`Optional model request timed out after ${OPTIONAL_MODEL_TIMEOUT_MS}ms`));
+    }, OPTIONAL_MODEL_TIMEOUT_MS);
+  });
+  const load = (async () => {
+    const headResponse = await fetch(modelUrl, { method: 'HEAD', signal: controller.signal });
+    const headContentType = headResponse.headers.get('content-type')?.toLowerCase() || '';
+    const isModelContentType = (contentType: string) =>
+      contentType.includes('model/gltf-binary') ||
+      contentType.includes('application/octet-stream') ||
+      contentType.includes('model/gltf+json') ||
+      contentType.includes('application/json');
+    if (
+      headContentType.includes('text/html') ||
+      (headResponse.ok && !isModelContentType(headContentType)) ||
+      (!headResponse.ok && headResponse.status !== 405)
+    ) {
+      return null;
+    }
+
+    const response = await fetch(modelUrl, { signal: controller.signal });
+    const contentType = response.headers.get('content-type')?.toLowerCase() || '';
+    if (!response.ok || !isModelContentType(contentType) || contentType.includes('text/html')) return null;
+
+    const data = await response.arrayBuffer();
+    const modelBase = new URL('.', response.url || new URL(modelUrl, window.location.href).href).href;
+    const gltf = await loader.parseAsync(data, modelBase);
+    return gltf.scene;
+  })();
+
+  try {
+    return await Promise.race([load, timeout]);
+  } finally {
+    window.clearTimeout(timeoutId);
+    controller.abort();
+  }
+}
 
 function deriveNormalAndRoughness(
   img: HTMLImageElement,
@@ -218,27 +275,23 @@ export async function loadRacingAssetsForTrack(
   onProgress?.(88, 'Checking optional 3D model packs...');
   const glbModels = new Map<string, THREE.Group>();
   try {
-    const manifestRes = await fetch('/assets/racing/manifest.json');
+    const manifestRes = await fetchWithTimeout('/assets/racing/manifest.json');
     if (manifestRes.ok) {
       const manifest = (await manifestRes.json()) as { models?: Record<string, string> };
       const modelsObj = manifest.models || {};
-      await Promise.all(
+      const results = await Promise.allSettled(
         OPTIONAL_GLB_KEYS.map(async (key) => {
           const modelUrl = modelsObj[key];
-          if (!modelUrl) return;
-          try {
-            const headRes = await fetch(modelUrl, { method: 'HEAD' });
-            const ct = headRes.headers.get('content-type') || '';
-            if (!headRes.ok || ct.includes('text/html')) {
-              return; // missing asset -> procedural fallback
-            }
-            const gltf = await gltfLoader.loadAsync(modelUrl);
-            glbModels.set(key, gltf.scene);
-          } catch {
-            // Gracefully use procedural fallback
-          }
+          if (!modelUrl) return null;
+          const scene = await loadOptionalGlb(gltfLoader, modelUrl);
+          return scene ? ([key, scene] as const) : null;
         })
       );
+      for (const result of results) {
+        if (result.status === 'fulfilled' && result.value) {
+          glbModels.set(result.value[0], result.value[1]);
+        }
+      }
       if (glbModels.size === 0) {
         console.warn(
           '[SnowDrifterRacing] Optional .glb model files not found under /assets/racing/models/ — using detailed procedural multi-part fallbacks.'

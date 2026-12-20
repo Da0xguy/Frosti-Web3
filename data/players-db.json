@@ -1,0 +1,54 @@
+{
+  "players": {},
+  "leaderboards": [
+    {
+      "id": "lb_seed_s1",
+      "walletAddress": "0x7a1b...f091",
+      "playerName": "MysticetiKai",
+      "selectedYeti": "lofi_yeti",
+      "game": "survival3d",
+      "level": "1",
+      "stars": 3,
+      "score": 1840,
+      "timeSec": 44,
+      "completedAt": "2026-12-18T14:15:00Z"
+    },
+    {
+      "id": "lb_seed_b1",
+      "walletAddress": "0x4d92...a11e",
+      "playerName": "WalrusNora",
+      "selectedYeti": "street_yeti",
+      "game": "buggy3d",
+      "level": "1",
+      "stars": 3,
+      "score": 2150,
+      "timeSec": 68,
+      "completedAt": "2026-12-18T13:40:00Z"
+    },
+    {
+      "id": "lb_seed_sh1",
+      "walletAddress": "0x9b2c...c420",
+      "playerName": "SuiGlacier",
+      "selectedYeti": "mecha_bot",
+      "game": "shooter3d",
+      "level": "1",
+      "stars": 3,
+      "score": 2490,
+      "timeSec": 41,
+      "completedAt": "2026-12-18T12:10:00Z"
+    },
+    {
+      "id": "lb_seed_daily",
+      "walletAddress": "0x7a1b...f091",
+      "playerName": "MysticetiKai",
+      "selectedYeti": "neon_yeti",
+      "game": "survival3d",
+      "level": "daily",
+      "stars": 2,
+      "score": 3120,
+      "timeSec": 62,
+      "completedAt": "2026-12-19T19:27:30.626Z",
+      "dailyDate": "2026-12-19"
+    }
+  ]
+}

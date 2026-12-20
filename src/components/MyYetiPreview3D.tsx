@@ -77,7 +77,7 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
     renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setSize(container.clientWidth || 360, container.clientHeight || 300);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -194,7 +194,8 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
 
     let frameId = 0;
     let disposed = false;
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as Partial<WebGL2RenderingContext> | null;
@@ -225,8 +226,9 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
 
     const tick = () => {
       if (disposed) return;
-      const dt = Math.min(0.05, clock.getDelta());
-      const t = clock.elapsedTime;
+      timer.update();
+      const dt = Math.min(0.05, timer.getDelta());
+      const t = timer.getElapsed();
 
       if (dirtyRef.current) {
         actorHolder.remove(rig.root);
@@ -281,6 +283,7 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
         else if (mat) mat.dispose();
       });
       envTex.dispose();
+      timer.dispose();
       renderer.dispose();
     };
   }, []);

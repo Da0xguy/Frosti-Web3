@@ -50,11 +50,13 @@ import {
   detectSoftwareWebGL,
   type PostPipeline,
 } from '../three/graphicsPipeline';
+import { GAME_FEEL } from '../three/gameFeel';
 import { loadRacingAssetsForTrack, type RacingAssetBundle } from '../racing/racingAssets';
 import {
   RACE_TRACK_THEMES,
   buildRaceTrackWorld,
   type BuiltRaceTrack,
+  type TrackSample,
 } from '../racing/trackBuilder';
 import { buildRallyBuggyRig, type RallyBuggyRig } from '../racing/buggyBuilder';
 import {
@@ -69,14 +71,17 @@ import {
   type MinimapSnapshot,
   type RaceHudSnapshot,
   type RacePhase,
+  RaceRunPhase,
   type RaceTrackId,
   type RacerState,
 } from '../racing/racingTypes';
 import {
+  GameDebugOverlay,
   MobileRotateOverlay,
   MobileTogglesDrawer,
   requestLandscapeOrientation,
   useMobileViewportPrefs,
+  type GameDebugInfo,
 } from './MobilePlayGate';
 import { LevelSelectOverlay } from './LevelSelectOverlay';
 import { LevelCompleteOverlay } from './LevelCompleteOverlay';
@@ -140,6 +145,37 @@ const RIVAL_ROSTER: Array<{ name: string; characterId: CharacterId; colorway: Ye
 ];
 
 const TIRE_MARK_MAX = 140;
+const RACING_TUNING_DEFAULTS = {
+  ...GAME_FEEL.vehicle,
+  ...GAME_FEEL.suspension,
+  ...GAME_FEEL.camera,
+  ...GAME_FEEL.racingCamera,
+};
+type RacingTuning = typeof RACING_TUNING_DEFAULTS;
+const RACING_TUNING_SLIDERS: Array<{
+  key: keyof RacingTuning;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+}> = [
+  { key: 'engineForce', label: 'Engine force', min: 7000, max: 24000, step: 500 },
+  { key: 'aerodynamicDragForce', label: 'Aero drag', min: 0.4, max: 3, step: 0.05 },
+  { key: 'packedSnowGrip', label: 'Packed snow grip', min: 3, max: 14, step: 0.25 },
+  { key: 'iceGrip', label: 'Ice grip', min: 1, max: 7, step: 0.1 },
+  { key: 'stiffness', label: 'Suspension stiffness', min: 30, max: 160, step: 2 },
+  { key: 'damping', label: 'Suspension damping', min: 4, max: 25, step: 0.5 },
+  { key: 'followRate', label: 'Camera stiffness', min: 3, max: 18, step: 0.5 },
+  { key: 'fovMax', label: 'Maximum FOV', min: 70, max: 100, step: 1 },
+];
+
+const makeTrackSampleScratch = (sample: TrackSample): TrackSample => ({
+  ...sample,
+  pos: sample.pos.clone(),
+  tangent: sample.tangent.clone(),
+  right: sample.right.clone(),
+  up: sample.up.clone(),
+});
 
 export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
   yeti,
@@ -177,6 +213,20 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
   const [selectedLevelId, setSelectedLevelId] = useState<LevelId>('1');
   const [loadingPct, setLoadingPct] = useState(0);
   const [loadingStage, setLoadingStage] = useState('Preparing alpine circuit...');
+  const [debugEnabled, setDebugEnabled] = useState(false);
+  const [racingTuning, setRacingTuning] = useState<RacingTuning>(() => ({
+    ...RACING_TUNING_DEFAULTS,
+  }));
+  const racingTuningRef = useRef(racingTuning);
+  racingTuningRef.current = racingTuning;
+  const [debugInfo, setDebugInfo] = useState<GameDebugInfo>({
+    stage: 'waiting for start',
+    fps: 0,
+    frameTimeMs: 0,
+    physicsStepMs: 0,
+    canvasSize: '0 x 0',
+    lastError: null,
+  });
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [togglesOpen, setTogglesOpen] = useState(false);
@@ -224,6 +274,24 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
   // Live refs read by 60fps loop (zero React re-render stalls)
   const phaseRef = useRef<RacePhase>('LEVEL_SELECT');
   phaseRef.current = phase;
+  const runPhaseRef = useRef<RaceRunPhase | null>(null);
+  const sceneInputsRef = useRef({
+    activeCharId,
+    activeRoster,
+    isMobileDevice,
+    playerName,
+    selectedColorway,
+  });
+  sceneInputsRef.current = {
+    activeCharId,
+    activeRoster,
+    isMobileDevice,
+    playerName,
+    selectedColorway,
+  };
+  const sceneCallbacksRef = useRef({ onLevelComplete, onRecordRun });
+  sceneCallbacksRef.current = { onLevelComplete, onRecordRun };
+  const activeRaceTrackRef = useRef(trackId);
   const pausedRef = useRef(false);
   pausedRef.current = paused || (isMobileDevice && isPortrait && mobilePrefs.requireLandscape && (phase === 'RACING' || phase === 'COUNTDOWN'));
   const qualityRef = useRef<GraphicsQualityLevel>(mobilePrefs.graphicsQuality);
@@ -235,6 +303,7 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
   const touchInputRef = useRef({ steer: 0, gas: false, brake: false, drift: false });
   const minimapRef = useRef<MinimapSnapshot | null>(null);
   const startTriggerRef = useRef<((lvl: LevelConfig, tId: RaceTrackId) => void) | null>(null);
+  const skipIntroRef = useRef<() => void>(() => {});
   const audioRef = useRef<RacingAudioEngine | null>(null);
   const updatePrefsRef = useRef(updateMobilePrefs);
   updatePrefsRef.current = updateMobilePrefs;
@@ -274,13 +343,20 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
       if (isMobileDevice) requestLandscapeOrientation(containerRef.current);
       const lvl = getLevelConfig('buggy3d', levelId);
       const chosenTrack = overrideTrack ?? trackId;
+      activeRaceTrackRef.current = chosenTrack;
       activeLevelRef.current = lvl;
       setSelectedLevelId(levelId);
       setLevelCompleteData(null);
       setPaused(false);
+      runPhaseRef.current = null;
       setPhase('LOADING');
       setLoadingPct(5);
       setLoadingStage(`Loading ${RACE_TRACK_THEMES[chosenTrack].name}...`);
+      setDebugInfo((prev) => ({
+        ...prev,
+        stage: `loading ${RACE_TRACK_THEMES[chosenTrack].name}`,
+        lastError: null,
+      }));
       startTriggerRef.current?.(lvl, chosenTrack);
     },
     [isMobileDevice, trackId]
@@ -288,8 +364,7 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
 
   const skipIntro = useCallback(() => {
     if (phaseRef.current === 'INTRO') {
-      phaseRef.current = 'COUNTDOWN';
-      setPhase('COUNTDOWN');
+      skipIntroRef.current();
     }
   }, []);
 
@@ -405,6 +480,7 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
     const container = mountRef.current;
     if (!container) return;
 
+    const setupIsMobile = sceneInputsRef.current.isMobileDevice;
     const isSoftGl = detectSoftwareWebGL();
     const audio = new RacingAudioEngine();
     audioRef.current = audio;
@@ -417,15 +493,32 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     const initPreset = GRAPHICS_QUALITY_PRESETS[qualityRef.current];
-    renderer.setPixelRatio(isSoftGl ? 1 : Math.min(window.devicePixelRatio || 1, initPreset.pixelRatioCap));
+    const pixelRatioCap = setupIsMobile
+      ? GAME_FEEL.performance.mobilePixelRatioCap
+      : GAME_FEEL.performance.desktopPixelRatioCap;
+    renderer.setPixelRatio(
+      isSoftGl
+        ? 1
+        : Math.min(window.devicePixelRatio || 1, initPreset.pixelRatioCap, pixelRatioCap)
+    );
     renderer.shadowMap.enabled = !isSoftGl && initPreset.shadows;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setSize(container.clientWidth || 960, container.clientHeight || 540);
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    const initialWidth = Math.max(1, container.clientWidth || 960);
+    const initialHeight = Math.max(1, container.clientHeight || 540);
+    if (container.clientWidth === 0 || container.clientHeight === 0) {
+      console.warn('[SnowDrifterRacing] Canvas container has zero layout size; resizing after layout.');
+    }
+    renderer.setSize(initialWidth, initialHeight);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
-    container.innerHTML = '';
+    container.replaceChildren();
     container.appendChild(renderer.domElement);
+    setDebugInfo((prev) => ({
+      ...prev,
+      stage: 'renderer created',
+      canvasSize: `${renderer.domElement.clientWidth} x ${renderer.domElement.clientHeight}`,
+    }));
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color('#0c1728');
@@ -444,7 +537,7 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
     const sunLight = new THREE.DirectionalLight('#c9ddff', 1.55);
     sunLight.position.set(140, 120, -120);
     sunLight.castShadow = !isSoftGl && initPreset.shadows;
-    sunLight.shadow.mapSize.set(isMobileDevice ? 1024 : 2048, isMobileDevice ? 1024 : 2048);
+    sunLight.shadow.mapSize.set(setupIsMobile ? 512 : 1024, setupIsMobile ? 512 : 1024);
     sunLight.shadow.camera.near = 20;
     sunLight.shadow.camera.far = 420;
     sunLight.shadow.camera.left = -160;
@@ -494,8 +587,10 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
     let tireAccum = 0;
 
     // Wheel spray + fireworks particle pool
-    const spray = buildParticlePool(isMobileDevice ? 220 : 480);
+    const spray = buildParticlePool(setupIsMobile ? 220 : 360);
     scene.add(spray.points);
+    const wheelSpray = buildParticlePool(setupIsMobile ? 180 : 420);
+    scene.add(wheelSpray.points);
 
     // Live track / crowd / snowfall / buggy state
     let currentAssets: RacingAssetBundle | null = null;
@@ -504,10 +599,21 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
     let currentSnow: ReturnType<typeof buildSnowfallLayers> | null = null;
     let racers: RacerState[] = [];
     const buggyRigs = new Map<string, RallyBuggyRig>();
+    const racerOrientations = new Map<string, THREE.Quaternion>();
+    const racerTrackSamples = new Map<string, TrackSample>();
+    const racerPoseSamples = new Map<string, TrackSample>();
+    const racerWheelSamples = new Map<string, TrackSample[]>();
+    const suspensionStates = new Map<
+      string,
+      Array<{ travel: number; velocity: number; groundY: number }>
+    >();
+    const wheelGroundTargets: THREE.Object3D[] = [];
+    let cameraTrackSample: TrackSample | null = null;
     let introTimer = 0;
     let countdownTimer = 3.2;
     let lastBeepStep = 4;
     let raceElapsed = 0;
+    let nitroBufferSeconds = 0;
     let replayTimer = 0;
     let fireworkTimer = 0;
     let coinsCollected = 0;
@@ -517,6 +623,9 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
     let zoneBannerTimer = 0;
     let lastZoneIdx = -1;
     let disposed = false;
+    let introSafetyTimer = 0;
+    let qualityNoticeTimer = 0;
+    const introDuration = 4.8;
 
     const cleanupWorld = () => {
       if (currentTrack) {
@@ -539,6 +648,13 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
         rig.dispose();
       });
       buggyRigs.clear();
+      racerOrientations.clear();
+      racerTrackSamples.clear();
+      racerPoseSamples.clear();
+      racerWheelSamples.clear();
+      suspensionStates.clear();
+      wheelGroundTargets.length = 0;
+      cameraTrackSample = null;
       if (currentAssets) {
         currentAssets.dispose();
         currentAssets = null;
@@ -552,9 +668,51 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
       tireMarks.instanceMatrix.needsUpdate = true;
     };
 
+    const transitionRunPhase = (next: RaceRunPhase) => {
+      const current = runPhaseRef.current;
+      const valid =
+        (current === null && next === RaceRunPhase.Intro) ||
+        (current === RaceRunPhase.Intro && next === RaceRunPhase.Countdown) ||
+        (current === RaceRunPhase.Countdown && next === RaceRunPhase.Racing) ||
+        (current === RaceRunPhase.Racing && next === RaceRunPhase.Finishing) ||
+        (current === RaceRunPhase.Finishing && next === RaceRunPhase.Results);
+      if (!valid) return false;
+
+      runPhaseRef.current = next;
+      const uiPhase: Record<RaceRunPhase, RacePhase> = {
+        [RaceRunPhase.Intro]: 'INTRO',
+        [RaceRunPhase.Countdown]: 'COUNTDOWN',
+        [RaceRunPhase.Racing]: 'RACING',
+        [RaceRunPhase.Finishing]: 'FINISH_REPLAY',
+        [RaceRunPhase.Results]: 'RESULTS',
+      };
+      phaseRef.current = uiPhase[next];
+      setPhase(uiPhase[next]);
+      return true;
+    };
+
+    const transitionToCountdown = () => {
+      if (disposed || runPhaseRef.current !== RaceRunPhase.Intro) return;
+      window.clearTimeout(introSafetyTimer);
+      console.log('[SnowDrifterRacing] intro finished');
+      if (!transitionRunPhase(RaceRunPhase.Countdown)) return;
+      countdownTimer = 3.2;
+      setDebugInfo((prev) => ({ ...prev, stage: 'countdown started' }));
+      console.log('[SnowDrifterRacing] countdown started');
+    };
+    skipIntroRef.current = transitionToCountdown;
+
     const loadAndStart = async (lvl: LevelConfig, chosenTrack: RaceTrackId) => {
       try {
+        runPhaseRef.current = null;
         cleanupWorld();
+        const {
+          activeCharId,
+          activeRoster,
+          isMobileDevice: isMobile,
+          playerName,
+          selectedColorway,
+        } = sceneInputsRef.current;
         const levelNum = lvl.order || 1;
         const isReversed = levelNum >= 4 && levelNum % 2 === 0;
         const isNight = levelNum === 5 || levelNum >= 8 || lvl.kind === 'boss';
@@ -574,6 +732,8 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
           return;
         }
         currentAssets = assets;
+        console.info('[SnowDrifterRacing] assets loaded');
+        setDebugInfo((prev) => ({ ...prev, stage: 'assets loaded' }));
 
         const built = buildRaceTrackWorld(chosenTrack, assets, {
           isReversed,
@@ -581,6 +741,8 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
           quality: qualityRef.current,
         });
         currentTrack = built;
+        wheelGroundTargets.push(built.roadMesh);
+        cameraTrackSample = makeTrackSampleScratch(built.samples[0]);
         scene.add(built.group);
         scene.background = assets.skyMap;
         scene.environment = assets.skyMap;
@@ -595,11 +757,11 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
         rimLight.color.set(built.theme.rimColor);
         rimLight.intensity = built.theme.rimIntensity;
 
-        const maxCrowd = isMobileDevice ? 88 : qualityRef.current === 'high' ? 240 : 150;
+        const maxCrowd = isMobile ? 88 : qualityRef.current === 'high' ? 240 : 150;
         currentCrowd = buildInstancedCrowd(built.crowdAnchors, maxCrowd);
         scene.add(currentCrowd.group);
 
-        const snowScale = built.theme.snowfallRate * (isMobileDevice ? 0.5 : 1.0);
+        const snowScale = built.theme.snowfallRate * (isMobile ? 0.5 : 1.0);
         currentSnow = buildSnowfallLayers(
           Math.round(650 * snowScale),
           Math.round(450 * snowScale),
@@ -635,14 +797,18 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
         racers = gridSpecs.map((spec, idx) => {
           const row = Math.floor(idx / 2);
           const col = idx % 2 === 0 ? -3.4 : 3.4;
-          const sInit = ((built.totalLength - 8 - row * 6.5) % built.totalLength + built.totalLength) % built.totalLength;
+          const sInit =
+            ((built.totalLength - GAME_FEEL.race.gridStartOffset - row * 6.5) %
+              built.totalLength +
+              built.totalLength) %
+            built.totalLength;
           const sp = built.sampleAtS(sInit);
           const rig = buildRallyBuggyRig({
             characterId: spec.characterId,
             colorway: spec.colorway,
             accentHex: spec.accentHex,
             isPlayer: spec.isPlayer,
-            enableVolumetrics: !isMobileDevice && qualityRef.current !== 'low',
+            enableVolumetrics: !isMobile && qualityRef.current !== 'low',
             furMap: assets.furMap,
           });
           scene.add(rig.root);
@@ -674,7 +840,10 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
             onBridge: false,
             inTunnel: false,
             lap: 1,
-            totalProgress: -row * 6.5 - 8,
+            lapsCompleted: 0,
+            nextCheckpointIndex: 0,
+            hasStartedLap: false,
+            totalProgress: sInit - built.totalLength,
             finished: false,
             finishTime: 0,
             place: idx + 1,
@@ -691,8 +860,30 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
             wz,
           };
         });
+        for (const racer of racers) {
+          racerTrackSamples.set(racer.id, makeTrackSampleScratch(built.samples[0]));
+          racerPoseSamples.set(racer.id, makeTrackSampleScratch(built.samples[0]));
+          racerWheelSamples.set(
+            racer.id,
+            Array.from({ length: 4 }, () => makeTrackSampleScratch(built.samples[0]))
+          );
+          racerOrientations.set(
+            racer.id,
+            new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), racer.heading)
+          );
+          suspensionStates.set(
+            racer.id,
+            Array.from({ length: 4 }, () => ({
+              travel: 0,
+              velocity: 0,
+              groundY: racer.wy,
+            }))
+          );
+        }
 
-        introTimer = 5.2;
+        console.info('[SnowDrifterRacing] scene built');
+        setDebugInfo((prev) => ({ ...prev, stage: 'scene built' }));
+        introTimer = introDuration;
         countdownTimer = 3.2;
         lastBeepStep = 4;
         raceElapsed = 0;
@@ -703,11 +894,16 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
         zoneBanner = `${built.theme.name}${isReversed ? ' (Reversed)' : ''}`;
         zoneBannerTimer = 2.8;
 
-        phaseRef.current = 'INTRO';
-        setPhase('INTRO');
+        transitionRunPhase(RaceRunPhase.Intro);
+        console.info('[SnowDrifterRacing] intro started');
+        setDebugInfo((prev) => ({ ...prev, stage: 'intro started' }));
+        introSafetyTimer = window.setTimeout(transitionToCountdown, 6000);
       } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
         console.error('[SnowDrifterRacing] Failed to load track:', err);
+        setDebugInfo((prev) => ({ ...prev, stage: 'loading failed', lastError: message }));
         setLoadingStage('Error loading assets — returning to menu');
+        runPhaseRef.current = null;
         phaseRef.current = 'LEVEL_SELECT';
         setPhase('LEVEL_SELECT');
       }
@@ -718,6 +914,8 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
     };
 
     const finishRaceAndSave = async () => {
+      const { onLevelComplete, onRecordRun } = sceneCallbacksRef.current;
+      const completedTrackId = activeRaceTrackRef.current;
       const player = racers.find((r) => r.isPlayer);
       if (!player) return;
       const sorted = [...racers].sort((a, b) => a.place - b.place);
@@ -764,9 +962,10 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
           collectiblesTotal: 5,
           stars,
           coinsEarned,
-          mapId: trackId,
+          mapId: completedTrackId,
           playerName: player.name,
         });
+        if (disposed) return;
         coinsEarned = res.coinsEarned;
         unlockedNext = res.unlockedNext;
       }
@@ -791,7 +990,7 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
         survivalSeconds: Math.round(raceElapsed),
         mode: 'solo',
         gameMode: 'car_racing',
-        mapId: trackId,
+        mapId: completedTrackId,
         hitsLanded: 0,
         cratesSmashed: 0,
         wellBanks: 0,
@@ -804,59 +1003,199 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
       });
     };
 
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
     let frameId = 0;
+    let hasLoggedFirstFrame = false;
+    let debugFrameCount = 0;
+    let debugLastFpsAt = performance.now();
+    let initialResizeFrame = 0;
     let hudAccum = 0;
+    let physicsAccumulator = 0;
+    let debugFrameTimeTotal = 0;
+    let debugPhysicsTimeTotal = 0;
+    let debugMetricFrames = 0;
+    let lastFrameStartedAt = performance.now();
+    let smoothedThrottle = 0;
+    let smoothedSteer = 0;
     const tmpVec = new THREE.Vector3();
     const tmpLook = new THREE.Vector3();
+    const velocityForward = new THREE.Vector3();
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const surfaceNormal = new THREE.Vector3(0, 1, 0);
+    const surfaceRight = new THREE.Vector3(1, 0, 0);
+    const surfaceForward = new THREE.Vector3(0, 0, 1);
+    const terrainBasis = new THREE.Matrix4();
+    const targetBodyQuaternion = new THREE.Quaternion();
+    const wheelRaycaster = new THREE.Raycaster();
+    const wheelRayOrigin = new THREE.Vector3();
+    const wheelRayDown = new THREE.Vector3(0, -1, 0);
+    const wheelRayHits: THREE.Intersection[] = [];
+    const wheelOffsets: Array<[number, number]> = [
+      [-1.12, 1.18],
+      [1.12, 1.18],
+      [-1.18, -1.16],
+      [1.18, -1.16],
+    ];
     const camPos = new THREE.Vector3(0, 18, 28);
     const camLook = new THREE.Vector3(0, 2, -20);
     const playerWorldPos = new THREE.Vector3();
+    const previousRacerPose = new Map<
+      string,
+      {
+        wx: number;
+        wy: number;
+        wz: number;
+        orientation: THREE.Quaternion;
+      }
+    >();
+    const previousCameraPosition = camera.position.clone();
+    const previousCameraQuaternion = camera.quaternion.clone();
+    const currentCameraPosition = camera.position.clone();
+    const currentCameraQuaternion = camera.quaternion.clone();
+    let previousCameraFov = camera.fov;
+    let currentCameraFov = camera.fov;
+    const standingsScratch: RacerState[] = [];
+    const compareRacerProgress = (a: RacerState, b: RacerState) =>
+      b.totalProgress - a.totalProgress;
 
     const stepResize = () => {
       if (!container || disposed) return;
-      const cw = container.clientWidth || 960;
-      const ch = container.clientHeight || 540;
+      const cw = Math.max(1, container.clientWidth);
+      const ch = Math.max(1, container.clientHeight);
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
       const qP = GRAPHICS_QUALITY_PRESETS[qualityRef.current];
-      renderer.setPixelRatio(isSoftGl ? 1 : Math.min(window.devicePixelRatio || 1, qP.pixelRatioCap));
+      const ratioCap = sceneInputsRef.current.isMobileDevice
+        ? GAME_FEEL.performance.mobilePixelRatioCap
+        : GAME_FEEL.performance.desktopPixelRatioCap;
+      renderer.setPixelRatio(
+        isSoftGl ? 1 : Math.min(window.devicePixelRatio || 1, qP.pixelRatioCap, ratioCap)
+      );
       renderer.setSize(cw, ch, false);
       post?.resize(cw, ch);
     };
     window.addEventListener('resize', stepResize);
     window.addEventListener('orientationchange', stepResize);
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(stepResize) : null;
+    resizeObserver?.observe(container);
+    initialResizeFrame = requestAnimationFrame(stepResize);
 
     const tick = () => {
       if (disposed) return;
       frameId = requestAnimationFrame(tick);
 
-      const rawDt = Math.min(0.05, clock.getDelta());
-      const t = clock.elapsedTime;
+      timer.update();
+      const rawDt = Math.min(
+        GAME_FEEL.simulation.maxFrameDeltaSeconds,
+        timer.getDelta()
+      );
+      const t = timer.getElapsed();
+      debugFrameCount += 1;
+      const debugNow = performance.now();
+      const frameStartedAt = debugNow;
+      const measuredFrameDelta = Math.max(0, frameStartedAt - lastFrameStartedAt) / 1000;
+      debugFrameTimeTotal += measuredFrameDelta * 1000;
+      debugMetricFrames += 1;
+      lastFrameStartedAt = frameStartedAt;
+      if (debugNow - debugLastFpsAt >= 1000) {
+        const debugElapsedMs = Math.max(1, debugNow - debugLastFpsAt);
+        const debugFps = Math.round((debugFrameCount * 1000) / debugElapsedMs);
+        const frameTimeMs =
+          debugMetricFrames > 0 ? debugFrameTimeTotal / debugMetricFrames : 0;
+        const physicsStepMs =
+          debugMetricFrames > 0 ? debugPhysicsTimeTotal / debugMetricFrames : 0;
+        const canvasSize = `${renderer.domElement.clientWidth} x ${renderer.domElement.clientHeight}`;
+        setDebugInfo((prev) => ({
+          ...prev,
+          fps: debugFps,
+          frameTimeMs,
+          physicsStepMs,
+          canvasSize,
+        }));
+        debugFrameCount = 0;
+        debugLastFpsAt = debugNow;
+        debugFrameTimeTotal = 0;
+        debugPhysicsTimeTotal = 0;
+        debugMetricFrames = 0;
+      }
       const isPaused = pausedRef.current;
-      const curPhase = phaseRef.current;
-      const dt = isPaused ? 0 : curPhase === 'FINISH_REPLAY' ? rawDt * 0.42 : rawDt;
-
       const track = currentTrack;
-      if (track) {
+      if (isPaused) {
+        physicsAccumulator = 0;
+      } else {
+        physicsAccumulator = Math.min(
+          physicsAccumulator + rawDt,
+          GAME_FEEL.simulation.fixedStepSeconds * GAME_FEEL.simulation.maxCatchUpSteps
+        );
+      }
+
+      const physicsStartedAt = performance.now();
+      let physicsSteps = 0;
+      let curPhase = phaseRef.current;
+      const fixedStep = GAME_FEEL.simulation.fixedStepSeconds;
+      while (
+        !isPaused &&
+        physicsAccumulator >= fixedStep &&
+        physicsSteps < GAME_FEEL.simulation.maxCatchUpSteps
+      ) {
+        physicsAccumulator -= fixedStep;
+        physicsSteps += 1;
+        curPhase = phaseRef.current;
+        const dt = curPhase === 'FINISH_REPLAY' ? fixedStep * 0.42 : fixedStep;
+        const tuning = racingTuningRef.current;
+        for (const racer of racers) {
+          const orientation = racerOrientations.get(racer.id) ?? new THREE.Quaternion();
+          let previous = previousRacerPose.get(racer.id);
+          if (!previous) {
+            previous = {
+              wx: racer.wx,
+              wy: racer.wy,
+              wz: racer.wz,
+              orientation: orientation.clone(),
+            };
+            previousRacerPose.set(racer.id, previous);
+          } else {
+            previous.wx = racer.wx;
+            previous.wy = racer.wy;
+            previous.wz = racer.wz;
+            previous.orientation.copy(orientation);
+          }
+        }
+        camera.position.copy(currentCameraPosition);
+        camera.quaternion.copy(currentCameraQuaternion);
+        camera.fov = currentCameraFov;
+        previousCameraPosition.copy(currentCameraPosition);
+        previousCameraQuaternion.copy(currentCameraQuaternion);
+        previousCameraFov = currentCameraFov;
+        if (track) {
         track.updateDynamic(t);
 
         const player = racers.find((r) => r.isPlayer);
+        const checkpointS = track.checkpointS;
 
         // Update Gantry countdown signal lights (Red -> Red -> Red -> Green)
         if (curPhase === 'INTRO') {
-          introTimer -= dt;
-          const p = 1 - Math.max(0, introTimer / 5.2);
-          const flySp = track.sampleAtS((0.18 + p * 0.82) * track.totalLength);
-          camPos.copy(flySp.pos).addScaledVector(flySp.right, Math.sin(p * Math.PI * 2) * 26).add(new THREE.Vector3(0, 18 + (1 - p) * 14, 0));
-          const ahead = track.sampleAtS((0.23 + p * 0.78) * track.totalLength);
-          camLook.copy(ahead.pos).add(new THREE.Vector3(0, 2.5, 0));
-          camera.position.lerp(camPos, 0.12);
-          camera.lookAt(camLook);
-          if (introTimer <= 0) {
-            phaseRef.current = 'COUNTDOWN';
-            setPhase('COUNTDOWN');
-            countdownTimer = 3.2;
+          try {
+            introTimer -= dt;
+            const p = 1 - Math.max(0, introTimer / introDuration);
+            const flySp = track.sampleAtS((0.18 + p * 0.82) * track.totalLength);
+            camPos
+              .copy(flySp.pos)
+              .addScaledVector(flySp.right, Math.sin(p * Math.PI * 2) * 26)
+              .add(tmpVec.set(0, 18 + (1 - p) * 14, 0));
+            const ahead = track.sampleAtS((0.23 + p * 0.78) * track.totalLength);
+            camLook.copy(ahead.pos).add(tmpLook.set(0, 2.5, 0));
+            camera.position.lerp(camPos, 1 - Math.exp(-GAME_FEEL.camera.introRate * dt));
+            camera.lookAt(camLook);
+            if (introTimer <= 0) {
+              transitionToCountdown();
+            }
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            console.error('[SnowDrifterRacing] Intro failed; continuing to countdown:', err);
+            setDebugInfo((prev) => ({ ...prev, lastError: message }));
+            transitionToCountdown();
           }
         } else if (curPhase === 'COUNTDOWN') {
           countdownTimer -= dt;
@@ -875,14 +1214,14 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
               mat.color.set('#334155');
             }
           });
-          if (countdownTimer <= 0) {
-            phaseRef.current = 'RACING';
-            setPhase('RACING');
+          if (countdownTimer <= 0 && transitionRunPhase(RaceRunPhase.Racing)) {
+            setDebugInfo((prev) => ({ ...prev, stage: 'race started' }));
+            console.log('[SnowDrifterRacing] race started');
             zoneBanner = 'GO! GO! GO!';
             zoneBannerTimer = 1.4;
           }
         } else if (curPhase === 'RACING' || curPhase === 'FINISH_REPLAY') {
-          if (curPhase === 'RACING') raceElapsed += rawDt;
+          if (curPhase === 'RACING') raceElapsed += dt;
 
           // Player + AI racing physics
           const k = keysRef.current;
@@ -893,21 +1232,40 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
             (k['a'] || k['arrowleft'] ? -1 : 0) +
             (k['d'] || k['arrowright'] ? 1 : 0) +
             touch.steer;
-          const playerSteer = THREE.MathUtils.clamp(rawSteer, -1, 1);
+          const clampedSteer = THREE.MathUtils.clamp(rawSteer, -1, 1);
+          const shapedSteer = Math.sign(clampedSteer) *
+            Math.pow(Math.abs(clampedSteer), GAME_FEEL.input.responsePower);
+          const steerRate =
+            Math.abs(shapedSteer) > Math.abs(smoothedSteer)
+              ? tuning.steeringRate
+              : GAME_FEEL.input.releaseRate;
+          smoothedSteer +=
+            (shapedSteer - smoothedSteer) * (1 - Math.exp(-steerRate * dt));
           const wantDrift = Boolean(k['shift'] || touch.drift);
-          const wantNitro = Boolean(k[' '] || k['__nitro_tap']);
+          const nitroPressed = Boolean(k[' '] || k['__nitro_tap']);
+          if (nitroPressed) nitroBufferSeconds = 0.1;
+          nitroBufferSeconds = Math.max(0, nitroBufferSeconds - dt);
+          const wantNitro = nitroBufferSeconds > 0;
           if (k['__nitro_tap']) k['__nitro_tap'] = false;
 
           // Auto-gas assist on touch devices when user steers without pressing brake
-          if (isMobileDevice && !playerBrake && !touch.gas && Math.abs(touch.steer) > 0.08) {
+          if (sceneInputsRef.current.isMobileDevice && !playerBrake && !touch.gas && Math.abs(touch.steer) > 0.08) {
             playerGas = true;
           }
 
-          const charStats = getCharacterStatMultipliers(activeCharId);
+          const targetThrottle = playerGas ? 1 : playerBrake ? -0.55 : 0;
+          const throttleRate =
+            Math.abs(targetThrottle) > Math.abs(smoothedThrottle)
+              ? tuning.throttlePressRate
+              : tuning.throttleReleaseRate;
+          smoothedThrottle +=
+            (targetThrottle - smoothedThrottle) * (1 - Math.exp(-throttleRate * dt));
+
+          const charStats = getCharacterStatMultipliers(sceneInputsRef.current.activeCharId);
           const playerProgress = player?.totalProgress ?? 0;
 
           for (const r of racers) {
-            const sp = track.sampleAtS(r.s);
+            const sp = track.sampleAtS(r.s, racerTrackSamples.get(r.id));
             r.onIce = sp.isIce;
             r.onBridge = sp.isBridge;
             r.inTunnel = sp.isTunnel;
@@ -917,12 +1275,13 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
             let drift = false;
 
             if (r.isPlayer && curPhase === 'RACING' && !r.finished) {
-              throttle = playerGas ? 1 : playerBrake ? -0.55 : 0;
-              steer = playerSteer;
+              throttle = smoothedThrottle;
+              steer = smoothedSteer;
               drift = wantDrift && r.speed > 20 && Math.abs(steer) > 0.1;
               if (wantNitro && r.nitro >= 22 && r.boostTimer <= 0) {
                 r.nitro = Math.max(0, r.nitro - 35);
                 r.boostTimer = 1.6;
+                nitroBufferSeconds = 0;
                 camShake = Math.max(camShake, 0.42);
                 audio.playBoost();
               }
@@ -945,26 +1304,86 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
             if (r.shieldTimer > 0) r.shieldTimer -= dt;
             if (r.magnetTimer > 0) r.magnetTimer -= dt;
 
+            const offRoad = Math.abs(r.lateral) > sp.halfWidth;
+            const surfaceGrip = offRoad
+              ? tuning.offRoadGrip
+              : r.onIce
+              ? tuning.iceGrip
+              : drift
+              ? tuning.looseSnowGrip
+              : tuning.packedSnowGrip;
+            const surfaceSpeed = offRoad
+              ? tuning.offRoadSpeedMultiplier
+              : r.onIce
+              ? tuning.iceSpeedMultiplier
+              : drift
+              ? tuning.looseSnowSpeedMultiplier
+              : 1;
             const topSpeed =
-              (r.isPlayer ? 66 * charStats.speedMult : 63 * r.aiBaseSkill) *
-              (r.boostTimer > 0 ? 1.38 : 1.0) *
-              (r.drifting ? 0.95 : 1.0);
-            const accel = r.boostTimer > 0 ? 52 : r.onIce ? 20 : 32;
+              tuning.baseTopSpeed *
+              surfaceSpeed *
+              (r.isPlayer ? charStats.speedMult : r.aiBaseSkill) *
+              (r.boostTimer > 0 ? tuning.boostTopSpeedMultiplier : 1);
+            const speedRatio = Math.abs(r.speed) / Math.max(1, topSpeed);
             if (throttle > 0) {
-              r.speed = Math.min(topSpeed, r.speed + accel * throttle * dt);
+              const torqueCurve = Math.max(0.08, 1 - 0.34 * speedRatio * speedRatio);
+              const boostForce = r.boostTimer > 0 ? tuning.boostEngineForceMultiplier : 1;
+              const traction = offRoad ? 0.68 : r.onIce ? 0.84 : 1;
+              const engineAcceleration =
+                (tuning.engineForce * throttle * torqueCurve * boostForce * traction) /
+                tuning.vehicleMassKg;
+              const dragAcceleration =
+                (tuning.aerodynamicDragForce * r.speed * Math.abs(r.speed) +
+                  tuning.rollingResistanceForce * Math.sign(r.speed)) /
+                tuning.vehicleMassKg;
+              r.speed += (engineAcceleration - dragAcceleration) * dt;
             } else if (throttle < 0) {
-              r.speed = Math.max(-18, r.speed + 40 * throttle * dt);
+              if (r.speed > 0) {
+                r.speed = Math.max(
+                  0,
+                  r.speed - (tuning.brakingForce * Math.abs(throttle) * dt) / tuning.vehicleMassKg
+                );
+              } else {
+                r.speed = Math.max(
+                  -18,
+                  r.speed + (tuning.reverseForce * throttle * dt) / tuning.vehicleMassKg
+                );
+              }
             } else {
-              r.speed *= Math.exp(-(r.onIce ? 0.45 : 1.35) * dt);
+              const dragAcceleration =
+                (tuning.aerodynamicDragForce * r.speed * Math.abs(r.speed) +
+                  tuning.rollingResistanceForce * Math.sign(r.speed)) /
+                tuning.vehicleMassKg;
+              r.speed -= dragAcceleration * dt;
+              if (Math.abs(r.speed) < 0.08) r.speed = 0;
             }
 
-            // Arcade drift lateral physics + ice slip
-            r.drifting = drift;
-            const grip = r.onIce ? 2.4 : drift ? 4.2 : 9.2;
-            const turnRate = (drift ? 1.55 : 1.15) * (0.45 + 0.55 * Math.min(1, Math.abs(r.speed) / 40));
-            const desiredLatVel = steer * turnRate * (drift ? 24 : 18);
-            r.latVel = THREE.MathUtils.lerp(r.latVel, desiredLatVel, 1 - Math.exp(-grip * dt));
+            const speedTaper = THREE.MathUtils.clamp(
+              1 - Math.abs(r.speed) / tuning.steeringFadeSpeed,
+              0,
+              1
+            );
+            const steeringAngle =
+              steer *
+              (tuning.minSteerAngle +
+                (tuning.maxSteerAngle - tuning.minSteerAngle) * speedTaper);
+            const desiredLatVel = THREE.MathUtils.clamp(
+              r.speed * Math.tan(steeringAngle) * (drift ? 0.82 : 0.58),
+              -tuning.maxLateralSpeed,
+              tuning.maxLateralSpeed
+            );
+            const lateralGrip = surfaceGrip * (drift ? tuning.driftGripMultiplier : 1);
+            r.latVel = THREE.MathUtils.lerp(
+              r.latVel,
+              desiredLatVel,
+              1 - Math.exp(-lateralGrip * dt)
+            );
+            r.latVel *= Math.exp(-tuning.lateralDrag * dt * (r.onIce ? 0.055 : 0.12));
             r.lateral += r.latVel * dt;
+            const slipAngle = Math.atan2(r.latVel, Math.max(Math.abs(r.speed), 1));
+            r.drifting =
+              (drift && Math.abs(slipAngle) > 0.075) ||
+              Math.abs(slipAngle) > (r.onIce ? 0.13 : 0.24);
 
             // Recharge nitro when drifting smoothly!
             if (r.drifting && r.isPlayer) {
@@ -973,34 +1392,74 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
               r.nitro = Math.min(100, r.nitro + dt * 3.5);
             }
 
-            // Keep buggy inside snow banks with realistic bounce
-            const maxLat = sp.halfWidth - 1.6;
-            if (Math.abs(r.lateral) > maxLat) {
-              r.lateral = Math.sign(r.lateral) * maxLat;
-              r.latVel *= -0.35;
-              r.speed *= 0.88;
+            // Barriers absorb lateral impact while preserving forward sliding speed.
+            const barrierLimit = sp.halfWidth + 1.3;
+            const barrierPenetration = Math.abs(r.lateral) - barrierLimit;
+            if (barrierPenetration > 0) {
+              const side = Math.sign(r.lateral);
+              const outwardSpeed = Math.max(0, side * r.latVel);
+              const response =
+                barrierPenetration * tuning.wallSpring +
+                outwardSpeed * tuning.wallDamping;
+              r.latVel -= side * response * dt;
+              r.speed *= Math.exp(-tuning.wallSpeedLoss * dt);
               if (r.isPlayer) camShake = Math.max(camShake, 0.35);
+            }
+            const safetyLimit = sp.halfWidth + 8;
+            if (Math.abs(r.lateral) > safetyLimit) {
+              r.lateral = Math.sign(r.lateral) * safetyLimit;
+              r.latVel = 0;
             }
 
             // Advance spline distance & detect lap completion
             const prevS = r.s;
             r.s = (r.s + r.speed * dt + track.totalLength) % track.totalLength;
-            if (prevS > track.totalLength * 0.8 && r.s < track.totalLength * 0.2) {
-              r.lap += 1;
-              if (r.lap > totalLaps && !r.finished) {
-                r.finished = true;
-                r.finishTime = raceElapsed;
-                if (r.isPlayer && curPhase === 'RACING') {
-                  phaseRef.current = 'FINISH_REPLAY';
-                  setPhase('FINISH_REPLAY');
-                  replayTimer = 3.8;
-                  void finishRaceAndSave();
+            if (curPhase === 'RACING' && r.speed > 0) {
+              const crossedGate = (gateS: number) =>
+                prevS <= r.s
+                  ? gateS > prevS && gateS <= r.s
+                  : gateS > prevS || gateS <= r.s;
+              for (let checkpointIndex = 0; checkpointIndex < checkpointS.length; checkpointIndex += 1) {
+                if (!crossedGate(checkpointS[checkpointIndex])) continue;
+                r.nextCheckpointIndex =
+                  checkpointIndex === r.nextCheckpointIndex
+                    ? r.nextCheckpointIndex + 1
+                    : 0;
+              }
+
+              if (crossedGate(0)) {
+                if (!r.hasStartedLap) {
+                  r.hasStartedLap = true;
+                  r.nextCheckpointIndex = 0;
+                } else if (r.nextCheckpointIndex === checkpointS.length) {
+                  r.lapsCompleted += 1;
+                  r.lap = Math.min(totalLaps, r.lapsCompleted + 1);
+                  r.nextCheckpointIndex = 0;
+                  if (
+                    r.isPlayer &&
+                    r.lapsCompleted >= totalLaps &&
+                    !r.finished &&
+                    transitionRunPhase(RaceRunPhase.Finishing)
+                  ) {
+                    r.finished = true;
+                    r.finishTime = raceElapsed;
+                    replayTimer = GAME_FEEL.race.finishReplaySeconds;
+                    setHud((currentHud) => ({
+                      ...currentHud,
+                      phase: 'FINISH_REPLAY',
+                      lap: totalLaps,
+                      progressPct: 100,
+                    }));
+                    void finishRaceAndSave();
+                  }
+                } else {
+                  r.nextCheckpointIndex = 0;
                 }
               }
-            } else if (prevS < track.totalLength * 0.2 && r.s > track.totalLength * 0.8 && r.speed < 0) {
-              r.lap = Math.max(1, r.lap - 1);
             }
-            r.totalProgress = (r.lap - 1) * track.totalLength + r.s;
+            r.totalProgress = r.hasStartedLap
+              ? r.lapsCompleted * track.totalLength + r.s
+              : r.s - track.totalLength;
 
             // Boost pads
             for (const bp of track.boostPads) {
@@ -1029,45 +1488,175 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
                   else if (pu.kind === 'shield') r.shieldTimer = 4.5;
                   else if (pu.kind === 'magnet') r.magnetTimer = 6.5;
                   else coinsCollected += 1;
-                  spray.emitBurst(new THREE.Vector3(pu.wx, pu.wy, pu.wz), 16, 12, ['#facc15', '#38bdf8']);
+                  spray.emitBurst(tmpVec.set(pu.wx, pu.wy, pu.wz), 16, 12, ['#facc15', '#38bdf8']);
                 }
               }
             }
 
-            // Visual weight transfer (pitch/roll/drift slip angle/suspension bounce)
-            const spNew = track.sampleAtS(r.s);
+            // Four wheel rays track the road or terrain; suspension travels independently.
+            const spNew = track.sampleAtS(r.s, racerPoseSamples.get(r.id));
             r.wx = spNew.pos.x + spNew.right.x * r.lateral;
-            r.wy = spNew.pos.y + r.yOffset;
             r.wz = spNew.pos.z + spNew.right.z * r.lateral;
             r.heading = Math.atan2(spNew.tangent.x, spNew.tangent.z);
-            r.driftAngle = THREE.MathUtils.lerp(r.driftAngle, drift ? -steer * 0.38 : 0, 1 - Math.exp(-8 * dt));
-            r.pitch = THREE.MathUtils.lerp(r.pitch, r.boostTimer > 0 ? -0.075 : throttle < 0 ? 0.065 : 0, 1 - Math.exp(-7 * dt));
-            r.roll = THREE.MathUtils.lerp(r.roll, steer * -0.095 + spNew.bank, 1 - Math.exp(-8 * dt));
+            r.driftAngle = THREE.MathUtils.lerp(
+              r.driftAngle,
+              THREE.MathUtils.clamp(-slipAngle, -0.48, 0.48),
+              1 - Math.exp(-8 * dt)
+            );
             r.steerInput = THREE.MathUtils.lerp(r.steerInput, steer, 1 - Math.exp(-12 * dt));
-            r.suspensionBounce = Math.sin(t * 22 + r.s * 0.4) * (r.speed / 70) * 0.045;
+            const wheelState = suspensionStates.get(r.id);
+            if (wheelState) {
+              let averageGroundY = 0;
+              const wheelSamples = racerWheelSamples.get(r.id);
+              for (let wheelIndex = 0; wheelIndex < wheelOffsets.length; wheelIndex += 1) {
+                const [wheelX, wheelZ] = wheelOffsets[wheelIndex];
+                if (r.isPlayer) {
+                  wheelRayOrigin.set(
+                    spNew.pos.x +
+                      spNew.right.x * (r.lateral + wheelX) +
+                      spNew.tangent.x * wheelZ,
+                    r.wy + tuning.restLength,
+                    spNew.pos.z +
+                      spNew.right.z * (r.lateral + wheelX) +
+                      spNew.tangent.z * wheelZ
+                  );
+                  wheelRaycaster.set(wheelRayOrigin, wheelRayDown);
+                  wheelRaycaster.far = tuning.restLength + 3;
+                  wheelRayHits.length = 0;
+                  wheelRaycaster.intersectObjects(
+                    wheelGroundTargets,
+                    false,
+                    wheelRayHits
+                  );
+                  wheelState[wheelIndex].groundY =
+                    wheelRayHits.length > 0 ? wheelRayHits[0].point.y : spNew.pos.y;
+                } else {
+                  const wheelSample = track.sampleAtS(
+                    r.s + wheelZ,
+                    wheelSamples?.[wheelIndex]
+                  );
+                  wheelState[wheelIndex].groundY =
+                    wheelSample.pos.y +
+                    (r.lateral + wheelX) * wheelSample.right.y +
+                    wheelSample.up.y * 0.02 -
+                    0.03;
+                }
+                averageGroundY += wheelState[wheelIndex].groundY * 0.25;
+              }
+
+              const frontHeight =
+                (wheelState[0].groundY + wheelState[1].groundY) * 0.5;
+              const rearHeight =
+                (wheelState[2].groundY + wheelState[3].groundY) * 0.5;
+              const leftHeight =
+                (wheelState[0].groundY + wheelState[2].groundY) * 0.5;
+              const rightHeight =
+                (wheelState[1].groundY + wheelState[3].groundY) * 0.5;
+              r.pitch = THREE.MathUtils.damp(
+                r.pitch,
+                r.boostTimer > 0 ? -0.035 : throttle < 0 ? 0.035 : 0,
+                tuning.terrainAlignRate,
+                dt
+              );
+              r.roll = THREE.MathUtils.damp(
+                r.roll,
+                steer * -0.075,
+                tuning.terrainAlignRate,
+                dt
+              );
+
+              const groundDelta = averageGroundY - r.wy;
+              r.wy = averageGroundY + r.yOffset;
+              r.suspensionBounce = THREE.MathUtils.damp(
+                r.suspensionBounce,
+                THREE.MathUtils.clamp(groundDelta * 0.12, -0.22, 0.3),
+                tuning.stiffness / Math.max(1, tuning.damping),
+                dt
+              );
+              if (r.isPlayer && Math.abs(groundDelta / dt) > 4) {
+                camShake = Math.max(camShake, tuning.bumpShake);
+              }
+
+              for (const wheel of wheelState) {
+                const targetTravel = THREE.MathUtils.clamp(
+                  wheel.groundY - averageGroundY,
+                  -tuning.maxTravel,
+                  tuning.maxTravel
+                );
+                const springAcceleration =
+                  (targetTravel - wheel.travel) * tuning.stiffness -
+                  wheel.velocity * tuning.damping;
+                wheel.velocity += springAcceleration * dt;
+                wheel.travel = THREE.MathUtils.clamp(
+                  wheel.travel + wheel.velocity * dt,
+                  -tuning.maxTravel,
+                  tuning.maxTravel
+                );
+              }
+            } else {
+              r.wy = spNew.pos.y + r.yOffset;
+              r.pitch = THREE.MathUtils.damp(r.pitch, spNew.pos.y - sp.pos.y, tuning.terrainAlignRate, dt);
+              r.roll = THREE.MathUtils.damp(r.roll, spNew.bank, tuning.terrainAlignRate, dt);
+            }
+
+            const orientation = racerOrientations.get(r.id);
+            if (orientation && wheelState) {
+              const frontHeight =
+                (wheelState[0].groundY + wheelState[1].groundY) * 0.5;
+              const rearHeight =
+                (wheelState[2].groundY + wheelState[3].groundY) * 0.5;
+              const leftHeight =
+                (wheelState[0].groundY + wheelState[2].groundY) * 0.5;
+              const rightHeight =
+                (wheelState[1].groundY + wheelState[3].groundY) * 0.5;
+              surfaceNormal.set(
+                -(rightHeight - leftHeight) / tuning.trackWidth,
+                1,
+                -(frontHeight - rearHeight) / tuning.wheelBase
+              ).normalize();
+              surfaceForward
+                .set(spNew.tangent.x, 0, spNew.tangent.z)
+                .applyAxisAngle(worldUp, r.driftAngle)
+                .projectOnPlane(surfaceNormal)
+                .normalize();
+              surfaceRight.crossVectors(surfaceNormal, surfaceForward).normalize();
+              terrainBasis.makeBasis(surfaceRight, surfaceNormal, surfaceForward);
+              targetBodyQuaternion.setFromRotationMatrix(terrainBasis);
+              orientation.slerp(
+                targetBodyQuaternion,
+                1 - Math.exp(-tuning.terrainAlignRate * dt)
+              );
+            }
 
             // Wheel snow spray & persistent tire tracks
             if ((r.drifting || r.boostTimer > 0) && r.speed > 18) {
-              const sprayPos = new THREE.Vector3(
+              const sprayScale = THREE.MathUtils.clamp(Math.abs(r.speed) / 48, 0.55, 1.8) *
+                (offRoad ? 0.62 : r.onIce ? 0.78 : 1);
+              const sprayPos = tmpVec.set(
                 r.wx + (Math.random() - 0.5) * 1.6,
                 r.wy + 0.35,
                 r.wz + (Math.random() - 0.5) * 1.6
               );
-              const sprayVel = new THREE.Vector3(
-                -spNew.tangent.x * 6 + (Math.random() - 0.5) * 5,
-                3.5 + Math.random() * 4,
-                -spNew.tangent.z * 6 + (Math.random() - 0.5) * 5
+              const sprayVel = tmpLook.set(
+                -spNew.tangent.x * 6 * sprayScale + (Math.random() - 0.5) * 5,
+                3.5 * sprayScale + Math.random() * 4,
+                -spNew.tangent.z * 6 * sprayScale + (Math.random() - 0.5) * 5
               );
-              spray.emit(sprayPos, sprayVel, r.boostTimer > 0 ? '#7dd3fc' : '#e2e8f0', 0.45);
+              wheelSpray.emit(
+                sprayPos,
+                sprayVel,
+                r.boostTimer > 0 ? '#7dd3fc' : '#e2e8f0',
+                0.45 * sprayScale
+              );
             }
           }
 
           // Tire track decals behind player
           if (player && player.speed > 12) {
-            tireAccum += rawDt;
+            tireAccum += dt;
             if (tireAccum > 0.045) {
               tireAccum = 0;
-              const pSp = track.sampleAtS(player.s);
+              const pSp = track.sampleAtS(player.s, cameraTrackSample ?? undefined);
               for (const side of [-1.05, 1.05]) {
                 tmDummy.position.set(
                   player.wx + pSp.right.x * side,
@@ -1084,11 +1673,13 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
             }
           }
 
-          // Sort live race standings
-          const ordered = [...racers].sort((a, b) => b.totalProgress - a.totalProgress);
-          ordered.forEach((r, idx) => {
-            r.place = idx + 1;
-          });
+          // Sort live race standings without allocating a new array each physics step.
+          standingsScratch.length = 0;
+          for (const racer of racers) standingsScratch.push(racer);
+          standingsScratch.sort(compareRacerProgress);
+          for (let idx = 0; idx < standingsScratch.length; idx += 1) {
+            standingsScratch[idx].place = idx + 1;
+          }
 
           // Zone banner callout as player crosses recognizable sections
           if (player) {
@@ -1105,12 +1696,12 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
           }
 
           if (curPhase === 'FINISH_REPLAY') {
-            replayTimer -= rawDt;
-            fireworkTimer -= rawDt;
+            replayTimer -= dt;
+            fireworkTimer -= dt;
             if (fireworkTimer <= 0 && player) {
               fireworkTimer = 0.45;
               spray.emitBurst(
-                new THREE.Vector3(
+                tmpVec.set(
                   player.wx + (Math.random() - 0.5) * 28,
                   player.wy + 16 + Math.random() * 8,
                   player.wz + (Math.random() - 0.5) * 28
@@ -1121,10 +1712,7 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
                 1.4
               );
             }
-            if (replayTimer <= 0) {
-              phaseRef.current = 'RESULTS';
-              setPhase('RESULTS');
-            }
+            if (replayTimer <= 0) transitionRunPhase(RaceRunPhase.Results);
           }
         }
 
@@ -1132,10 +1720,10 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
         for (const r of racers) {
           const rig = buggyRigs.get(r.id);
           if (!rig) continue;
-          const sp = track.sampleAtS(r.s);
+          const sp = track.sampleAtS(r.s, racerPoseSamples.get(r.id));
           rig.root.position.set(r.wx, r.wy + r.suspensionBounce, r.wz);
-          rig.root.rotation.order = 'YXZ';
-          rig.root.rotation.y = r.heading + r.driftAngle;
+          const orientation = racerOrientations.get(r.id);
+          if (orientation) rig.root.quaternion.copy(orientation);
           rig.bodyGroup.rotation.x = r.pitch;
           rig.bodyGroup.rotation.z = r.roll;
           rig.shieldBubble.visible = r.shieldTimer > 0;
@@ -1151,6 +1739,14 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
           const wheelSpin = r.speed * dt * 1.4;
           rig.wheelPivots[0].rotation.y = -r.steerInput * 0.42;
           rig.wheelPivots[1].rotation.y = -r.steerInput * 0.42;
+          const wheelState = suspensionStates.get(r.id);
+          if (wheelState) {
+            const baseWheelHeights = [0.54, 0.54, 0.6, 0.6];
+            for (let wheelIndex = 0; wheelIndex < wheelState.length; wheelIndex += 1) {
+              rig.wheelPivots[wheelIndex].position.y =
+                baseWheelHeights[wheelIndex] + wheelState[wheelIndex].travel;
+            }
+          }
           rig.wheelMeshes.forEach((wm) => {
             wm.rotation.x += wheelSpin;
           });
@@ -1163,7 +1759,7 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
 
         // Dynamic Chase Camera (FOV ramps up with speed + shake on impacts + cinematic finish replay)
         if (player && curPhase !== 'INTRO') {
-          const pSp = track.sampleAtS(player.s);
+          const pSp = track.sampleAtS(player.s, cameraTrackSample ?? undefined);
           if (curPhase === 'FINISH_REPLAY') {
             camPos.set(
               player.wx + pSp.right.x * 16 + pSp.tangent.x * 10,
@@ -1171,41 +1767,75 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
               player.wz + pSp.right.z * 16 + pSp.tangent.z * 10
             );
             camLook.set(player.wx, player.wy + 1.5, player.wz);
-            camera.position.lerp(camPos, 0.09);
+            camera.position.lerp(camPos, 1 - Math.exp(tuning.replayRate * dt));
             camera.lookAt(camLook);
           } else {
-            const targetFov = THREE.MathUtils.clamp(56 + (player.speed / 85) * 18 + (player.boostTimer > 0 ? 7 : 0), 54, 80);
-            camera.fov = THREE.MathUtils.lerp(camera.fov, targetFov, 1 - Math.exp(-5 * rawDt));
+            const speedNorm = THREE.MathUtils.clamp(
+              Math.abs(player.speed) / Math.max(1, tuning.baseTopSpeed),
+              0,
+              1
+            );
+            const targetFov = THREE.MathUtils.clamp(
+              tuning.fovMin + (tuning.fovMax - tuning.fovMin) * speedNorm,
+              tuning.fovMin,
+              tuning.fovMax
+            );
+            camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, tuning.fovRate, dt);
             camera.updateProjectionMatrix();
 
-            const backDist = 11.2 + (player.boostTimer > 0 ? 1.8 : 0);
+            velocityForward
+              .copy(pSp.tangent)
+              .multiplyScalar(player.speed)
+              .addScaledVector(pSp.right, player.latVel)
+              .setY(0);
+            if (velocityForward.lengthSq() < 0.01) {
+              velocityForward.set(pSp.tangent.x, 0, pSp.tangent.z);
+            }
+            velocityForward.normalize();
+            const backDist =
+              tuning.distance +
+              tuning.highSpeedPullback * speedNorm +
+              (player.boostTimer > 0 ? 0.4 : 0);
             camPos.set(
-              player.wx - pSp.tangent.x * backDist + pSp.right.x * (player.steerInput * 1.4),
-              player.wy + 5.2,
-              player.wz - pSp.tangent.z * backDist + pSp.right.z * (player.steerInput * 1.4)
+              player.wx - velocityForward.x * backDist,
+              player.wy + tuning.height,
+              player.wz - velocityForward.z * backDist
             );
             tmpVec.set(
-              (Math.random() - 0.5) * camShake,
-              (Math.random() - 0.5) * camShake,
+              Math.sin(t * 31) * camShake * (0.25 + speedNorm),
+              Math.sin(t * 23 + 1.7) * camShake * (0.25 + speedNorm),
               0
             );
-            camera.position.lerp(camPos, 1 - Math.exp(-9 * rawDt)).add(tmpVec);
-            tmpLook.set(player.wx + pSp.tangent.x * 14, player.wy + 1.7, player.wz + pSp.tangent.z * 14);
-            camLook.lerp(tmpLook, 1 - Math.exp(-11 * rawDt));
+            camera.position
+              .lerp(camPos, 1 - Math.exp(-tuning.followRate * dt))
+              .add(tmpVec);
+            tmpLook.set(
+              player.wx + velocityForward.x * tuning.lookAhead,
+              player.wy + 1.6,
+              player.wz + velocityForward.z * tuning.lookAhead
+            );
+            camLook.lerp(tmpLook, 1 - Math.exp(-tuning.lookRate * dt));
             camera.lookAt(camLook);
+            camera.rotateZ(-player.steerInput * tuning.cornerRoll);
           }
-          camShake = Math.max(0, camShake - rawDt * 1.6);
+          camShake = Math.max(0, camShake - dt * tuning.shakeRate * 0.12);
         }
 
         // Update crowd cheering + positional crowd roar audio
         const crowdProx = currentCrowd
-          ? currentCrowd.update(t, playerWorldPos, curPhase === 'FINISH_REPLAY' || curPhase === 'RESULTS')
+          ? currentCrowd.update(
+              t,
+              playerWorldPos,
+              curPhase === 'FINISH_REPLAY' || curPhase === 'RESULTS',
+              player?.speed ?? 0
+            )
           : 0;
-        currentSnow?.update(rawDt, playerWorldPos);
-        spray.update(rawDt);
+        currentSnow?.update(dt, playerWorldPos);
+        spray.update(dt);
+        wheelSpray.update(dt);
 
         audio.updateContinuous(
-          player ? Math.min(1, Math.abs(player.speed) / 80) : 0,
+          player ? Math.min(1, Math.abs(player.speed) / racingTuningRef.current.baseTopSpeed) : 0,
           Boolean(player?.drifting),
           crowdProx,
           curPhase === 'RACING' || curPhase === 'COUNTDOWN'
@@ -1213,12 +1843,12 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
 
         // Zone banner decay
         if (zoneBannerTimer > 0) {
-          zoneBannerTimer -= rawDt;
+          zoneBannerTimer -= dt;
           if (zoneBannerTimer <= 0) zoneBanner = null;
         }
 
         // Push minimap & HUD snapshots at ~12Hz
-        hudAccum += rawDt;
+        hudAccum += dt;
         if (hudAccum >= 0.08 && player) {
           hudAccum = 0;
           minimapRef.current = {
@@ -1262,6 +1892,48 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
             isNight: track.isNight,
           });
         }
+        }
+        currentCameraPosition.copy(camera.position);
+        currentCameraQuaternion.copy(camera.quaternion);
+        currentCameraFov = camera.fov;
+      }
+
+      debugPhysicsTimeTotal += performance.now() - physicsStartedAt;
+      curPhase = phaseRef.current;
+      const interpolationAlpha = THREE.MathUtils.clamp(
+        physicsAccumulator / fixedStep,
+        0,
+        1
+      );
+      if (track) {
+        for (const racer of racers) {
+          const pose = previousRacerPose.get(racer.id);
+          const rig = buggyRigs.get(racer.id);
+          if (!pose || !rig) continue;
+          rig.root.position.set(
+            THREE.MathUtils.lerp(pose.wx, racer.wx, interpolationAlpha),
+            THREE.MathUtils.lerp(pose.wy, racer.wy, interpolationAlpha) + racer.suspensionBounce,
+            THREE.MathUtils.lerp(pose.wz, racer.wz, interpolationAlpha)
+          );
+          const orientation = racerOrientations.get(racer.id);
+          if (orientation) {
+            rig.root.quaternion.copy(pose.orientation).slerp(orientation, interpolationAlpha);
+          }
+        }
+        camera.position.lerpVectors(
+          previousCameraPosition,
+          currentCameraPosition,
+          interpolationAlpha
+        );
+        camera.quaternion
+          .copy(previousCameraQuaternion)
+          .slerp(currentCameraQuaternion, interpolationAlpha);
+        camera.fov = THREE.MathUtils.lerp(
+          previousCameraFov,
+          currentCameraFov,
+          interpolationAlpha
+        );
+        camera.updateProjectionMatrix();
       }
 
       // Render with quality-gated Bloom + ACES + Menu Film Grain
@@ -1275,17 +1947,24 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
       } else {
         renderer.render(scene, camera);
       }
+      if (!hasLoggedFirstFrame) {
+        hasLoggedFirstFrame = true;
+        console.log('[SnowDrifterRacing] first frame rendered');
+      }
 
       // Auto-downgrade graphics quality if FPS < 40 for 3.5s
       if (!isSoftGl && curPhase === 'RACING') {
-        const down = fpsMonitor.update(rawDt, qualityRef.current);
+        const down = fpsMonitor.update(measuredFrameDelta, qualityRef.current);
         if (down) {
           qualityRef.current = down;
           updatePrefsRef.current({ graphicsQuality: down });
           const nextP = GRAPHICS_QUALITY_PRESETS[down];
-          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, nextP.pixelRatioCap));
+          renderer.setPixelRatio(
+            Math.min(window.devicePixelRatio || 1, nextP.pixelRatioCap, pixelRatioCap)
+          );
           setQualityNotice(`Graphics adjusted to ${down.toUpperCase()} for smoother framerate`);
-          window.setTimeout(() => setQualityNotice(null), 3200);
+          window.clearTimeout(qualityNoticeTimer);
+          qualityNoticeTimer = window.setTimeout(() => setQualityNotice(null), 3200);
         }
       }
     };
@@ -1294,18 +1973,27 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
 
     return () => {
       disposed = true;
+      window.clearTimeout(introSafetyTimer);
+      window.clearTimeout(qualityNoticeTimer);
+      skipIntroRef.current = () => {};
       cancelAnimationFrame(frameId);
+      cancelAnimationFrame(initialResizeFrame);
+      resizeObserver?.disconnect();
       window.removeEventListener('resize', stepResize);
       window.removeEventListener('orientationchange', stepResize);
       cleanupWorld();
+      scene.clear();
       tireMarkGeo.dispose();
       tireMarkMat.dispose();
       spray.dispose();
+      wheelSpray.dispose();
       post?.dispose();
       audio.dispose();
+      timer.dispose();
       renderer.dispose();
+      renderer.domElement.remove();
     };
-  }, [activeCharId, activeRoster, drawMinimap, isMobileDevice, onLevelComplete, onRecordRun, playerName, selectedColorway, trackId]);
+  }, [drawMinimap]);
 
   const activeTrackMeta = useMemo(
     () => TRACK_OPTIONS.find((t) => t.id === trackId) || TRACK_OPTIONS[0],
@@ -1314,6 +2002,14 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
 
   const isMobileInGame =
     isMobileDevice && (phase === 'INTRO' || phase === 'COUNTDOWN' || phase === 'RACING' || phase === 'FINISH_REPLAY');
+  const speedLineOpacity =
+    phase === 'RACING'
+      ? THREE.MathUtils.clamp(
+          (hud.speedKmh - GAME_FEEL.visuals.speedLinesStartKmh) / 160,
+          0,
+          1
+        ) * GAME_FEEL.visuals.speedLinesMaxOpacity
+      : 0;
 
   return (
     <div
@@ -1324,6 +2020,51 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
     >
       {/* Live 3D WebGL Viewport */}
       <div ref={mountRef} className="h-full w-full" />
+      <GameDebugOverlay enabled={debugEnabled} info={debugInfo} />
+      {speedLineOpacity > 0 && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-10"
+          style={{
+            opacity: speedLineOpacity,
+            backgroundImage:
+              'radial-gradient(ellipse at center, transparent 35%, rgba(2,6,23,0.42) 100%), repeating-conic-gradient(from 0deg at 50% 50%, rgba(226,232,240,0.22) 0deg 0.45deg, transparent 0.45deg 9deg)',
+            maskImage: 'radial-gradient(circle, transparent 0 38%, black 72%)',
+            WebkitMaskImage: 'radial-gradient(circle, transparent 0 38%, black 72%)',
+          }}
+        />
+      )}
+      {debugEnabled && (phase === 'RACING' || phase === 'COUNTDOWN') && (
+        <div className="absolute left-3 top-32 z-30 max-h-[58%] w-60 overflow-y-auto rounded-xl border border-cyan-400/40 bg-slate-950/95 p-3 text-white shadow-2xl">
+          <div className="mb-2 font-mono text-[11px] font-bold uppercase tracking-wider text-cyan-200">
+            Live Handling Tuning
+          </div>
+          <div className="space-y-2.5">
+            {RACING_TUNING_SLIDERS.map((slider) => (
+              <label key={slider.key} className="block">
+                <span className="mb-1 flex justify-between gap-2 font-mono text-[10px] text-slate-300">
+                  <span>{slider.label}</span>
+                  <span>{racingTuning[slider.key].toFixed(2)}</span>
+                </span>
+                <input
+                  type="range"
+                  min={slider.min}
+                  max={slider.max}
+                  step={slider.step}
+                  value={racingTuning[slider.key]}
+                  onChange={(event) =>
+                    setRacingTuning((previous) => ({
+                      ...previous,
+                      [slider.key]: Number(event.currentTarget.value),
+                    }))
+                  }
+                  className="h-4 w-full accent-cyan-400"
+                />
+              </label>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* LEVEL SELECT + TRACK PICKER */}
       {phase === 'LEVEL_SELECT' && (
@@ -1784,6 +2525,9 @@ export const SnowDrifterRacing3D: React.FC<SnowDrifterRacing3DProps> = ({
         onToggleMute={() => setMuted((m) => !m)}
         isFullscreen={isFullscreen}
         onToggleFullscreen={toggleFullscreen}
+        debugEnabled={debugEnabled}
+        debugInfo={debugInfo}
+        onToggleDebug={() => setDebugEnabled((enabled) => !enabled)}
       />
     </div>
   );

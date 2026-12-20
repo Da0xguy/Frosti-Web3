@@ -11,6 +11,14 @@ export type RacePhase =
   | 'FINISH_REPLAY'
   | 'RESULTS';
 
+export enum RaceRunPhase {
+  Intro = 'intro',
+  Countdown = 'countdown',
+  Racing = 'racing',
+  Finishing = 'finishing',
+  Results = 'results',
+}
+
 export interface RaceTrackTheme {
   id: RaceTrackId;
   name: string;
@@ -70,6 +78,9 @@ export interface RacerState {
   onBridge: boolean;
   inTunnel: boolean;
   lap: number;
+  lapsCompleted: number;
+  nextCheckpointIndex: number;
+  hasStartedLap: boolean;
   totalProgress: number; // lap * totalLength + s
   finished: boolean;
   finishTime: number;

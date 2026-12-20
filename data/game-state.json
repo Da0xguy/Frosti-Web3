@@ -22,12 +22,15 @@
       "equipped": {
         "hat": "hat_goggles",
         "scarf": "scarf_lofi",
+        "outfit": "outfit_hoodie",
         "trail": "trail_powder"
       },
       "unlockedCosmetics": [
         "hat_goggles",
         "scarf_lofi",
-        "trail_powder"
+        "trail_powder",
+        "outfit_none",
+        "outfit_hoodie"
       ],
       "recentPtbs": [
         {
@@ -38,10 +41,77 @@
           "timestamp": "2026-11-18T09:49:11.332Z",
           "objectId": "0x76c7175be0ef2f71f9370381f50c873feec1bbf4cd132258d285c8c24ecc2a2a"
         }
-      ]
+      ],
+      "characterId": "lofi_yeti",
+      "recentRuns": [],
+      "blockchain": {
+        "network": "sui:testnet",
+        "stateRootHash": "0x1a97724326825dbec1278d93686e3bd61be7c47ef9e453c4d4211e9ff3b24ff7",
+        "onChainVerified": false
+      }
     }
   },
   "leaderboard": [
+    {
+      "id": "run_0bb0fa48",
+      "playerName": "Arctic Guest",
+      "yetiName": "Guest Hero",
+      "yetiStage": "Frost Cub",
+      "score": 5655,
+      "wellDrops": 2,
+      "frostGems": 4,
+      "survivalSeconds": 22,
+      "mode": "solo",
+      "gameMode": "car_racing",
+      "mapId": "glacier_well",
+      "txDigest": "0xf695b9ff5b28a4c1b5f93914dcf813a5f3342e020bd07ed12b92801320a8e8ff",
+      "timestamp": "2026-12-20T01:03:08.402Z"
+    },
+    {
+      "id": "run_4fb4a23a",
+      "playerName": "Arctic Guest",
+      "yetiName": "Guest Hero",
+      "yetiStage": "Frost Cub",
+      "score": 2487,
+      "wellDrops": 2,
+      "frostGems": 1,
+      "survivalSeconds": 25,
+      "mode": "solo",
+      "gameMode": "car_racing",
+      "mapId": "glacier_well",
+      "txDigest": "0x6d149cf22576760e0b76708178923a463ad6e83b7d5e5dd7d0ba1a15b173954e",
+      "timestamp": "2026-12-20T01:41:01.947Z"
+    },
+    {
+      "id": "run_9d7ae6c0",
+      "playerName": "Arctic Guest",
+      "yetiName": "Guest Hero",
+      "yetiStage": "Frost Cub",
+      "score": 1943,
+      "wellDrops": 2,
+      "frostGems": 1,
+      "survivalSeconds": 55,
+      "mode": "solo",
+      "gameMode": "car_racing",
+      "mapId": "glacier_well",
+      "txDigest": "0x14285864fa20518967948ed9308885a5804c692fd6350caf0255a4f21f21ce3b",
+      "timestamp": "2026-12-20T01:35:40.443Z"
+    },
+    {
+      "id": "run_58bb888b",
+      "playerName": "Arctic Guest",
+      "yetiName": "Guest Hero",
+      "yetiStage": "Frost Cub",
+      "score": 1633,
+      "wellDrops": 2,
+      "frostGems": 1,
+      "survivalSeconds": 65,
+      "mode": "solo",
+      "gameMode": "car_racing",
+      "mapId": "glacier_well",
+      "txDigest": "0x3dc9fdf7d2336f27ac76af97899737acc56064199a2070b4fb43fc79bd745ae3",
+      "timestamp": "2026-12-20T01:01:45.434Z"
+    },
     {
       "id": "run_seed_1",
       "playerName": "MysticetiKai",
@@ -83,7 +153,7 @@
     }
   ],
   "wellImpact": {
-    "totalDropsCollected": 2744,
+    "totalDropsCollected": 2752,
     "dropsPerWellMilestone": 1000,
     "wellsFunded": 2,
     "activeContributors": 149

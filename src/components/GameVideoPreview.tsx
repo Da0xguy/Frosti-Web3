@@ -156,7 +156,7 @@ class Shared3DPreviewManager {
       r.toneMappingExposure = 1.14;
       r.setSize(480, 270, false);
       r.shadowMap.enabled = !this.isSoftwareGl;
-      r.shadowMap.type = THREE.PCFSoftShadowMap;
+      r.shadowMap.type = THREE.PCFShadowMap;
 
       const pmrem = new THREE.PMREMGenerator(r);
       this.envTex = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;

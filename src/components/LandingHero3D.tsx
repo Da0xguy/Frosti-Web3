@@ -471,7 +471,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
     renderer.toneMappingExposure = 1.16;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setSize(container.clientWidth || 1280, container.clientHeight || 720);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -660,7 +660,8 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
 
     let frameId = 0;
     let disposed = false;
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as Partial<WebGL2RenderingContext> | null;
@@ -691,8 +692,9 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
 
     const tick = () => {
       if (disposed) return;
-      const dt = Math.min(0.05, clock.getDelta());
-      const t = clock.elapsedTime;
+      timer.update();
+      const dt = Math.min(0.05, timer.getDelta());
+      const t = timer.getElapsed();
 
       env.update(t, dt, 12.4, true);
 
@@ -844,6 +846,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       envTex.dispose();
+      timer.dispose();
       renderer.dispose();
     };
   }, [yeti?.characterId, yeti?.colorway, yeti?.customColors, yeti?.equipped.hat, yeti?.equipped.scarf, yeti?.equipped.outfit]);

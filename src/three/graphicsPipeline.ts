@@ -6,6 +6,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { GraphicsQualityLevel } from '../types';
+import { GAME_FEEL } from './gameFeel';
 
 export const GRAPHICS_QUALITY_PRESETS: Record<
   GraphicsQualityLevel,
@@ -174,7 +175,7 @@ export function createPostPipeline(
 }
 
 /**
- * Monitors rolling frame delta and signals auto-downgrade when FPS stays below 40
+ * Monitors rolling frame delta and signals auto-downgrade when frames exceed 25 ms
  * for more than ~3.5 consecutive seconds.
  */
 export class FpsQualityMonitor {
@@ -189,8 +190,7 @@ export class FpsQualityMonitor {
     if (current === 'low') return null;
     // Ignore huge pause / tab-switch spikes
     if (dt > 0.25 || dt <= 0) return null;
-    const fps = 1 / dt;
-    if (fps < 40) {
+    if (dt > GAME_FEEL.performance.autoDowngradeFrameMs / 1000) {
       this.slowAccum += dt;
       if (this.slowAccum >= 3.5) {
         this.slowAccum = 0;

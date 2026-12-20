@@ -783,7 +783,7 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
     renderer.toneMappingExposure = 1.15;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, (container.clientWidth || 600) < 640 ? 1.75 : 2));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.setSize(container.clientWidth || 600, container.clientHeight || 400, false);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
@@ -947,7 +947,8 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
     window.addEventListener('resize', scheduleResize);
 
     let frameId = 0;
-    const clock = new THREE.Clock();
+    const timer = new THREE.Timer();
+    timer.connect(document);
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as Partial<WebGL2RenderingContext> | null;
@@ -978,8 +979,9 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
 
     const tick = () => {
       if (disposed) return;
-      const dt = Math.min(0.05, clock.getDelta());
-      const t = clock.elapsedTime;
+      timer.update();
+      const dt = Math.min(0.05, timer.getDelta());
+      const t = timer.getElapsed();
 
       heroStage.rotation.y = Math.sin(t * 0.52) * 0.55 + t * 0.32;
 
@@ -1021,6 +1023,7 @@ export const NpcShowcaseStage: React.FC<NpcShowcaseStageProps> = ({
       window.removeEventListener('resize', scheduleResize);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       envTex.dispose();
+      timer.dispose();
       renderer.dispose();
     };
   }, [is2D, npcId, colorway, customColors, hatId, scarfId, outfitId]);

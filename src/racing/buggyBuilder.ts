@@ -55,6 +55,22 @@ function makeWheel(radius: number, width: number, tireMat: THREE.Material, rimMa
   return g;
 }
 
+function makeHeadlightGlowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Unable to create the headlight glow texture.');
+  const gradient = context.createRadialGradient(32, 32, 1, 32, 32, 32);
+  gradient.addColorStop(0, 'rgba(255,248,225,0.8)');
+  gradient.addColorStop(0.18, 'rgba(255,241,200,0.42)');
+  gradient.addColorStop(0.55, 'rgba(255,241,200,0.12)');
+  gradient.addColorStop(1, 'rgba(255,241,200,0)');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 64, 64);
+  return new THREE.CanvasTexture(canvas);
+}
+
 /**
  * Builds a detailed multi-part arctic rally buggy with suspension struts,
  * roll cage, lightbar, volumetric headlight cones, spinning/steering knobby
@@ -233,15 +249,25 @@ export function buildRallyBuggyRig(options: {
   lightbarGlow.position.set(0, 2.12, 0.43);
   bodyGroup.add(lightbarGlow);
 
-  // Headlights + volumetric additive cones
+  // Headlights use real spot illumination with a very faint additive beam.
   const headlightCones: THREE.Mesh[] = [];
+  const headlightTexture = makeHeadlightGlowTexture();
   const coneMat = new THREE.MeshBasicMaterial({
+    map: headlightTexture,
     color: '#fff3d6',
     transparent: true,
-    opacity: options.isPlayer ? 0.16 : 0.08,
+    opacity: options.isPlayer ? 0.055 : 0.025,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
+  });
+  const glowMat = new THREE.SpriteMaterial({
+    map: headlightTexture,
+    color: '#fff3d6',
+    transparent: true,
+    opacity: options.isPlayer ? 0.7 : 0.38,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
   });
   for (const side of [-1, 1]) {
     const lamp = new THREE.Mesh(
@@ -252,10 +278,33 @@ export function buildRallyBuggyRig(options: {
     lamp.position.set(side * 0.58, 0.92, 1.78);
     bodyGroup.add(lamp);
 
-    if (options.enableVolumetrics) {
+    if (options.isPlayer) {
+      const target = new THREE.Object3D();
+      target.position.set(side * 0.58, 0.42, 22);
+      bodyGroup.add(target);
+      const spot = new THREE.SpotLight(
+        '#fff3d6',
+        2.4,
+        42,
+        Math.PI / 7,
+        0.55,
+        1.2
+      );
+      spot.position.copy(lamp.position);
+      spot.target = target;
+      spot.castShadow = false;
+      bodyGroup.add(spot);
+    }
+
+    const glow = new THREE.Sprite(glowMat);
+    glow.position.copy(lamp.position);
+    glow.scale.set(0.7, 0.7, 1);
+    bodyGroup.add(glow);
+
+    if (options.enableVolumetrics && options.isPlayer) {
       const cone = new THREE.Mesh(new THREE.ConeGeometry(2.8, 12.5, 14, 1, true), coneMat);
-      cone.rotation.x = -Math.PI / 2 - 0.1;
-      cone.position.set(side * 0.58, 0.42, 7.9);
+      cone.rotation.x = -Math.PI / 2 - 0.06;
+      cone.position.set(side * 0.58, 0.48, 7.9);
       bodyGroup.add(cone);
       headlightCones.push(cone);
     }
@@ -357,6 +406,7 @@ export function buildRallyBuggyRig(options: {
         if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
         else if (mat) mat.dispose();
       });
+      headlightTexture.dispose();
     },
   };
 }

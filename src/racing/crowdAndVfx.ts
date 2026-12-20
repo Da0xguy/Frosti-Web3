@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GAME_FEEL } from '../three/gameFeel';
 
 export interface CrowdAnchor {
   position: THREE.Vector3;
@@ -13,7 +14,7 @@ export interface CrowdSystem {
   group: THREE.Group;
   count: number;
   fireClusters: THREE.Vector3[];
-  update: (time: number, playerPos: THREE.Vector3, celebrateAll: boolean) => number; // returns crowd proximity 0..1
+  update: (time: number, playerPos: THREE.Vector3, celebrateAll: boolean, playerSpeed?: number) => number; // returns crowd proximity 0..1
   dispose: () => void;
 }
 
@@ -109,14 +110,16 @@ export function buildInstancedCrowd(
     group,
     count,
     fireClusters,
-    update(time: number, playerPos: THREE.Vector3, celebrateAll: boolean) {
+    update(time: number, playerPos: THREE.Vector3, celebrateAll: boolean, playerSpeed = 0) {
       let nearestDist = 999;
       for (let i = 0; i < count; i++) {
         const a = used[i];
         const dist = a.position.distanceTo(playerPos);
         if (dist < nearestDist) nearestDist = dist;
 
-        const excited = celebrateAll || dist < 44;
+        const excited =
+          celebrateAll ||
+          (dist < GAME_FEEL.visuals.crowdReactDistance && Math.abs(playerSpeed) > 12);
         const t = time * (excited ? 7.8 : 2.6) + a.phase;
         // Turn head/body smoothly toward player as they pass
         const playerYaw = Math.atan2(playerPos.x - a.position.x, playerPos.z - a.position.z);
@@ -129,7 +132,7 @@ export function buildInstancedCrowd(
 
         dummy.position.set(a.position.x, a.position.y + 0.68 + bounce, a.position.z);
         dummy.rotation.set(0, yaw, 0);
-        dummy.scale.set(1, 1, 1);
+        dummy.scale.setScalar(GAME_FEEL.visuals.crowdScale);
         dummy.updateMatrix();
         torsos.setMatrixAt(i, dummy.matrix);
 
@@ -206,6 +209,69 @@ export function buildInstancedCrowd(
   };
 }
 
+function makeRadialSpriteTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 32;
+  canvas.height = 32;
+  const context = canvas.getContext('2d');
+  if (!context) throw new Error('Unable to create the snow particle sprite texture.');
+  const gradient = context.createRadialGradient(16, 16, 0, 16, 16, 16);
+  gradient.addColorStop(0, 'rgba(255,255,255,1)');
+  gradient.addColorStop(0.38, 'rgba(255,255,255,0.82)');
+  gradient.addColorStop(0.72, 'rgba(255,255,255,0.22)');
+  gradient.addColorStop(1, 'rgba(255,255,255,0)');
+  context.fillStyle = gradient;
+  context.fillRect(0, 0, 32, 32);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  return texture;
+}
+
+function makeSoftPointMaterial(
+  texture: THREE.Texture,
+  size: number,
+  opacity: number
+): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSprite: { value: texture },
+      uSize: { value: size },
+      uOpacity: { value: opacity },
+      uViewportHeight: { value: Math.max(1, window.innerHeight) },
+    },
+    vertexShader: `
+      attribute float aSize;
+      attribute float aAlpha;
+      attribute vec3 aColor;
+      uniform float uSize;
+      uniform float uViewportHeight;
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = clamp(uSize * aSize * (uViewportHeight / max(1.0, -mvPosition.z)), 1.0, 28.0);
+        gl_Position = projectionMatrix * mvPosition;
+        vColor = aColor;
+        vAlpha = aAlpha;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uSprite;
+      uniform float uOpacity;
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        vec4 sprite = texture2D(uSprite, gl_PointCoord);
+        gl_FragColor = vec4(vColor, sprite.a * vAlpha * uOpacity);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    toneMapped: false,
+  });
+}
+
 /**
  * Dual-layer snowfall system (near fast streaks + far moody drifting flakes).
  */
@@ -220,23 +286,29 @@ export function buildSnowfallLayers(
   dispose: () => void;
 } {
   const group = new THREE.Group();
+  const spriteTexture = makeRadialSpriteTexture();
 
   const makeLayer = (count: number, span: number, height: number, size: number, opacity: number) => {
     const pos = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const alpha = new Float32Array(count);
+    const colors = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       pos[i * 3] = (Math.random() - 0.5) * span;
       pos[i * 3 + 1] = Math.random() * height;
       pos[i * 3 + 2] = (Math.random() - 0.5) * span;
+      sizes[i] = 0.55 + Math.random() * 1.15;
+      alpha[i] = 0.62 + Math.random() * 0.38;
+      colors[i * 3] = 0.88;
+      colors[i * 3 + 1] = 0.94;
+      colors[i * 3 + 2] = 1;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({
-      color: '#e0f2fe',
-      size,
-      transparent: true,
-      opacity,
-      depthWrite: false,
-    });
+    geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+    geo.setAttribute('aAlpha', new THREE.BufferAttribute(alpha, 1));
+    geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+    const mat = makeSoftPointMaterial(spriteTexture, size, opacity);
     const pts = new THREE.Points(geo, mat);
     pts.frustumCulled = false;
     return { pts, geo, mat, span, height };
@@ -276,6 +348,7 @@ export function buildSnowfallLayers(
       near.mat.dispose();
       far.geo.dispose();
       far.mat.dispose();
+      spriteTexture.dispose();
     },
   };
 }
@@ -292,6 +365,8 @@ export function buildParticlePool(maxCount: number): {
 } {
   const positions = new Float32Array(maxCount * 3);
   const colors = new Float32Array(maxCount * 3);
+  const sizes = new Float32Array(maxCount);
+  const alphas = new Float32Array(maxCount);
   const vels = new Float32Array(maxCount * 3);
   const lifes = new Float32Array(maxCount);
   const maxLifes = new Float32Array(maxCount);
@@ -299,14 +374,11 @@ export function buildParticlePool(maxCount: number): {
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-  const mat = new THREE.PointsMaterial({
-    size: 0.52,
-    vertexColors: true,
-    transparent: true,
-    opacity: 0.9,
-    depthWrite: false,
-  });
+  geo.setAttribute('aColor', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
+  geo.setAttribute('aAlpha', new THREE.BufferAttribute(alphas, 1));
+  const spriteTexture = makeRadialSpriteTexture();
+  const mat = makeSoftPointMaterial(spriteTexture, 0.22, 0.92);
   const points = new THREE.Points(geo, mat);
   points.frustumCulled = false;
   let cursor = 0;
@@ -325,6 +397,8 @@ export function buildParticlePool(maxCount: number): {
     colors[i * 3] = tmpCol.r;
     colors[i * 3 + 1] = tmpCol.g;
     colors[i * 3 + 2] = tmpCol.b;
+    sizes[i] = 0.55 + Math.random() * 1.25;
+    alphas[i] = 1;
     lifes[i] = life;
     maxLifes[i] = life;
   };
@@ -353,8 +427,10 @@ export function buildParticlePool(maxCount: number): {
         lifes[i] -= dt;
         if (lifes[i] <= 0) {
           positions[i * 3 + 1] = -9999;
+          alphas[i] = 0;
           continue;
         }
+        alphas[i] = lifes[i] / maxLifes[i];
         vels[i * 3 + 1] -= 9.8 * dt;
         positions[i * 3] += vels[i * 3] * dt;
         positions[i * 3 + 1] += vels[i * 3 + 1] * dt;
@@ -362,12 +438,15 @@ export function buildParticlePool(maxCount: number): {
       }
       if (dirty) {
         geo.attributes.position.needsUpdate = true;
-        geo.attributes.color.needsUpdate = true;
+        geo.attributes.aColor.needsUpdate = true;
+        geo.attributes.aSize.needsUpdate = true;
+        geo.attributes.aAlpha.needsUpdate = true;
       }
     },
     dispose() {
       geo.dispose();
       mat.dispose();
+      spriteTexture.dispose();
     },
   };
 }
@@ -383,6 +462,8 @@ export class RacingAudioEngine {
   private engineGain: GainNode | null = null;
   private crowdGain: GainNode | null = null;
   private driftGain: GainNode | null = null;
+  private windGain: GainNode | null = null;
+  private windFilter: BiquadFilterNode | null = null;
   private muted = false;
 
   unlock() {
@@ -444,6 +525,19 @@ export class RacingAudioEngine {
       driftFilter.connect(this.driftGain);
       this.driftGain.connect(this.masterGain);
       driftSrc.start();
+
+      const windSrc = this.ctx.createBufferSource();
+      windSrc.buffer = noiseBuf;
+      windSrc.loop = true;
+      this.windFilter = this.ctx.createBiquadFilter();
+      this.windFilter.type = 'lowpass';
+      this.windFilter.frequency.value = GAME_FEEL.audio.windCutoffMinHz;
+      this.windGain = this.ctx.createGain();
+      this.windGain.gain.value = 0;
+      windSrc.connect(this.windFilter);
+      this.windFilter.connect(this.windGain);
+      this.windGain.connect(this.masterGain);
+      windSrc.start();
     } catch {
       // Ignore blocked audio contexts cleanly
     }
@@ -457,12 +551,31 @@ export class RacingAudioEngine {
   }
 
   updateContinuous(speedNorm: number, drifting: boolean, crowdProximity: number, active: boolean) {
-    if (!this.ctx || !this.engineGain || !this.engineOsc || !this.crowdGain || !this.driftGain) return;
+    if (
+      !this.ctx ||
+      !this.engineGain ||
+      !this.engineOsc ||
+      !this.crowdGain ||
+      !this.driftGain ||
+      !this.windGain ||
+      !this.windFilter
+    ) return;
     const now = this.ctx.currentTime;
     this.engineOsc.frequency.setTargetAtTime(58 + speedNorm * 135, now, 0.06);
     this.engineGain.gain.setTargetAtTime(active ? 0.075 + speedNorm * 0.08 : 0, now, 0.08);
     this.crowdGain.gain.setTargetAtTime(active ? crowdProximity * 0.24 : 0, now, 0.14);
     this.driftGain.gain.setTargetAtTime(active && drifting ? 0.14 : 0, now, 0.06);
+    this.windFilter.frequency.setTargetAtTime(
+      GAME_FEEL.audio.windCutoffMinHz +
+        speedNorm * (GAME_FEEL.audio.windCutoffMaxHz - GAME_FEEL.audio.windCutoffMinHz),
+      now,
+      0.1
+    );
+    this.windGain.gain.setTargetAtTime(
+      active ? speedNorm * GAME_FEEL.audio.windMaxGain : 0,
+      now,
+      0.12
+    );
   }
 
   playCountdownBeep(go: boolean) {

@@ -42,10 +42,12 @@ import {
   X,
 } from 'lucide-react';
 import {
+  GameDebugOverlay,
   MobileRotateOverlay,
   MobileTogglesDrawer,
   requestLandscapeOrientation,
   useMobileViewportPrefs,
+  type GameDebugInfo,
 } from './MobilePlayGate';
 import type {
   ArenaTaskProgress,
@@ -73,6 +75,7 @@ import {
   getProceduralIceNormalMap,
   type PostPipeline,
 } from '../three/graphicsPipeline';
+import { GAME_FEEL } from '../three/gameFeel';
 import { soundEngine } from '../lib/sound';
 import { COSMETICS_CATALOG } from '../data/moveContracts';
 import {
@@ -574,6 +577,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const onLevelCompleteRef = useRef(onLevelComplete);
+  onLevelCompleteRef.current = onLevelComplete;
 
   const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
   const [launcherStep, setLauncherStep] = useState<LauncherStep>('choose_game');
@@ -611,6 +616,15 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     updatePrefs: updateMobilePrefs,
   } = useMobileViewportPrefs();
   const [togglesOpen, setTogglesOpen] = useState(false);
+  const [debugEnabled, setDebugEnabled] = useState(false);
+  const [debugInfo, setDebugInfo] = useState<GameDebugInfo>({
+    stage: 'creating renderer',
+    fps: 0,
+    frameTimeMs: 0,
+    physicsStepMs: 0,
+    canvasSize: '0 x 0',
+    lastError: null,
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [colorPopoverOpen, setColorPopoverOpen] = useState(false);
   const [padKnob, setPadKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -724,6 +738,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   const graphicsQualityRef = useRef<GraphicsQualityLevel>(mobilePrefs.graphicsQuality);
   graphicsQualityRef.current = mobilePrefs.graphicsQuality;
   const specialCdUntilRef = useRef<number>(0);
+  const dashBufferUntilRef = useRef<number>(0);
+  const specialBufferUntilRef = useRef<number>(0);
+  const throwBufferRef = useRef<{
+    expiresAt: number;
+    aimX?: number;
+    aimY?: number;
+  } | null>(null);
   const shellReflectUntilRef = useRef<number>(0);
   const decoyClonesRef = useRef<Array<{ x: number; y: number; expiresAt: number }>>([]);
   const laserBeamsRef = useRef<Array<{ points: Array<{ x: number; y: number }>; expiresAt: number }>>([]);
@@ -2085,8 +2106,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           setGameState('LEVEL_COMPLETE');
           gameStateRef.current = 'LEVEL_COMPLETE';
           soundEngine.playRoundEnd(true);
-          if (onLevelComplete) {
-            void onLevelComplete({
+          if (onLevelCompleteRef.current) {
+            void onLevelCompleteRef.current({
               game: gameKey,
               level: lvl.id,
               cleared: true,
@@ -2262,7 +2283,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         defeated
       );
     },
-    [onLevelComplete]
+    []
   );
 
   const triggerDashOrSpecial = useCallback(() => {
@@ -2273,6 +2294,12 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       const pk = s.karts.find((k) => k.id === 'player');
       if (!pk || s.raceCountdown > 0) return;
       const now = Date.now();
+      if (now < pk.boostUntil) {
+        if (pk.boostUntil - now <= 100) {
+          dashBufferUntilRef.current = now + 100;
+        }
+        return;
+      }
       if (pk.nitro >= 22 && now >= pk.boostUntil) {
         pk.nitro = Math.max(0, pk.nitro - 35);
         pk.boostUntil = now + 1500;
@@ -2285,7 +2312,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
     if (gameModeRef.current === 'shooting') {
       const player = s.entities.find((e) => e.id === 'player');
-      if (!player || player.eliminated || s.shooterNovaCd > 0) return;
+      if (!player || player.eliminated) return;
+      if (s.shooterNovaCd > 0) {
+        if (s.shooterNovaCd <= 0.1) dashBufferUntilRef.current = Date.now() + 100;
+        return;
+      }
       s.shooterNovaCd = 2.4;
       soundEngine.playBoost();
       queueBurst(player.x, player.y, '#38bdf8', 18);
@@ -2315,7 +2346,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     }
 
     const player = s.entities.find((e) => e.id === 'player');
-    if (!player || player.eliminated || player.dashCd > 0) return;
+    if (!player || player.eliminated) return;
+    if (player.dashCd > 0) {
+      if (player.dashCd <= 0.1) dashBufferUntilRef.current = Date.now() + 100;
+      return;
+    }
 
     const dirX = Math.abs(player.vx) > 8 || Math.abs(player.vy) > 8 ? player.vx : player.facingX;
     const dirY = Math.abs(player.vx) > 8 || Math.abs(player.vy) > 8 ? player.vy : player.facingY;
@@ -2336,7 +2371,12 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     if (gameStateRef.current !== 'PLAYING') return;
     const s = simRef.current;
     const now = Date.now();
-    if (now < specialCdUntilRef.current) return;
+    if (now < specialCdUntilRef.current) {
+      if (specialCdUntilRef.current - now <= 100) {
+        specialBufferUntilRef.current = now + 100;
+      }
+      return;
+    }
 
     const roster = getRosterCharacter(toRosterCharacterId(characterIdRef.current));
     const stats = getCharacterStatMultipliers(roster.id);
@@ -2881,7 +2921,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     }
 
     const player = simRef.current.entities.find((e) => e.id === 'player');
-    if (!player || player.eliminated || player.throwCd > 0) return;
+    if (!player || player.eliminated) return;
+    if (player.throwCd > 0) {
+      if (player.throwCd <= 0.1) {
+        throwBufferRef.current = {
+          expiresAt: Date.now() + 100,
+          aimX: aimLogicalX,
+          aimY: aimLogicalY,
+        };
+      }
+      return;
+    }
 
     const nowMs = Date.now();
     const isShooter = gameModeRef.current === 'shooting';
@@ -3341,7 +3391,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         antialias: !isSoftwareGl,
         powerPreference: 'high-performance',
       });
-    } catch {
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      setDebugInfo((prev) => ({ ...prev, stage: 'renderer failed', lastError: message }));
       setWebglFallback(true);
       return;
     }
@@ -3349,15 +3401,28 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.1;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const devicePixelRatioCap = window.matchMedia('(pointer: coarse)').matches
+      ? GAME_FEEL.performance.mobilePixelRatioCap
+      : GAME_FEEL.performance.desktopPixelRatioCap;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, devicePixelRatioCap));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.setSize(container.clientWidth || 960, container.clientHeight || 540);
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    const initialWidth = Math.max(1, container.clientWidth || 960);
+    const initialHeight = Math.max(1, container.clientHeight || 540);
+    if (container.clientWidth === 0 || container.clientHeight === 0) {
+      console.warn('[YetiArena] Canvas container has zero layout size; resizing after layout.');
+    }
+    renderer.setSize(initialWidth, initialHeight);
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
-    container.innerHTML = '';
+    container.replaceChildren();
     container.appendChild(renderer.domElement);
+    setDebugInfo((prev) => ({
+      ...prev,
+      stage: 'renderer created',
+      canvasSize: `${renderer.domElement.clientWidth} x ${renderer.domElement.clientHeight}`,
+    }));
 
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -3475,6 +3540,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     const laserMat = new THREE.LineBasicMaterial({ color: '#00f5ff', transparent: true, opacity: 0.95 });
     const laserGeo = new THREE.BufferGeometry();
     const laserLine = new THREE.Line(laserGeo, laserMat);
+    const laserPointsScratch: THREE.Vector3[] = [];
     laserLine.visible = false;
     scene.add(laserLine);
 
@@ -3883,7 +3949,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     window.addEventListener('blur', onCanvasPointerUp);
 
     let frameId = 0;
+    let softwarePollTimer = 0;
     let resizeRaf = 0;
+    let qualityNoticeTimer = 0;
     let disposed = false;
 
     const onResize = () => {
@@ -3893,7 +3961,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       camera.aspect = cw / ch;
       camera.updateProjectionMatrix();
       const preset = GRAPHICS_QUALITY_PRESETS[graphicsQualityRef.current];
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap));
+      renderer.setPixelRatio(
+        isSoftwareGl
+          ? 1
+          : Math.min(window.devicePixelRatio || 1, preset.pixelRatioCap, devicePixelRatioCap)
+      );
       renderer.setSize(cw, ch, false);
       postPipeline?.resize(cw, ch);
     };
@@ -3915,9 +3987,80 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     const resizeObserver =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleResize) : null;
     resizeObserver?.observe(container);
+    scheduleResize();
 
-    const clock = new THREE.Clock();
+    console.info('[YetiArena] scene built');
+    setDebugInfo((prev) => ({ ...prev, stage: 'scene built' }));
+    const timer = new THREE.Timer();
+    timer.connect(document);
     let hudSyncAccum = 0;
+    let debugFrameCount = 0;
+    let debugLastFpsAt = performance.now();
+    let debugLastState = '';
+    let hasLoggedFirstFrame = false;
+    let physicsAccumulator = 0;
+    let debugFrameTimeTotal = 0;
+    let debugPhysicsTimeTotal = 0;
+    let debugMetricFrames = 0;
+    let lastFrameStartedAt = performance.now();
+    let simulationStepIndex = 0;
+    let renderInterpolationAlpha = 1;
+    const previousRenderPositions = new Map<string, { x: number; y: number; step: number }>();
+    const movementInputScratch = { x: 0, y: 0 };
+    let smoothedMoveX = 0;
+    let smoothedMoveY = 0;
+
+    const capturePreviousPosition = (id: string, x: number, y: number) => {
+      let previous = previousRenderPositions.get(id);
+      if (!previous) {
+        previous = { x, y, step: simulationStepIndex };
+        previousRenderPositions.set(id, previous);
+      } else {
+        previous.x = x;
+        previous.y = y;
+        previous.step = simulationStepIndex;
+      }
+    };
+
+    const interpolatedX = (id: string, x: number) => {
+      if (playModeRef.current !== 'solo') return x;
+      const previous = previousRenderPositions.get(id);
+      return previous
+        ? THREE.MathUtils.lerp(previous.x, x, renderInterpolationAlpha)
+        : x;
+    };
+    const interpolatedY = (id: string, y: number) => {
+      if (playModeRef.current !== 'solo') return y;
+      const previous = previousRenderPositions.get(id);
+      return previous
+        ? THREE.MathUtils.lerp(previous.y, y, renderInterpolationAlpha)
+        : y;
+    };
+    const smoothMovementInput = (x: number, y: number, dt: number) => {
+      const magnitude = Math.hypot(x, y);
+      let targetX = 0;
+      let targetY = 0;
+      if (magnitude > GAME_FEEL.input.deadZone) {
+        const strength = Math.pow(
+          Math.min(1, (magnitude - GAME_FEEL.input.deadZone) / (1 - GAME_FEEL.input.deadZone)),
+          GAME_FEEL.input.responsePower
+        );
+        targetX = (x / magnitude) * strength;
+        targetY = (y / magnitude) * strength;
+      }
+      const currentMagnitude = Math.hypot(smoothedMoveX, smoothedMoveY);
+      const targetMagnitude = Math.hypot(targetX, targetY);
+      const rate =
+        targetMagnitude > currentMagnitude
+          ? GAME_FEEL.input.pressRate
+          : GAME_FEEL.input.releaseRate;
+      const alpha = 1 - Math.exp(-rate * dt);
+      smoothedMoveX += (targetX - smoothedMoveX) * alpha;
+      smoothedMoveY += (targetY - smoothedMoveY) * alpha;
+      movementInputScratch.x = smoothedMoveX;
+      movementInputScratch.y = smoothedMoveY;
+      return movementInputScratch;
+    };
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -3927,7 +4070,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         typeof gl.deleteSync !== 'function' ||
         gl.SYNC_GPU_COMMANDS_COMPLETE === undefined
       ) {
-        frameId = window.setTimeout(cb, 80);
+        frameId = requestAnimationFrame(cb);
         return;
       }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -3936,22 +4079,59 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         if (disposed) return;
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          softwarePollTimer = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          frameId = requestAnimationFrame(cb);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      softwarePollTimer = window.setTimeout(poll, 5);
     }
 
     const tick = () => {
       if (disposed) return;
-      const dt = Math.min(0.05, clock.getDelta());
-      const elapsedTime = clock.elapsedTime;
+      if (!isSoftwareGl) frameId = requestAnimationFrame(tick);
+      timer.update();
+      const frameDt = Math.min(
+        GAME_FEEL.simulation.maxFrameDeltaSeconds,
+        timer.getDelta()
+      );
+      const elapsedTime = timer.getElapsed();
+      debugFrameCount += 1;
+      const debugNow = performance.now();
+      const measuredFrameDelta = Math.max(0, debugNow - lastFrameStartedAt) / 1000;
+      debugFrameTimeTotal += measuredFrameDelta * 1000;
+      debugMetricFrames += 1;
+      lastFrameStartedAt = debugNow;
+      if (debugNow - debugLastFpsAt >= 1000) {
+        const debugElapsedMs = Math.max(1, debugNow - debugLastFpsAt);
+        const debugFps = Math.round((debugFrameCount * 1000) / debugElapsedMs);
+        const frameTimeMs =
+          debugMetricFrames > 0 ? debugFrameTimeTotal / debugMetricFrames : 0;
+        const physicsStepMs =
+          debugMetricFrames > 0 ? debugPhysicsTimeTotal / debugMetricFrames : 0;
+        const canvasSize = `${renderer.domElement.clientWidth} x ${renderer.domElement.clientHeight}`;
+        setDebugInfo((prev) => ({
+          ...prev,
+          fps: debugFps,
+          frameTimeMs,
+          physicsStepMs,
+          canvasSize,
+        }));
+        debugFrameCount = 0;
+        debugLastFpsAt = debugNow;
+        debugFrameTimeTotal = 0;
+        debugPhysicsTimeTotal = 0;
+        debugMetricFrames = 0;
+      }
       const now = Date.now();
       const s = simRef.current;
       const gm = gameModeRef.current;
+      const currentStage = `${gameStateRef.current.toLowerCase()} — ${gm}`;
+      if (debugLastState !== currentStage) {
+        debugLastState = currentStage;
+        setDebugInfo((prev) => ({ ...prev, stage: currentStage }));
+      }
 
       if (mapDirtyRef.current) {
         rebuildMapEnvironment(mapIdRef.current, gm);
@@ -3960,13 +4140,65 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       }
 
       // ---- 1. Advance Solo Simulation by Selected Game Mode ----
-      if (
+      const shouldSimulate =
         gameStateRef.current === 'PLAYING' &&
         playModeRef.current === 'solo' &&
         !portraitBlockedRef.current &&
         !togglesOpenRef.current &&
-        !mobileMenuOpenRef.current
+        !mobileMenuOpenRef.current;
+      if (!shouldSimulate) {
+        physicsAccumulator = 0;
+        previousRenderPositions.clear();
+        renderInterpolationAlpha = 1;
+        smoothedMoveX = 0;
+        smoothedMoveY = 0;
+      } else {
+        physicsAccumulator = Math.min(
+          physicsAccumulator + frameDt,
+          GAME_FEEL.simulation.fixedStepSeconds * GAME_FEEL.simulation.maxCatchUpSteps
+        );
+      }
+      const physicsStartedAt = performance.now();
+      let physicsSteps = 0;
+      const fixedStep = GAME_FEEL.simulation.fixedStepSeconds;
+      while (
+        shouldSimulate &&
+        physicsAccumulator >= fixedStep &&
+        physicsSteps < GAME_FEEL.simulation.maxCatchUpSteps
       ) {
+        physicsAccumulator -= fixedStep;
+        physicsSteps += 1;
+        simulationStepIndex += 1;
+        for (const entity of s.entities) {
+          capturePreviousPosition(`entity:${entity.id}`, entity.x, entity.y);
+        }
+        for (const kart of s.karts) {
+          capturePreviousPosition(`kart:${kart.id}`, kart.x, kart.y);
+        }
+        for (const enemy of s.shooterEnemies) {
+          capturePreviousPosition(`enemy:${enemy.id}`, enemy.x, enemy.y);
+        }
+        for (const monster of s.monsters) {
+          capturePreviousPosition(`monster:${monster.id}`, monster.x, monster.y);
+        }
+        for (const snowball of s.snowballs) {
+          capturePreviousPosition(`projectile:${snowball.id}`, snowball.x, snowball.y);
+        }
+        if (simulationStepIndex % 300 === 0) {
+          for (const [id, previous] of previousRenderPositions) {
+            if (simulationStepIndex - previous.step > 300) {
+              previousRenderPositions.delete(id);
+            }
+          }
+        }
+        const dt = fixedStep;
+        if (
+          gameStateRef.current === 'PLAYING' &&
+          playModeRef.current === 'solo' &&
+          !portraitBlockedRef.current &&
+          !togglesOpenRef.current &&
+          !mobileMenuOpenRef.current
+        ) {
         const mapSpec = getMapSpec(mapIdRef.current);
         s.meleeCd = Math.max(0, s.meleeCd - dt);
         s.shake = Math.max(0, s.shake - dt * 16);
@@ -4487,15 +4719,18 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               ix = rix;
               iy = riy;
             }
+            const shapedMove = smoothMovementInput(ix, iy, dt);
+            ix = shapedMove.x;
+            iy = shapedMove.y;
             const mag = Math.hypot(ix, iy);
             const heroMoveMult = getCharacterStatMultipliers(characterIdRef.current).speedMult;
             const moveSpd = 265 * mapSpec.speedMult * heroMoveMult * (now < player.boostUntil ? 1.32 : 1);
             if (mag > 0.05) {
-              const accelAlpha = 1 - Math.exp(-19.5 * dt);
-              player.vx += ((ix / mag) * moveSpd - player.vx) * accelAlpha;
-              player.vy += ((iy / mag) * moveSpd - player.vy) * accelAlpha;
+              const accelAlpha = 1 - Math.exp(-GAME_FEEL.character.accelerationRate * dt);
+              player.vx += (ix * moveSpd - player.vx) * accelAlpha;
+              player.vy += (iy * moveSpd - player.vy) * accelAlpha;
             } else {
-              const decel = Math.exp(-13.4 * dt);
+              const decel = Math.exp(-GAME_FEEL.character.decelerationRate * dt);
               player.vx *= decel;
               player.vy *= decel;
             }
@@ -5217,21 +5452,38 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
             const boostFactor = now < ent.boostUntil ? 1.38 : 1;
             const baseSpeed = (ent.isBot ? 215 : 250) * boostFactor * mapSpec.speedMult;
+            const isPlayerEntity = ent.id === 'player';
+            if (isPlayerEntity) {
+              const shapedMove = smoothMovementInput(ix, iy, dt);
+              ix = shapedMove.x;
+              iy = shapedMove.y;
+            }
             const mag = Math.hypot(ix, iy);
             const dampRate = Math.max(
-              2.5,
-              -Math.log(Math.max(0.5, Math.min(0.98, mapSpec.friction))) * 60
+              isPlayerEntity ? GAME_FEEL.character.accelerationRate : 2.5,
+              isPlayerEntity
+                ? 0
+                : -Math.log(Math.max(0.5, Math.min(0.98, mapSpec.friction))) * 60
             );
             if (mag > 0.05 && ent.dashTime <= 0) {
               const nx = ix / mag;
               const ny = iy / mag;
-              ent.facingX = nx;
-              ent.facingY = ny;
               const accelAlpha = 1 - Math.exp(-dampRate * dt);
-              ent.vx += (nx * baseSpeed - ent.vx) * accelAlpha;
-              ent.vy += (ny * baseSpeed - ent.vy) * accelAlpha;
+              const desiredSpeed = baseSpeed * Math.min(1, mag);
+              ent.vx += (nx * desiredSpeed - ent.vx) * accelAlpha;
+              ent.vy += (ny * desiredSpeed - ent.vy) * accelAlpha;
+              if (isPlayerEntity) {
+                const facingAlpha = 1 - Math.exp(-GAME_FEEL.character.facingRate * dt);
+                ent.facingX += (nx - ent.facingX) * facingAlpha;
+                ent.facingY += (ny - ent.facingY) * facingAlpha;
+                const facingMagnitude = Math.hypot(ent.facingX, ent.facingY) || 1;
+                ent.facingX /= facingMagnitude;
+                ent.facingY /= facingMagnitude;
+              }
             } else if (ent.dashTime <= 0) {
-              const frictionDecay = Math.exp(-dampRate * dt);
+              const frictionDecay = Math.exp(
+                -(isPlayerEntity ? GAME_FEEL.character.decelerationRate : dampRate) * dt
+              );
               ent.vx *= frictionDecay;
               ent.vy *= frictionDecay;
             }
@@ -5942,7 +6194,51 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             }
           }
         }
+        const bufferedPlayer = s.entities.find((entity) => entity.id === 'player');
+        if (dashBufferUntilRef.current > now) {
+          const dashReady =
+            gm === 'car_racing'
+              ? s.karts.some(
+                  (kart) => kart.id === 'player' && kart.nitro >= 22 && now >= kart.boostUntil
+                )
+              : gm === 'shooting'
+              ? s.shooterNovaCd <= 0
+              : Boolean(bufferedPlayer && bufferedPlayer.dashCd <= 0);
+          if (dashReady) {
+            dashBufferUntilRef.current = 0;
+            triggerDashOrSpecial();
+          }
+        } else {
+          dashBufferUntilRef.current = 0;
+        }
+        if (
+          specialBufferUntilRef.current > now &&
+          now >= specialCdUntilRef.current
+        ) {
+          specialBufferUntilRef.current = 0;
+          triggerHeroSpecial();
+        } else if (specialBufferUntilRef.current <= now) {
+          specialBufferUntilRef.current = 0;
+        }
+        const bufferedThrow = throwBufferRef.current;
+        if (bufferedThrow && bufferedThrow.expiresAt > now) {
+          if (bufferedPlayer && bufferedPlayer.throwCd <= 0) {
+            throwBufferRef.current = null;
+            triggerThrowOrFire(bufferedThrow.aimX, bufferedThrow.aimY);
+          }
+        } else if (bufferedThrow) {
+          throwBufferRef.current = null;
+        }
       }
+      }
+
+      debugPhysicsTimeTotal += performance.now() - physicsStartedAt;
+      renderInterpolationAlpha = THREE.MathUtils.clamp(
+        physicsAccumulator / fixedStep,
+        0,
+        1
+      );
+      const dt = frameDt;
 
       // ---- 2. Sync 3D Scene Objects with Current State ----
       const tunnelSnap =
@@ -6167,8 +6463,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             rig.weaponGroup.rotation.x = act.throwPulse > 0 ? -1.15 : 0;
           }
 
-          const wx = toWorldX(act.x);
-          const wz = toWorldZ(act.y);
+          const actorX = interpolatedX(`entity:${act.id}`, act.x);
+          const actorY = interpolatedY(`entity:${act.id}`, act.y);
+          const wx = toWorldX(actorX);
+          const wz = toWorldZ(actorY);
           rig.root.position.set(wx, 0, wz);
 
           if (rig.root.userData.hpBar) {
@@ -6186,7 +6484,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           let diff = targetYaw - rig.root.rotation.y;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          rig.root.rotation.y += diff * Math.min(1, dt * 15);
+          rig.root.rotation.y += diff * (1 - Math.exp(-GAME_FEEL.character.facingRate * dt));
 
           rig.bodyPivot.scale.setScalar(act.dashing ? 1.04 : 1);
           animateYetiWalk(rig, {
@@ -6238,8 +6536,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             kartsGroup.add(krig.root);
           }
 
-          const wx = toWorldX(k.x);
-          const wz = toWorldZ(k.y);
+          const kartX = interpolatedX(`kart:${k.id}`, k.x);
+          const kartY = interpolatedY(`kart:${k.id}`, k.y);
+          const wx = toWorldX(kartX);
+          const wz = toWorldZ(kartY);
           krig.root.position.set(wx, 0, wz);
           const yaw = Math.atan2(Math.cos(k.angle), Math.sin(k.angle));
           krig.root.rotation.y = yaw;
@@ -6305,8 +6605,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             shooterMeshes.set(en.id, sm);
           }
 
-          const wx = toWorldX(en.x);
-          const wz = toWorldZ(en.y);
+          const enemyX = interpolatedX(`enemy:${en.id}`, en.x);
+          const enemyY = interpolatedY(`enemy:${en.id}`, en.y);
+          const wx = toWorldX(enemyX);
+          const wz = toWorldZ(enemyY);
           if ('root' in sm) {
             sm.root.position.set(wx, 0, wz);
             const spd = Math.hypot(en.vx, en.vy);
@@ -6388,12 +6690,16 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             monsterRigs.set(mon.id, mRig);
             monstersGroup.add(mRig.root);
           }
-          mRig.root.position.set(toWorldX(mon.x), 0, toWorldZ(mon.y));
+          mRig.root.position.set(
+            toWorldX(interpolatedX(`monster:${mon.id}`, mon.x)),
+            0,
+            toWorldZ(interpolatedY(`monster:${mon.id}`, mon.y))
+          );
           const targetYaw = Math.atan2(mon.facingX, mon.facingY);
           let diff = targetYaw - mRig.root.rotation.y;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          mRig.root.rotation.y += diff * Math.min(1, dt * 12);
+          mRig.root.rotation.y += diff * (1 - Math.exp(-GAME_FEEL.character.facingRate * dt));
 
           const mSpd = Math.hypot(mon.vx, mon.vy);
           animateQuestMonster(mRig, {
@@ -6458,7 +6764,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           else if (pk.kind === 'triple') inner = new THREE.Mesh(triplePkGeo, triplePkMat);
           else if (pk.kind === 'medkit') inner = new THREE.Mesh(medkitPkGeo, medkitPkMat);
           else inner = new THREE.Mesh(boostPkGeo, boostPkMat);
-          inner.castShadow = !isSoftwareGl;
+          inner.castShadow = false;
           if (pkTyped.strategicKind) {
             const grp = new THREE.Group();
             grp.add(inner);
@@ -6626,13 +6932,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           }
           mesh.traverse((obj) => {
             if ((obj as THREE.Mesh).isMesh) {
-              obj.castShadow = !isSoftwareGl;
+              obj.castShadow = false;
             }
           });
           snowballMeshes.set(sb.id, mesh);
           snowballsGroup.add(mesh);
         }
-        mesh.position.set(toWorldX(sb.x), 0.78, toWorldZ(sb.y));
+        mesh.position.set(
+          toWorldX(interpolatedX(`projectile:${sb.id}`, sb.x)),
+          0.78,
+          toWorldZ(interpolatedY(`projectile:${sb.id}`, sb.y))
+        );
         if (sbTyped.weaponKind === 'plasma_glaive') {
           mesh.rotation.y += dt * 16;
         } else if (sbTyped.weaponKind === 'ice_axe') {
@@ -6800,26 +7110,29 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         targetCamZ = focusZ - offX * sy + offZ * cy;
       }
 
-      const camLambda = gm === 'car_racing' ? 10.5 : 8.5;
+      const camLambda =
+        gm === 'car_racing'
+          ? GAME_FEEL.camera.arenaRacingFollowRate
+          : GAME_FEEL.camera.arenaFollowRate;
       camera.position.x = THREE.MathUtils.damp(camera.position.x, targetCamX, camLambda, dt);
       camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCamY, camLambda, dt);
       camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, camLambda, dt);
 
       if (s.shake > 0.02) {
-        camera.position.x += (Math.random() - 0.5) * s.shake;
-        camera.position.y += (Math.random() - 0.5) * s.shake;
+        camera.position.x += Math.sin(elapsedTime * 23) * s.shake * 0.5;
+        camera.position.y += Math.sin(elapsedTime * 17 + 1.2) * s.shake * 0.3;
       }
 
       const targetFov =
         gm === 'car_racing' ? (playerBoosted ? 58 : 50) : playerBoosted ? 53 : 48;
       if (Math.abs(camera.fov - targetFov) > 0.05) {
-        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, 7, dt);
+        camera.fov = THREE.MathUtils.damp(camera.fov, targetFov, GAME_FEEL.camera.fovRate, dt);
         camera.updateProjectionMatrix();
       }
 
-      smoothLookX = THREE.MathUtils.damp(smoothLookX, lookX, 12, dt);
-      smoothLookY = THREE.MathUtils.damp(smoothLookY, lookY, 12, dt);
-      smoothLookZ = THREE.MathUtils.damp(smoothLookZ, lookZ, 12, dt);
+      smoothLookX = THREE.MathUtils.damp(smoothLookX, lookX, GAME_FEEL.camera.lookRate, dt);
+      smoothLookY = THREE.MathUtils.damp(smoothLookY, lookY, GAME_FEEL.camera.lookRate, dt);
+      smoothLookZ = THREE.MathUtils.damp(smoothLookZ, lookZ, GAME_FEEL.camera.lookRate, dt);
       _v3B.set(smoothLookX, smoothLookY, smoothLookZ);
       camera.lookAt(_v3B);
 
@@ -6843,7 +7156,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
       // Sync Ika decoy clone meshes & NODE-X chain lightning beam
       const nowMs = Date.now();
-      const elapsedSec = clock.elapsedTime;
+      const elapsedSec = timer.getElapsed();
       decoyClonesRef.current = decoyClonesRef.current.filter((d) => nowMs < d.expiresAt);
       for (let i = 0; i < decoyMeshes.length; i++) {
         const dc = decoyClonesRef.current[i];
@@ -6858,8 +7171,14 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       laserBeamsRef.current = laserBeamsRef.current.filter((b) => nowMs < b.expiresAt);
       if (laserBeamsRef.current.length > 0) {
         const beam = laserBeamsRef.current[laserBeamsRef.current.length - 1];
-        const pts = beam.points.map((pt) => new THREE.Vector3(toWorldX(pt.x), 1.35, toWorldZ(pt.y)));
-        laserGeo.setFromPoints(pts);
+        laserPointsScratch.length = beam.points.length;
+        for (let pointIndex = 0; pointIndex < beam.points.length; pointIndex += 1) {
+          const point = beam.points[pointIndex];
+          const scratch = laserPointsScratch[pointIndex] ||
+            (laserPointsScratch[pointIndex] = new THREE.Vector3());
+          scratch.set(toWorldX(point.x), 1.35, toWorldZ(point.y));
+        }
+        laserGeo.setFromPoints(laserPointsScratch);
         laserLine.visible = true;
       } else {
         laserLine.visible = false;
@@ -6871,24 +7190,37 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       keyLight.castShadow = !isSoftwareGl && qPreset.shadows;
       renderer.shadowMap.enabled = !isSoftwareGl && qPreset.shadows;
       const usePost = Boolean(postPipeline && !isSoftwareGl && qPreset.postProcessing);
-      if (usePost && postPipeline) {
-        postPipeline.vignettePass.uniforms.uGrain.value =
-          gameStateRef.current === 'TITLE_MENU' ? 0.032 : 0.0;
-        postPipeline.vignettePass.uniforms.uTime.value = elapsedSec;
-        postPipeline.composer.render();
-      } else {
-        renderer.render(scene, camera);
+      try {
+        if (usePost && postPipeline) {
+          postPipeline.vignettePass.uniforms.uGrain.value =
+            gameStateRef.current === 'TITLE_MENU' ? 0.032 : 0.0;
+          postPipeline.vignettePass.uniforms.uTime.value = elapsedSec;
+          postPipeline.composer.render();
+        } else {
+          renderer.render(scene, camera);
+        }
+        if (!hasLoggedFirstFrame) {
+          hasLoggedFirstFrame = true;
+          console.log('[YetiArena] first frame rendered');
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        console.error('[YetiArena] Render failed:', err);
+        setDebugInfo((prev) => ({ ...prev, stage: 'render failed', lastError: message }));
       }
 
       if (!isSoftwareGl && gameStateRef.current === 'PLAYING') {
-        const downgraded = fpsMonitor.update(dt, qLevel);
+        const downgraded = fpsMonitor.update(measuredFrameDelta, qLevel);
         if (downgraded) {
           graphicsQualityRef.current = downgraded;
           updateMobilePrefsRef.current({ graphicsQuality: downgraded });
           const nextPreset = GRAPHICS_QUALITY_PRESETS[downgraded];
-          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, nextPreset.pixelRatioCap));
+          renderer.setPixelRatio(
+            Math.min(window.devicePixelRatio || 1, nextPreset.pixelRatioCap, devicePixelRatioCap)
+          );
           setQualityNotice(`Auto-adjusted graphics to ${downgraded.toUpperCase()} for smoother FPS`);
-          window.setTimeout(() => setQualityNotice(null), 3200);
+          window.clearTimeout(qualityNoticeTimer);
+          qualityNoticeTimer = window.setTimeout(() => setQualityNotice(null), 3200);
         }
       }
 
@@ -6903,7 +7235,6 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       }
 
       if (isSoftwareGl) afterDraw(tick);
-      else frameId = requestAnimationFrame(tick);
     };
 
     if (isSoftwareGl) afterDraw(tick);
@@ -6913,7 +7244,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       disposed = true;
       cancelAnimationFrame(resizeRaf);
       cancelAnimationFrame(frameId);
+      window.clearTimeout(softwarePollTimer);
       clearTimeout(frameId);
+      window.clearTimeout(qualityNoticeTimer);
       window.clearTimeout(orientTimer);
       window.removeEventListener('resize', scheduleResize);
       window.removeEventListener('orientationchange', onOrientationResize);
@@ -6996,7 +7329,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         }
       });
       envTex.dispose();
+      timer.dispose();
       renderer.dispose();
+      scene.clear();
+      renderer.domElement.remove();
     };
   }, [
     awardMonsterDefeat,
@@ -7077,6 +7413,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         }`}
       >
         <div ref={mountRef} className="w-full h-full cursor-crosshair select-none touch-none" />
+        <GameDebugOverlay enabled={debugEnabled} info={debugInfo} />
 
         {/* IN-VIEWPORT ARCADE MINI-HUD & LIFE BARS */}
         {gameState === 'PLAYING' && (
@@ -8364,6 +8701,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           onUpdatePrefs={updateMobilePrefs}
           onToggleMute={toggleMute}
           onToggleFullscreen={toggleFullscreen}
+          debugEnabled={debugEnabled}
+          debugInfo={debugInfo}
+          onToggleDebug={() => setDebugEnabled((enabled) => !enabled)}
         />
       </div>
 
