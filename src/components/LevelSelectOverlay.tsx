@@ -13,14 +13,16 @@ import {
   Skull,
   Sparkles,
   Star,
+  Timer,
+  Zap,
 } from 'lucide-react';
 import type {
   GameModeId,
   LevelConfig,
   LevelId,
   PlayerProgressDoc,
+  PowerUp2DKind,
   SaveSyncStatus,
-  StrategicPowerUpKind,
 } from '../types';
 import {
   GAME_KEY_LABELS,
@@ -42,11 +44,13 @@ interface LevelSelectOverlayProps {
   onRetrySync?: () => void;
 }
 
-const PU_META: Record<StrategicPowerUpKind, { label: string; color: string; Icon: React.FC<{ className?: string }> }> = {
+const PU_META: Record<PowerUp2DKind, { label: string; color: string; Icon: React.FC<{ className?: string }> }> = {
   shield: { label: 'Shield', color: 'text-cyan-300 border-cyan-400/40 bg-cyan-500/15', Icon: Shield },
   rage: { label: 'Rage', color: 'text-rose-300 border-rose-400/40 bg-rose-500/15', Icon: Flame },
   magnet: { label: 'Magnet', color: 'text-purple-300 border-purple-400/40 bg-purple-500/15', Icon: Magnet },
   heal: { label: 'Heal', color: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/15', Icon: Heart },
+  slow_mo: { label: 'Slow-Mo', color: 'text-cyan-200 border-cyan-400/40 bg-cyan-500/15', Icon: Timer },
+  mega_shot: { label: 'Mega-Shot', color: 'text-amber-200 border-amber-400/40 bg-amber-500/15', Icon: Zap },
 };
 
 export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
@@ -264,7 +268,7 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
               {selectedLevel.objective}
             </p>
             <div className="flex flex-wrap items-center gap-1.5">
-              {selectedLevel.powerUps.map((pu) => {
+              {(selectedLevel.powerUps2D ?? selectedLevel.powerUps).map((pu) => {
                 const meta = PU_META[pu.kind];
                 const PuIcon = meta.Icon;
                 return (

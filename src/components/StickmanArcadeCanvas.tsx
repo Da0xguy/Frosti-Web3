@@ -22,6 +22,7 @@ import {
   RotateCcw,
   Shield,
   SlidersHorizontal,
+  Timer,
   Volume2,
   VolumeX,
   X,
@@ -88,6 +89,9 @@ import {
   getRosterCharacter,
   toRosterCharacterId,
 } from '../data/characterRoster';
+import { BEAN_RAID_2D_CONFIG } from '../data/beanRaid2dConfig';
+import { ROOM_ESCAPE_2D_CONFIG } from '../data/roomEscape2dConfig';
+import { GLACIER_RUN_2D_CONFIG } from '../data/glacierRun2dConfig';
 
 interface StickmanArcadeCanvasProps {
   yeti: YetiObject | null;
@@ -115,7 +119,7 @@ interface StickmanArcadeCanvasProps {
   ) => Promise<{ coinsEarned: number; unlockedNext: string | null }>;
 }
 
-type ArcadePhase = 'MENU' | 'PLAYING' | 'PAUSED' | 'GAME_OVER' | 'LEVEL_COMPLETE';
+type ArcadePhase = 'MENU' | 'BRIEFING' | 'COUNTDOWN' | 'PLAYING' | 'PAUSED' | 'GAME_OVER' | 'LEVEL_COMPLETE';
 
 const CANVAS_W = 1200;
 const CANVAS_H = 675;
@@ -130,6 +134,19 @@ const AIRLOCK_POD_Y = 1420;
 const DECK1_FLOOR = 460;
 const DECK2_FLOOR = 940;
 const DECK3_FLOOR = 1420;
+
+function getTwoDConfig(mode: GameModeId) {
+  if (mode === 'stickman_wrestling') return BEAN_RAID_2D_CONFIG;
+  if (mode === 'stickman_brawl') return ROOM_ESCAPE_2D_CONFIG;
+  return GLACIER_RUN_2D_CONFIG;
+}
+
+function deterministicUnit(seed: number, sequence: number): number {
+  let value = (seed >>> 0) ^ Math.imul(sequence + 1, 0x45d9f3b);
+  value = Math.imul(value ^ (value >>> 16), 0x45d9f3b);
+  value = Math.imul(value ^ (value >>> 16), 0x45d9f3b);
+  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
+}
 
 interface StationRoom {
   id: string;
@@ -407,6 +424,7 @@ interface FighterEntity {
   coyoteTimer: number;
   jumpBufferTimer: number;
   hitCooldown: number;
+  landingTimer?: number;
   invulnTimer: number;
   flashTimer: number;
   grounded: boolean;
@@ -495,10 +513,11 @@ interface Pickup2D {
   x: number;
   y: number;
   vy: number;
-  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet';
+  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet' | 'slow_mo' | 'mega_shot';
   strategic?: boolean;
   respawnSeconds?: number;
   respawnAt?: number;
+  visible?: boolean;
 }
 
 interface Projectile2D {
@@ -537,6 +556,11 @@ interface RunnerPlatform {
   x: number;
   y: number;
   w: number;
+  moving?: boolean;
+  baseY?: number;
+  movePhase?: number;
+  crumbling?: boolean;
+  crumbleTimer?: number;
 }
 
 interface RunnerHazard {
@@ -601,7 +625,7 @@ function getMapBackdropColors(mapId: MapId) {
   };
 }
 
-function buildRaidStage(stage: number, colorwayForBoss: YetiColorId) {
+function buildRaidStage(stage: number, colorwayForBoss: YetiColorId, gruntCountOverride?: number) {
   const levelEndX = 4150 + (stage - 1) * 650;
   const platforms: RaidPlatform[] = [];
   const barrels: RaidBarrel[] = [];
@@ -675,7 +699,7 @@ function buildRaidStage(stage: number, colorwayForBoss: YetiColorId) {
     });
   }
 
-  const gruntCount = 6 + stage * 2;
+  const gruntCount = Math.max(3, gruntCountOverride ?? 6 + stage * 2);
   for (let i = 0; i < gruntCount; i++) {
     const ex = 640 + i * ((levelEndX - 1050) / gruntCount);
     const onPlat = i % 3 === 1;
@@ -768,7 +792,7 @@ function buildRaidStage(stage: number, colorwayForBoss: YetiColorId) {
   return { levelEndX, platforms, barrels, obstacles, enemies, pickups };
 }
 
-function buildEscapeSector(sector: number) {
+function buildEscapeSector(sector: number, roomCount = 4 + sector) {
   // Grounded & Catwalk-mounted clues across the 3 side-view station decks (floors 460, 940, 1420)
   const clueTemplates: { x: number; y: number; room: string; label: string }[] = [
     { x: 245, y: 424, room: 'CRYO BAY', label: 'Biometric Cryo Key' },
@@ -780,7 +804,7 @@ function buildEscapeSector(sector: number) {
     { x: 2040, y: 748, room: 'SECURITY HUB', label: 'Warden Override Seal' },
     { x: 1690, y: 1382, room: 'OXYGEN PLANT', label: 'Atmos Purge Token' },
   ];
-  const cluesNeeded = Math.min(8, 4 + sector); // Sector 1 -> 5 clues, Sector 2 -> 6, Sector 3 -> 7
+  const cluesNeeded = Math.max(2, Math.min(8, roomCount));
   const clues: EscapeClue[] = clueTemplates.slice(0, cluesNeeded).map((c, idx) => ({
     id: `clue_${sector}_${idx}`,
     x: c.x,
@@ -952,6 +976,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const chainLaser2DRef = useRef<Array<{ points: Array<{ x: number; y: number }>; expiresAt: number }>>([]);
 
   const [phase, setPhase] = useState<ArcadePhase>('MENU');
+  const [countdown, setCountdown] = useState(3);
   const [menuStep, setMenuStep] = useState<'game' | 'map' | 'level'>('game');
   const [selectedLevelId, setSelectedLevelId] = useState<LevelId>('1');
   const activeLevelRef = useRef<LevelConfig | null>(null);
@@ -1002,6 +1027,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     shieldLeft: 0,
     rageLeft: 0,
     magnetLeft: 0,
+    slowMoLeft: 0,
+    storedSpecial: null as 'slow_mo' | 'mega_shot' | null,
     cluesFound: 0,
     cluesTotal: 3,
     currentRoom: 'CAFETERIA HUB',
@@ -1057,6 +1084,60 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     }
   }, [phase]);
 
+  useEffect(() => {
+    if (phase !== 'COUNTDOWN') return;
+    setCountdown(3);
+    let remaining = 3;
+    const timerId = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        setCountdown(remaining);
+        return;
+      }
+
+      window.clearInterval(timerId);
+      const st = stateRef.current;
+      if (!st) return;
+      st.phase = 'PLAYING';
+      const level = activeLevelRef.current;
+      const levelNum = Number(level?.id);
+      const tutorial =
+        levelNum > 0 && levelNum <= 2
+          ? level?.game === 'beanRaid2d'
+            ? BEAN_RAID_2D_CONFIG.tutorials[levelNum]
+            : level?.game === 'roomEscape2d'
+            ? ROOM_ESCAPE_2D_CONFIG.tutorials[levelNum]
+            : level?.game === 'glacierRun2d'
+            ? GLACIER_RUN_2D_CONFIG.tutorials[levelNum]
+            : undefined
+          : undefined;
+      if (tutorial && level) {
+        const key = `yeti_2d_tutorial_${level.game}_${levelNum}`;
+        let alreadyShown = false;
+        try {
+          alreadyShown = window.localStorage.getItem(key) === 'shown';
+        } catch (error) {
+          console.warn('Could not read the 2D tutorial preference.', error);
+        }
+        if (!alreadyShown) {
+          try {
+            window.localStorage.setItem(key, 'shown');
+          } catch (error) {
+            console.warn('Could not save the 2D tutorial preference.', error);
+          }
+          st.banner = {
+            text: `TIP · LEVEL ${levelNum}`,
+            subtext: tutorial,
+            color: level.themeTintHex,
+            until: performance.now() + 4200,
+          };
+        }
+      }
+      setPhase('PLAYING');
+    }, 1000);
+    return () => window.clearInterval(timerId);
+  }, [phase]);
+
   const stateRef = useRef<{
     phase: ArcadePhase;
     mode: GameModeId;
@@ -1073,6 +1154,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     comboTimer: number;
     waveOrBout: number;
     shake: number;
+    hitStopUntil: number;
     cameraX: number;
     cameraY: number;
     levelEndX: number;
@@ -1083,6 +1165,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     runnerHeavyCd: number;
     runnerSpeed: number;
     runnerScroll: number;
+    runnerPlatformOrdinal: number;
+    checkpoint: { x: number; y: number; runnerScroll: number } | null;
+    checkpointRespawnAvailable: boolean;
+    checkpointProgress: number;
+    storedSpecial: 'slow_mo' | 'mega_shot' | null;
     player: FighterEntity;
     enemies: FighterEntity[];
     raidPlatforms: RaidPlatform[];
@@ -1169,7 +1256,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   };
 
   const initMatchState = useCallback(
-    (mode: GameModeId, mapId: MapId, levelOverride?: LevelId) => {
+    (mode: GameModeId, mapId: MapId, levelOverride?: LevelId, immediate = false) => {
       const chosenLvlId = levelOverride || selectedLevelId;
       if (levelOverride) setSelectedLevelId(levelOverride);
       const lvl = getLevelConfig(toProgressionGameKey(mode), chosenLvlId);
@@ -1201,26 +1288,31 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (mode === 'stickman_wrestling') {
         const stageNum = lvl.kind === 'boss' ? 3 : lvl.kind === 'daily' ? 2 : Math.max(1, Math.min(3, Math.ceil((lvl.order || 1) / 3)));
         const bossCol: YetiColorId = lvl.kind === 'boss' ? 'golden_frost' : stageNum === 2 ? 'aurora_violet' : 'sunset_ember';
-        const built = buildRaidStage(stageNum, bossCol);
+        const built = buildRaidStage(stageNum, bossCol, lvl.enemyCount);
         levelEndX = Math.max(2600, Math.round(built.levelEndX * Math.min(1.4, scaleFactor)));
         raidPlatforms = built.platforms;
         raidBarrels = built.barrels;
         raidObstacles = built.obstacles;
+        const stageEnemies = lvl.kind === 'boss'
+          ? built.enemies
+          : built.enemies.filter((enemy) => !enemy.isBoss);
         enemies = lvl.kind === 'bonus'
           ? []
-          : built.enemies.map((en) => {
+          : stageEnemies.map((en, enemyIndex) => {
               const newMax = Math.round(en.maxHp * (en.isBoss && lvl.boss ? lvl.boss.maxHp / Math.max(1, en.maxHp) : hpMult));
+              const tierName = lvl.unlockedEnemyTypes[Math.min(lvl.unlockedEnemyTypes.length - 1, Math.floor(enemyIndex / 3))];
               return {
                 ...en,
                 hp: newMax,
                 maxHp: newMax,
-                name: en.isBoss && lvl.boss ? lvl.boss.name : en.name,
+                name: en.isBoss && lvl.boss ? lvl.boss.name : tierName.replace(/_/g, ' '),
                 speed: Math.round((en.speed || 135) * dmgMult),
+                aiCooldown: (en.aiCooldown || 1) / Math.max(0.5, lvl.spawnRateMult),
               };
             });
         // Hand-placed strategic power-ups from level config
-        const stratPickups: Pickup2D[] = lvl.powerUps.map((pu, idx) => ({
-          id: `strat_raid_${idx}_${pu.kind}`,
+        const stratPickups: Pickup2D[] = (lvl.powerUps2D ?? lvl.powerUps).map((pu) => ({
+          id: pu.id,
           x: Math.max(260, Math.min(levelEndX - 240, Math.round(pu.nx * levelEndX))),
           y: pu.riskySidePath ? RAID_FLOOR - 140 : RAID_FLOOR - 32,
           vy: 0,
@@ -1241,45 +1333,68 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         player = makeInitialFighter(true, 160, RAID_FLOOR);
       } else if (mode === 'stickman_brawl') {
         const sectorNum = Math.max(1, Math.min(3, Math.ceil((lvl.order || 1) / 3)));
-        const built = buildEscapeSector(sectorNum);
-        const clueTarget = Math.max(2, Math.min(built.clues.length, lvl.clueSteps ?? 3));
+        const built = buildEscapeSector(sectorNum, lvl.roomCount ?? 4 + sectorNum);
+        const clueTarget = Math.max(
+          2,
+          Math.min(built.clues.length, lvl.roomCount ?? lvl.clueSteps ?? 3)
+        );
         escapeClues = built.clues.slice(0, clueTarget);
-        stationHazards = lvl.kind === 'bonus' ? [] : built.hazards;
+        stationHazards = lvl.kind === 'bonus'
+          ? []
+          : built.hazards.map((hazard) => ({
+              ...hazard,
+              radius: Math.round(hazard.radius * (lvl.hazardDensity ?? 1)),
+            }));
+        const sectorEnemies = lvl.kind === 'boss'
+          ? built.imposters
+          : built.imposters.filter((enemy) => !enemy.isBoss);
         enemies = lvl.kind === 'bonus'
           ? []
-          : built.imposters.map((en) => {
+          : sectorEnemies.map((en) => {
               const newMax = Math.round(en.maxHp * (en.isBoss && lvl.boss ? lvl.boss.maxHp / Math.max(1, en.maxHp) : hpMult));
               return {
                 ...en,
                 hp: newMax,
                 maxHp: newMax,
                 name: en.isBoss && lvl.boss ? lvl.boss.name : en.name,
+                speed: Math.round((en.speed || 135) * (lvl.enemySpeedMult ?? 1)),
+                aiCooldown: (en.aiCooldown || 1) / Math.max(0.5, lvl.spawnRateMult),
               };
             });
-        const stratPickups: Pickup2D[] = lvl.powerUps.map((pu, idx) => ({
-          id: `strat_esc_${idx}_${pu.kind}`,
+        const stratPickups: Pickup2D[] = (lvl.powerUps2D ?? lvl.powerUps).map((pu) => ({
+          id: pu.id,
           x: Math.max(160, Math.min(STATION_W - 180, Math.round(pu.nx * STATION_W))),
-          y: idx % 3 === 0 ? DECK1_FLOOR - 30 : idx % 3 === 1 ? DECK2_FLOOR - 30 : DECK3_FLOOR - 30,
+          y: (pu.ny < 0.34 ? DECK1_FLOOR : pu.ny < 0.67 ? DECK2_FLOOR : DECK3_FLOOR) - 30,
           vy: 0,
           kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
           strategic: true,
           respawnSeconds: pu.respawnSeconds,
         }));
-        const extraCoins: Pickup2D[] = built.pickups.filter((pk) => pk.kind === 'drop' || pk.kind === 'gem');
+        const extraCoins: Pickup2D[] = lvl.kind === 'bonus'
+          ? Array.from({ length: 30 }, (_, idx) => ({
+              id: `bonus_escape_${idx}`,
+              x: 120 + idx * 78,
+              y: (idx % 3 === 0 ? DECK1_FLOOR : idx % 3 === 1 ? DECK2_FLOOR : DECK3_FLOOR) - 30,
+              vy: 0,
+              kind: idx % 5 === 0 ? 'gem' as const : 'drop' as const,
+            }))
+          : built.pickups.filter((pk) => pk.kind === 'drop' || pk.kind === 'gem');
         pickups = [...stratPickups, ...extraCoins];
         player = makeInitialFighter(true, 930, DECK2_FLOOR);
       } else {
         player = makeInitialFighter(true, 240, 470);
+        const targetDistance = Math.round((lvl.stageLengthMult ?? 1) * 900 * 16);
+        levelEndX = targetDistance;
         runnerPlatforms = [
           { x: 0, y: 470, w: 680 },
           { x: 760, y: 440, w: 460 },
           { x: 1300, y: 390, w: 360 },
           { x: 1740, y: 470, w: 540 },
         ];
-        pickups = lvl.powerUps.map((pu, idx) => ({
-          id: `strat_run_${idx}_${pu.kind}`,
-          x: 560 + idx * 320,
-          y: 360 - (idx % 2) * 55,
+        pickups = (lvl.powerUps2D ?? lvl.powerUps).map((pu) => ({
+          id: pu.id,
+          x: player.x + targetDistance * pu.nx,
+          y: Math.max(270, 470 - pu.ny * 180),
           vy: 0,
           kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
           strategic: true,
@@ -1297,7 +1412,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const totalTime = lvl.timeLimitSec || (mode === 'stickman_wrestling' ? 210 : mode === 'stickman_brawl' ? 260 : 180);
 
       stateRef.current = {
-        phase: 'PLAYING',
+        phase: immediate ? 'PLAYING' : 'BRIEFING',
         mode,
         mapId,
         elapsed: 0,
@@ -1310,8 +1425,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         knockouts: 0,
         combo: 0,
         comboTimer: 0,
-        waveOrBout: Math.max(1, lvl.order || 1),
+        waveOrBout: lvl.kind === 'endless' ? 1 : Math.max(1, lvl.order || 1),
         shake: 0,
+        hitStopUntil: 0,
         cameraX: mode === 'stickman_brawl' ? Math.max(0, Math.min(STATION_W - CANVAS_W, player.x - CANVAS_W * 0.5)) : 0,
         cameraY: mode === 'stickman_brawl' ? Math.max(0, Math.min(STATION_H - CANVAS_H, player.y - CANVAS_H * 0.5)) : 0,
         levelEndX,
@@ -1322,6 +1438,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         runnerHeavyCd: 0,
         runnerSpeed: Math.round(370 * (0.94 + Math.min(0.4, (lvl.order || 1) * 0.03))),
         runnerScroll: 0,
+        runnerPlatformOrdinal: 4,
+        checkpoint: null,
+        checkpointRespawnAvailable: false,
+        checkpointProgress: 0,
+        storedSpecial: null,
         player,
         enemies,
         raidPlatforms,
@@ -1354,7 +1475,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       setDpadDirs({ left: false, right: false, up: false, down: false });
       setSummary(null);
       setClaimStatus('idle');
-      setPhase('PLAYING');
+      setPhase(immediate ? 'PLAYING' : 'BRIEFING');
     },
     [selectedColorway, selectedLevelId]
   );
@@ -1541,6 +1662,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     st.drops += 3;
     st.gems += 1;
     st.score += 180;
+    st.player.finisher = Math.min(100, st.player.finisher + 22);
     soundEngine.playPickup('gem');
     spawnParticles(clue.x, clue.y - 20, '#fde047', 16, 220);
 
@@ -1560,15 +1682,149 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     } else {
       showBanner(`CLUE ${found}/${total} FOUND!`, `${clue.label} uploaded`, '#fde047', 1500);
     }
+    if (found % ROOM_ESCAPE_2D_CONFIG.checkpointClues === 0) {
+      st.checkpoint = { x: st.player.x, y: st.player.y, runnerScroll: st.runnerScroll };
+      st.checkpointRespawnAvailable = true;
+      st.checkpointProgress = found;
+      showBanner('CHECKPOINT SAVED', `Clue ${found}/${total} · one rescue available.`, '#34d399', 1200);
+    }
   }, []);
 
   // Responsive Action Triggers
   const triggerAction = useCallback(
-    (action: 'jump' | 'jab' | 'heavy' | 'special' | 'dash' | 'interact' | 'wave') => {
+    (action: 'jump' | 'jab' | 'heavy' | 'special' | 'powerup' | 'dash' | 'interact' | 'wave') => {
       const st = stateRef.current;
       if (!st || st.phase !== 'PLAYING') return;
       const p = st.player;
       const now = performance.now();
+
+      if (action === 'powerup') {
+        if (!st.storedSpecial) {
+          showBanner('NO STORED POWER-UP', 'Find a Slow-Mo or Mega-Shot orb.', '#cbd5e1', 850);
+          return;
+        }
+        if (st.storedSpecial === 'slow_mo') {
+          const duration = getTwoDConfig(st.mode).powerUpDurations.slowMo;
+          st.slowMoUntil = now + duration * 1000;
+          showBanner(`SLOW-MO ACTIVE · ${duration}s`, undefined, '#22d3ee', 1000);
+        } else {
+          const heroPower = getCharacterStatMultipliers(activeCharacterIdRef.current).powerMult;
+          st.projectiles.push({
+            x: p.x + p.facing * 28,
+            y: p.y - 48,
+            vx: p.facing * 1080,
+            vy: 0,
+            owner: 'player',
+            color: '#facc15',
+            radius: 17,
+            damage: Math.round(getTwoDConfig(st.mode).powerUpDurations.megaShotDamage * heroPower),
+            piercing: true,
+          });
+          p.pose = 'finisher';
+          p.actionTimer = 0.3;
+          p.actionDuration = 0.3;
+          showBanner('MEGA-SHOT!', undefined, '#facc15', 1000);
+        }
+        st.storedSpecial = null;
+        soundEngine.playSlam();
+        return;
+      }
+
+      const useCharacterSpecial = () => {
+        if (p.finisher < 100) {
+          showBanner('SPECIAL CHARGING', `${Math.round(p.finisher)}% · Land hits or collect clues.`, '#cbd5e1', 900);
+          return;
+        }
+        const roster = getRosterCharacter(toRosterCharacterId(activeCharacterIdRef.current));
+        const special = roster.abilities.special;
+        const power = getCharacterStatMultipliers(roster.id).powerMult;
+        p.finisher = 0;
+        p.pose = 'finisher';
+        p.actionTimer = 0.36;
+        p.actionDuration = 0.36;
+        p.invulnTimer = Math.max(p.invulnTimer, special.specialId === 'shell_guard' ? 3.2 : 0.45);
+        st.shake = 10;
+        switch (special.specialId) {
+          case 'flurry_rush':
+            p.vx = p.facing * 740;
+            st.slowMoUntil = now + 600;
+            for (const enemy of st.enemies) {
+              if (Math.hypot(enemy.x - p.x, enemy.y - p.y) < 280) {
+                enemy.hp -= Math.round(55 * power);
+                enemy.stunnedUntil = now + 2200;
+              }
+            }
+            break;
+          case 'tusk_slam':
+            for (const enemy of st.enemies) {
+              if (Math.hypot(enemy.x - p.x, enemy.y - p.y) < 320) {
+                enemy.hp -= Math.round(70 * power);
+                enemy.vx += Math.sign(enemy.x - p.x || 1) * 400;
+                enemy.stunnedUntil = now + 1800;
+              }
+            }
+            break;
+          case 'split_signature':
+            decoyClones2DRef.current = [
+              { x: p.x - 52, y: p.y, expiresAt: now + 4500 },
+              { x: p.x + 52, y: p.y, expiresAt: now + 4500 },
+            ];
+            p.rageUntil = now + 3200;
+            break;
+          case 'tidal_wave':
+            p.hp = Math.min(p.maxHp, p.hp + 30);
+            for (const enemy of st.enemies) {
+              if (Math.hypot(enemy.x - p.x, enemy.y - p.y) < 340) {
+                enemy.hp -= Math.round(45 * power);
+                enemy.vx += Math.sign(enemy.x - p.x || p.facing) * 440;
+              }
+            }
+            break;
+          case 'shell_guard':
+            p.shieldUntil = now + 3200;
+            break;
+          case 'liquidity_burst':
+            for (const enemy of st.enemies) {
+              if (Math.hypot(enemy.x - p.x, enemy.y - p.y) < 380) {
+                enemy.x += (p.x - enemy.x) * 0.35;
+                enemy.hp -= Math.round(78 * power);
+                enemy.stunnedUntil = now + 1200;
+              }
+            }
+            break;
+          case 'bubble_barrage':
+            for (let shot = 0; shot < 8; shot += 1) {
+              const spread = (shot - 3.5) * 0.11;
+              st.projectiles.push({
+                x: p.x + p.facing * 28,
+                y: p.y - 48,
+                vx: Math.cos(spread) * p.facing * 840,
+                vy: Math.sin(spread) * 560,
+                owner: 'player',
+                color: '#7dd3fc',
+                radius: 9,
+                damage: Math.round(28 * power),
+              });
+            }
+            break;
+          case 'consensus_overload':
+            st.projectiles.push({
+              x: p.x + p.facing * 28,
+              y: p.y - 48,
+              vx: p.facing * 1100,
+              vy: 0,
+              owner: 'player',
+              color: '#22d3ee',
+              radius: 15,
+              damage: Math.round(90 * power),
+              piercing: true,
+            });
+            break;
+        }
+        spawnParticles(p.x, p.y - 42, roster.colors.accentHex, 22, 240);
+        soundEngine.playSlam();
+        showBanner(`${special.name.toUpperCase()}!`, special.description, roster.colors.accentHex, 1250);
+      };
 
       // === SIDE-VIEW MULTI-DECK ESCAPE ACTIONS ===
       if (st.mode === 'stickman_brawl') {
@@ -1587,7 +1843,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             soundEngine.playDash();
             spawnParticles(p.x, p.y, '#bae6fd', 5, 110);
           } else {
-            p.jumpBufferTimer = 0.14;
+            p.jumpBufferTimer = getTwoDConfig(st.mode).movement.jumpBufferSeconds;
           }
           return;
         }
@@ -1610,16 +1866,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         if (action === 'special') {
-          st.radarPingUntil = now + 2600;
-          soundEngine.playPickup('power');
-          const found = st.escapeClues.filter((c) => c.collected).length;
-          const allFound = found >= st.escapeClues.length;
-          showBanner(
-            allFound ? 'RADAR: FOLLOW GREEN ARROW TO AIRLOCK!' : 'RADAR PING: FOLLOW GOLD ARROW TO CLUE!',
-            undefined,
-            allFound ? '#34d399' : '#fde047',
-            1300
-          );
+          useCharacterSpecial();
           return;
         }
 
@@ -1673,7 +1920,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           soundEngine.playDash();
           spawnParticles(p.x, p.y, '#bae6fd', 6, 120);
         } else {
-          p.jumpBufferTimer = 0.14;
+          p.jumpBufferTimer = getTwoDConfig(st.mode).movement.jumpBufferSeconds;
         }
         return;
       }
@@ -1703,28 +1950,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       if (st.mode === 'stickman_run') {
         if (action === 'special') {
-          if (p.finisher < 100) {
-            showBanner('NEED 100% MEGA CHARGE!', 'Hit crates & boss to charge', '#94a3b8', 900);
-            return;
-          }
-          p.finisher = 0;
-          p.pose = 'finisher';
-          p.actionTimer = 0.3;
-          p.actionDuration = 0.3;
-          st.shake = 10;
-          st.projectiles.push({
-            x: p.x + 30,
-            y: p.y - 48,
-            vx: 1020,
-            vy: 0,
-            owner: 'player',
-            color: '#fbbf24',
-            radius: 17,
-            damage: 95,
-            piercing: true,
-          });
-          soundEngine.playSlam();
-          showBanner('GLACIER MEGA-BEAM!', undefined, '#fbbf24', 950);
+          useCharacterSpecial();
           return;
         }
         if (action === 'heavy') {
@@ -2015,8 +2241,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       else if (k === 'j') triggerAction('jab');
       else if (k === 'k') triggerAction('heavy');
       else if (k === 'l') triggerAction('special');
+      else if (k === 'q') triggerAction('powerup');
       else if (k === ' ') triggerAction('dash');
       else if (k === 'e') triggerAction('interact');
+      else if (k === 'r' && stateRef.current?.mode === 'stickman_brawl') {
+        const st = stateRef.current;
+        st.radarPingUntil = performance.now() + 2600;
+        showBanner('RADAR PING', 'Follow the marker to the next clue or airlock.', '#fde047', 1300);
+      }
       else if (k === '1') triggerAction('wave');
     };
 
@@ -2060,11 +2292,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         soundEngine.playDash();
         return;
       }
-      const finalDmg = guarding ? Math.max(2, Math.round(dmg * 0.35)) : dmg;
+      st.hitStopUntil = Math.max(st.hitStopUntil, now + getTwoDConfig(st.mode).presentation.hitStopMs);
+      const characterId = toRosterCharacterId(activeCharacterIdRef.current);
+      const characterStats = getCharacterStatMultipliers(characterId);
+      const finalDmg = guarding
+        ? Math.max(2, Math.round(dmg * 0.35))
+        : Math.max(1, Math.round(dmg * characterStats.damageTakenMult));
       p.hp = Math.max(0, p.hp - finalDmg);
       p.flashTimer = 0.18;
       p.invulnTimer = 0.6;
-      p.vx = knockX;
+      p.vx = knockX * (characterId === 'walrus' ? 0.65 : 1);
       if (st.mode === 'stickman_brawl') p.vy = knockY !== 0 ? knockY : -180;
       p.pose = 'hurt';
       p.actionTimer = 0.22;
@@ -2075,6 +2312,30 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       spawnParticles(p.x, p.y - 42, '#ef4444', 10, 180);
 
       if (p.hp <= 0) {
+        if (st.checkpoint && st.checkpointRespawnAvailable) {
+          st.checkpointRespawnAvailable = false;
+          if (st.mode === 'stickman_run') {
+            const rollbackDistance = Math.max(0, st.runnerScroll - st.checkpoint.runnerScroll);
+            st.runnerScroll = st.checkpoint.runnerScroll;
+            st.runnerPlatforms.forEach((platform) => { platform.x += rollbackDistance; });
+            st.runnerHazards.forEach((hazard) => { hazard.x += rollbackDistance; });
+            st.pickups.forEach((pickup) => { pickup.x += rollbackDistance; });
+          }
+          p.x = st.checkpoint.x;
+          p.y = st.checkpoint.y;
+          p.vx = 0;
+          p.vy = 0;
+          p.hp = Math.max(1, Math.ceil(p.maxHp * 0.5));
+          p.grounded = true;
+          p.jumpsLeft = 2;
+          p.invulnTimer = 1.8;
+          p.pose = 'hurt';
+          p.actionTimer = 0.35;
+          st.projectiles = [];
+          st.combo = 0;
+          showBanner('CHECKPOINT RESPAWN', 'Half health restored · checkpoint used.', '#34d399', 1600);
+          return;
+        }
         finishMatch(false);
       }
     };
@@ -2083,7 +2344,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const st = stateRef.current;
       if (!st) return;
       const now = performance.now();
-      const mult = now < st.player.rageUntil ? 1.6 : 1;
+      st.hitStopUntil = Math.max(st.hitStopUntil, now + getTwoDConfig(st.mode).presentation.hitStopMs);
+      const heroPower = getCharacterStatMultipliers(activeCharacterIdRef.current).powerMult;
+      const mult = (now < st.player.rageUntil ? 1.6 : 1) * heroPower;
       const dealt = Math.round(dmg * mult);
       e.hp = Math.max(0, e.hp - dealt);
       e.flashTimer = 0.16;
@@ -2111,7 +2374,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       spawnParticles(e.x, e.y - 46, '#7dd3fc', 10, 210);
     };
 
-    const spawnDropBurst = (x: number, y: number, count: number, includePowerUp = false) => {
+    const spawnDropBurst = (x: number, y: number, count: number, _includePowerUp = false) => {
       const st = stateRef.current;
       if (!st) return;
       for (let i = 0; i < count; i++) {
@@ -2121,16 +2384,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           y: y - 34,
           vy: -140 - Math.random() * 90,
           kind: i === 0 && Math.random() < 0.45 ? 'gem' : 'drop',
-        });
-      }
-      if (includePowerUp) {
-        const kinds: Pickup2D['kind'][] = ['medkit', 'shield', 'shield', 'rage', 'magnet'];
-        st.pickups.push({
-          id: `pu_${Math.random().toString(36).slice(2, 8)}`,
-          x,
-          y: y - 42,
-          vy: -170,
-          kind: kinds[Math.floor(Math.random() * kinds.length)],
         });
       }
     };
@@ -2359,10 +2612,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       )
         return;
       const now = performance.now();
+      if (now < st.hitStopUntil) return;
       const p = st.player;
+      const groundedAtStepStart = p.grounded;
       const keys = keysRef.current;
+      const movementTuning = getTwoDConfig(st.mode).movement;
+      const characterSpeedMult = getCharacterStatMultipliers(activeCharacterIdRef.current).speedMult;
 
-      const slowFactor = st.mode === 'stickman_wrestling' && now < st.slowMoUntil ? 0.38 : 1;
+      const slowFactor = now < st.slowMoUntil ? 0.38 : 1;
 
       st.elapsed += dt;
       st.timeLeft = Math.max(0, st.timeLeft - dt);
@@ -2385,6 +2642,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       p.dashCooldown = Math.max(0, p.dashCooldown - dt);
       p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
       p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
+      p.landingTimer = Math.max(0, (p.landingTimer ?? 0) - dt);
 
       const autoAssistReady =
         autoFireRef.current &&
@@ -2404,46 +2662,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       st.runnerHeavyCd = Math.max(0, st.runnerHeavyCd - dt);
 
-      // Periodic randomized power-up loot drops (including Frost Shield) in Raid & Clue Escape
-      if (st.mode === 'stickman_wrestling' || st.mode === 'stickman_brawl') {
-        st.pickupSpawnTimer -= dt;
-        if (st.pickupSpawnTimer <= 0) {
-          st.pickupSpawnTimer = 11 + Math.random() * 5;
-          if (st.pickups.length < 18) {
-            const dropPool: Pickup2D['kind'][] = ['shield', 'medkit', 'rage', 'magnet', 'shield'];
-            const kind = dropPool[Math.floor(Math.random() * dropPool.length)];
-            if (st.mode === 'stickman_wrestling') {
-              const dropX = Math.max(
-                140,
-                Math.min(st.levelEndX - 180, p.x + p.facing * (140 + Math.random() * 140))
-              );
-              st.pickups.push({
-                id: `lpu_${Math.random().toString(36).slice(2, 8)}`,
-                x: dropX,
-                y: 80,
-                vy: 40,
-                kind,
-              });
-            } else {
-              // Drop Frost Shield or other power-up onto current or adjacent deck floor
-              const curDeck = findNearestStationDeckFloor(p.y);
-              const dropX = Math.max(
-                110,
-                Math.min(STATION_W - 110, p.x + p.facing * (135 + Math.random() * 145))
-              );
-              st.pickups.push({
-                id: `spu_${Math.random().toString(36).slice(2, 8)}`,
-                x: dropX,
-                y: curDeck - 64,
-                vy: 20,
-                kind,
-              });
-              spawnParticles(dropX, curDeck - 40, '#38bdf8', 8, 130);
-            }
-          }
-        }
-      }
-
       // === MODE 1: KILLER BEAN-STYLE SIDE-SCROLLING LEVEL RAID ('stickman_wrestling') ===
       if (st.mode === 'stickman_wrestling') {
         const moveLeft = Boolean(keys['a'] || keys['arrowleft']);
@@ -2456,7 +2674,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         const playerSlowed = now < (p.slowUntil || 0);
-        const maxSpeed = 375 * (now < p.rageUntil ? 1.2 : 1) * (playerSlowed ? 0.56 : 1);
+        const maxSpeed = 375 * characterSpeedMult * (now < p.rageUntil ? 1.2 : 1) * (playerSlowed ? 0.56 : 1);
         if (p.dashTimer > 0) {
           p.vx *= Math.pow(0.24, dt);
           p.pose = 'slide';
@@ -2464,7 +2682,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         } else {
           if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
           const targetVx = moveDir * maxSpeed * (p.actionTimer > 0 ? 0.8 : 1);
-          p.vx += (targetVx - p.vx) * Math.min(1, dt * (moveDir !== 0 ? 18 : 14));
+          p.vx += (targetVx - p.vx) * Math.min(1, dt * (moveDir !== 0 ? movementTuning.acceleration : movementTuning.friction));
           if (moveDir !== 0) p.facing = moveDir > 0 ? 1 : -1;
           if (p.actionTimer <= 0) {
             if (sliding && p.grounded) p.pose = 'slide';
@@ -2488,7 +2706,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               p.vy = 0;
               p.grounded = true;
               p.jumpsLeft = 2;
-              p.coyoteTimer = 0.12;
+              p.coyoteTimer = movementTuning.coyoteSeconds;
             }
           }
         }
@@ -2497,9 +2715,17 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           p.vy = 0;
           p.grounded = true;
           p.jumpsLeft = 2;
-          p.coyoteTimer = 0.12;
+          p.coyoteTimer = movementTuning.coyoteSeconds;
         }
-        if (wasGrounded && !p.grounded && p.vy >= 0) p.coyoteTimer = 0.12;
+        if (wasGrounded && !p.grounded && p.vy >= 0) p.coyoteTimer = movementTuning.coyoteSeconds;
+        const checkpointProgress = p.x / Math.max(1, st.levelEndX);
+        const nextRaidCheckpoint = BEAN_RAID_2D_CONFIG.checkpointProgress[st.checkpointProgress];
+        if (p.grounded && nextRaidCheckpoint !== undefined && checkpointProgress >= nextRaidCheckpoint) {
+          st.checkpoint = { x: p.x, y: p.y, runnerScroll: st.runnerScroll };
+          st.checkpointRespawnAvailable = true;
+          st.checkpointProgress += 1;
+          showBanner('CHECKPOINT SAVED', 'One rescue available from here.', '#34d399', 1200);
+        }
 
         // Dynamic Syndicate Aerial Obstacle Drops ahead of player
         st.airdropCooldown -= dt;
@@ -2582,7 +2808,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 p.vy = 0;
                 p.grounded = true;
                 p.jumpsLeft = 2;
-                p.coyoteTimer = 0.12;
+                p.coyoteTimer = movementTuning.coyoteSeconds;
               } else if (p.y > topY + 10 && p.y - 68 < obs.y) {
                 p.x = p.x < obs.x ? obs.x - halfW : obs.x + halfW;
                 p.vx = 0;
@@ -2680,6 +2906,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             spawnDropBurst(e.x, e.y, e.isBoss ? 4 : 2, e.isBoss || Math.random() < 0.35);
             spawnParticles(e.x, e.y - 40, e.stroke || '#fb7185', 18, 250);
             if (e.isBoss) {
+              if (activeLevelRef.current?.kind === 'boss') {
+                st.pickups.push({
+                  id: `boss_slowshot_${activeLevelRef.current.id}`,
+                  x: e.x,
+                  y: e.y - 74,
+                  vy: -120,
+                  kind: 'mega_shot',
+                  strategic: true,
+                });
+              }
               showBanner('GATE BOSS DEFEATED!', 'EXTRACTION EXIT UNLOCKED!', '#34d399', 2000);
             }
             st.enemies.splice(i, 1);
@@ -2893,7 +3129,29 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             st.score += 350;
             st.drops += 5;
             soundEngine.playBell(2);
-            if (activeLevelRef.current || st.waveOrBout >= 3) {
+            if (activeLevelRef.current?.kind === 'endless') {
+              st.waveOrBout += 1;
+              const nextStage = buildRaidStage(
+                Math.min(3, st.waveOrBout),
+                st.waveOrBout % 2 === 0 ? 'aurora_violet' : 'golden_frost',
+                Math.min(24, activeLevelRef.current.enemyCount + st.waveOrBout)
+              );
+              st.levelEndX = nextStage.levelEndX;
+              st.raidPlatforms = nextStage.platforms;
+              st.raidBarrels = nextStage.barrels;
+              st.raidObstacles = nextStage.obstacles;
+              st.airdropCooldown = 2.6;
+              st.enemies = nextStage.enemies;
+              st.pickups = nextStage.pickups;
+              st.projectiles = [];
+              p.x = 160;
+              p.y = RAID_FLOOR;
+              p.vx = 0;
+              p.vy = 0;
+              p.slowUntil = 0;
+              st.cameraX = 0;
+              refillPlayerFullLife(`ENDLESS WAVE ${st.waveOrBout}`, 'Extraction cleared · next wave incoming.');
+            } else if (activeLevelRef.current || st.waveOrBout >= 3) {
               finishMatch(true);
               return;
             } else {
@@ -2935,7 +3193,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         const climbing = Boolean(activeLadder && (moveUp || (moveDown && p.y < DECK3_FLOOR - 4)));
 
         const playerSlowed = now < (p.slowUntil || 0);
-        const maxSpeed = 315 * (now < p.rageUntil ? 1.24 : 1) * (playerSlowed ? 0.54 : 1);
+        const maxSpeed = 315 * characterSpeedMult * (now < p.rageUntil ? 1.24 : 1) * (playerSlowed ? 0.54 : 1);
 
         if (moveDown && p.grounded && !activeLadder) {
           p.dropThroughUntil = now + 220;
@@ -2947,15 +3205,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           if (Math.random() < 0.65) spawnParticles(p.x, p.y - 34, '#2dd4bf', 1, 55);
         } else if (climbing) {
           if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
-          p.vx = dx * 110;
-          p.vy = moveUp ? -285 : moveDown ? 295 : 0;
+          p.vx = dx * 110 * characterSpeedMult;
+          p.vy = moveUp ? -285 * characterSpeedMult : moveDown ? 295 * characterSpeedMult : 0;
           if (dx !== 0) p.facing = dx > 0 ? 1 : -1;
           p.grounded = false;
           p.jumpsLeft = 1;
           if (p.actionTimer <= 0) p.pose = 'run';
         } else {
           if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
-          p.vx += (dx * maxSpeed - p.vx) * Math.min(1, dt * (dx !== 0 ? 18 : 14));
+          p.vx += (dx * maxSpeed - p.vx) * Math.min(1, dt * (dx !== 0 ? movementTuning.acceleration : movementTuning.friction));
           if (dx !== 0) p.facing = dx > 0 ? 1 : -1;
           p.vy += 1380 * dt;
           if (p.actionTimer <= 0) {
@@ -2978,7 +3236,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         p.grounded = pStep.hitFloor && !climbing;
         if (p.grounded) {
           p.jumpsLeft = 2;
-          p.coyoteTimer = 0.12;
+          p.coyoteTimer = movementTuning.coyoteSeconds;
           if (p.jumpBufferTimer > 0) {
             p.jumpBufferTimer = 0;
             p.vy = -595;
@@ -2987,7 +3245,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             soundEngine.playDash();
           }
         } else if (wasGrounded && p.vy >= 0) {
-          p.coyoteTimer = 0.12;
+          p.coyoteTimer = movementTuning.coyoteSeconds;
         }
 
         // Step Grounded Station Floor Obstacles (Cryo Spills, Shock Wires, Cargo Blocks, Mines)
@@ -3067,6 +3325,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             spawnDropBurst(imp.x, imp.y, imp.isBoss ? 5 : 2, imp.isBoss || Math.random() < 0.45);
             spawnParticles(imp.x, imp.y - 36, '#ef4444', 18, 220);
             if (imp.isBoss) {
+              if (activeLevelRef.current?.kind === 'boss') {
+                st.pickups.push({
+                  id: `airlock_boss_mega_${activeLevelRef.current.id}`,
+                  x: imp.x,
+                  y: imp.y - 74,
+                  vy: -120,
+                  kind: 'mega_shot',
+                  strategic: true,
+                });
+              }
               showBanner('AIRLOCK WARDEN DEFEATED!', 'ESCAPE SHUTTLE READY!', '#34d399', 2200);
             } else if (st.stationHazards.length < 18 && Math.random() < 0.55) {
               const dropDeck = findNearestStationDeckFloor(imp.y);
@@ -3411,7 +3679,22 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             st.drops += 8;
             st.gems += 3;
             soundEngine.playBell(2);
-            if (activeLevelRef.current || st.waveOrBout >= 3) {
+            if (activeLevelRef.current?.kind === 'endless') {
+              st.waveOrBout += 1;
+              const nextSec = buildEscapeSector(Math.min(3, st.waveOrBout), 4 + st.waveOrBout);
+              st.escapeClues = nextSec.clues;
+              st.stationHazards = nextSec.hazards;
+              st.enemies = nextSec.imposters;
+              st.pickups = nextSec.pickups;
+              st.projectiles = [];
+              p.x = 930;
+              p.y = DECK2_FLOOR;
+              p.vx = 0;
+              p.vy = 0;
+              p.slowUntil = 0;
+              st.radarPingUntil = now + 2600;
+              refillPlayerFullLife(`ENDLESS SECTOR ${st.waveOrBout}`, 'Airlock cleared · next sector incoming.');
+            } else if (activeLevelRef.current || st.waveOrBout >= 3) {
               finishMatch(true);
               return;
             } else {
@@ -3439,14 +3722,21 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         // === MODE 3: STICKMAN GLACIER RUN (WITH DROPPED HAZARDS & END-OF-LEVEL BOSS) ===
         const playerSlowed = now < (p.slowUntil || 0);
         const turbo = now < p.rageUntil ? 1.35 : 1;
-        st.runnerSpeed = Math.min(640, (370 + st.elapsed * 2.1) * turbo * (playerSlowed ? 0.68 : 1));
+        st.runnerSpeed = Math.min(640, (370 + st.elapsed * 2.1) * characterSpeedMult * turbo * (playerSlowed ? 0.68 : 1));
         st.runnerScroll += st.runnerSpeed * dt;
         st.score += st.runnerSpeed * dt * 0.04;
 
         const distMeters = Math.floor(st.runnerScroll / 16);
         const runnerBossAlive = st.enemies.some((e) => e.isBoss);
-        if (!runnerBossAlive && distMeters >= st.waveOrBout * 560) {
-          const bossHp = 240 + st.waveOrBout * 90;
+        const runnerLevel = activeLevelRef.current;
+        const baseTargetMeters = Math.round((runnerLevel?.stageLengthMult ?? 1) * 900);
+        const targetMeters = baseTargetMeters + (runnerLevel?.kind === 'endless' ? (st.waveOrBout - 1) * 420 : 0);
+        if (
+          !runnerBossAlive &&
+          (runnerLevel?.kind === 'boss' || runnerLevel?.kind === 'endless') &&
+          distMeters >= targetMeters
+        ) {
+          const bossHp = runnerLevel?.boss?.maxHp ?? 240 + st.waveOrBout * 90;
           st.enemies.push({
             x: CANVAS_W + 70,
             y: 350,
@@ -3477,21 +3767,31 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             ropeBoostUntil: 0,
             hasHitCurrentSwing: false,
             id: `runner_boss_${st.waveOrBout}`,
-            name: st.waveOrBout >= 3 ? 'Cryo Mech Emperor' : `Frost Interceptor Lv.${st.waveOrBout}`,
+            name: runnerLevel?.boss?.name ?? `Frost Interceptor · Wave ${st.waveOrBout}`,
             stroke: '#f43f5e',
             accent: '#fbbf24',
             isBoss: true,
-            aiCooldown: 1.2,
+            aiCooldown: Math.max(0.65, 1.2 / (runnerLevel?.spawnRateMult ?? 1)),
             bossPhaseCd: 3.1,
             bossState: 'idle',
           });
           soundEngine.playBell(1);
           showBanner(
-            `LEVEL ${st.waveOrBout} BOSS: ${st.waveOrBout >= 3 ? 'CRYO MECH EMPEROR!' : 'FROST INTERCEPTOR!'}`,
-            'Blast with J (Rapid) · K (Heavy) · L (Mega Beam)',
-            '#f43f5e',
+            `${runnerLevel?.kind === 'endless' ? `WAVE ${st.waveOrBout}` : `LEVEL ${runnerLevel?.id}`} BOSS: ${runnerLevel?.boss?.name ?? 'FROST INTERCEPTOR'}!`,
+            'Attack pattern: dodge the charge, then strike during recovery.',
+            runnerLevel?.boss?.accentHex ?? '#f43f5e',
             2200
           );
+        } else if (
+          !runnerBossAlive &&
+          runnerLevel &&
+          runnerLevel.kind !== 'boss' &&
+          runnerLevel.kind !== 'endless' &&
+          runnerLevel.kind !== 'bonus' &&
+          distMeters >= targetMeters
+        ) {
+          finishMatch(true);
+          return;
         }
 
         // Step Runner Level Boss NPC
@@ -3510,8 +3810,24 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             spawnDropBurst(b.x, b.y, 4, true);
             spawnParticles(b.x, b.y - 45, '#fb7185', 24, 280);
             soundEngine.playBell(2);
+            if (runnerLevel?.kind === 'boss') {
+              st.pickups.push({
+                id: `runner_boss_mega_${runnerLevel.id}`,
+                x: b.x,
+                y: b.y - 72,
+                vy: 0,
+                kind: 'mega_shot',
+                strategic: true,
+              });
+            }
             st.enemies.splice(bi, 1);
-            if (activeLevelRef.current || st.waveOrBout >= 3) {
+            if (runnerLevel?.kind === 'endless') {
+              st.waveOrBout += 1;
+              refillPlayerFullLife(
+                `ENDLESS WAVE ${st.waveOrBout}`,
+                'Boss defeated · the next wave is approaching.'
+              );
+            } else if (runnerLevel || st.waveOrBout >= 3) {
               finishMatch(true);
               return;
             } else {
@@ -3608,7 +3924,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         p.vy += 1580 * dt;
         p.y += p.vy * dt;
 
-        for (const plat of st.runnerPlatforms) plat.x -= st.runnerSpeed * dt;
+        for (const plat of st.runnerPlatforms) {
+          plat.x -= st.runnerSpeed * dt;
+          if (plat.moving && plat.baseY !== undefined) {
+            plat.y =
+              plat.baseY +
+              Math.sin(st.elapsed * GLACIER_RUN_2D_CONFIG.platformMotion.cyclesPerSecond + (plat.movePhase || 0)) *
+                GLACIER_RUN_2D_CONFIG.platformMotion.amplitude;
+          }
+          if (plat.crumbleTimer !== undefined) plat.crumbleTimer -= dt;
+        }
         for (const hz of st.runnerHazards) {
           hz.x -= st.runnerSpeed * dt;
           if (hz.kind === 'falling_boulder' && !hz.landed) {
@@ -3626,49 +3951,66 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
         for (const pk of st.pickups) pk.x -= st.runnerSpeed * dt;
 
-        st.runnerPlatforms = st.runnerPlatforms.filter((pl) => pl.x + pl.w > -120);
+        st.runnerPlatforms = st.runnerPlatforms.filter(
+          (pl) => pl.x + pl.w > -120 && (pl.crumbleTimer === undefined || pl.crumbleTimer > 0)
+        );
         const lastPlat = st.runnerPlatforms[st.runnerPlatforms.length - 1];
         if (lastPlat && lastPlat.x + lastPlat.w < CANVAS_W + 450) {
-          const gap = runnerBossAlive ? 65 + Math.random() * 65 : 90 + Math.random() * 125;
+          const platformOrdinal = st.runnerPlatformOrdinal++;
+          const runnerSeed = runnerLevel?.dailySeed ?? runnerLevel?.order ?? 1;
+          const gapRoll = deterministicUnit(runnerSeed, platformOrdinal * 7);
+          const heightRoll = deterministicUnit(runnerSeed, platformOrdinal * 7 + 1);
+          const widthRoll = deterministicUnit(runnerSeed, platformOrdinal * 7 + 2);
+          const gapFrequency = Math.max(0.5, runnerLevel?.gapFrequency ?? 1);
+          const gap = (runnerBossAlive ? 65 + gapRoll * 65 : 90 + gapRoll * 125) / gapFrequency;
           const nx = lastPlat.x + lastPlat.w + gap;
           const ny = runnerBossAlive
             ? 455
-            : Math.max(310, Math.min(520, lastPlat.y + (Math.random() - 0.5) * 140));
-          const nw = runnerBossAlive ? 420 : 280 + Math.random() * 340;
-          st.runnerPlatforms.push({ x: nx, y: ny, w: nw });
+            : Math.max(310, Math.min(520, lastPlat.y + (heightRoll - 0.5) * 140));
+          const nw = runnerBossAlive ? 420 : 280 + widthRoll * 340;
+          const movingPlatformCount = runnerLevel?.movingPlatforms ?? 0;
+          const crumblingPlatformCount = runnerLevel?.crumblingPlatforms ?? 0;
+          const moving = platformOrdinal % 6 < movingPlatformCount;
+          const crumbling = platformOrdinal % 6 < crumblingPlatformCount;
+          st.runnerPlatforms.push({
+            x: nx,
+            y: ny,
+            w: nw,
+            moving,
+            baseY: ny,
+            movePhase: gapRoll * Math.PI * 2,
+            crumbling,
+          });
 
+          let coinIndex = 0;
           for (let px = nx + 55; px < nx + nw - 55; px += 65) {
-            if (Math.random() < 0.7) {
+            const coinRoll = deterministicUnit(runnerSeed, platformOrdinal * 101 + coinIndex);
+            if (coinRoll < 0.7) {
               st.pickups.push({
-                id: `rp_${Math.random()}`,
+                id: `rp_${platformOrdinal}_${coinIndex}`,
                 x: px,
-                y: ny - 48 - (Math.random() < 0.35 ? 55 : 0),
+                y: ny - 48 - (deterministicUnit(runnerSeed, platformOrdinal * 101 + coinIndex + 40) < 0.35 ? 55 : 0),
                 vy: 0,
-                kind: Math.random() < 0.22 ? 'gem' : 'drop',
+                kind: coinRoll > 0.52 ? 'gem' : 'drop',
               });
             }
+            coinIndex += 1;
           }
-          if (Math.random() < 0.34) {
-            const kinds: Pickup2D['kind'][] = ['medkit', 'shield', 'shield', 'rage', 'magnet'];
-            st.pickups.push({
-              id: `rpu_${Math.random()}`,
-              x: nx + nw * 0.5,
-              y: ny - 95,
-              vy: 0,
-              kind: kinds[Math.floor(Math.random() * kinds.length)],
-            });
-          }
-          if (!runnerBossAlive && nw > 260 && Math.random() < 0.88) {
-            const roll = Math.random();
+          const safeZoneRoll = deterministicUnit(runnerSeed, platformOrdinal * 17 + 3);
+          const hazardRoll = deterministicUnit(runnerSeed, platformOrdinal * 17 + 4);
+          const safeZoneChance = (runnerLevel?.safeZoneLengthMult ?? 1) * 0.28;
+          const hazardChance = Math.min(0.96, 0.3 + ((runnerLevel?.hazardDensity ?? 1) - 0.7) * 0.42);
+          if (!runnerBossAlive && nw > 260 && safeZoneRoll >= safeZoneChance && hazardRoll < hazardChance) {
+            const roll = deterministicUnit(runnerSeed, platformOrdinal * 17 + 5);
             if (roll < 0.24) {
-              st.runnerHazards.push({ id: `hz_${Math.random()}`, x: nx + nw * 0.55, y: ny, w: 38, h: 36, kind: 'spike', hp: 99 });
+              st.runnerHazards.push({ id: `hz_${platformOrdinal}`, x: nx + nw * 0.55, y: ny, w: 38, h: 36, kind: 'spike', hp: 99 });
             } else if (roll < 0.46) {
-              st.runnerHazards.push({ id: `hz_${Math.random()}`, x: nx + nw * 0.52, y: ny - 54, w: 58, h: 48, kind: 'icicle', hp: 99 });
+              st.runnerHazards.push({ id: `hz_${platformOrdinal}`, x: nx + nw * 0.52, y: ny - 54, w: 58, h: 48, kind: 'icicle', hp: 99 });
             } else if (roll < 0.68) {
-              st.runnerHazards.push({ id: `hz_${Math.random()}`, x: nx + nw * 0.62, y: ny, w: 44, h: 48, kind: 'crate', hp: 1 });
+              st.runnerHazards.push({ id: `hz_${platformOrdinal}`, x: nx + nw * 0.62, y: ny, w: 44, h: 48, kind: 'crate', hp: 1 });
             } else if (roll < 0.85) {
               st.runnerHazards.push({
-                id: `hz_${Math.random()}`,
+                id: `hz_${platformOrdinal}`,
                 x: nx + nw * 0.5,
                 y: -30,
                 w: 44,
@@ -3680,7 +4022,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 landed: false,
               });
             } else {
-              st.runnerHazards.push({ id: `hz_${Math.random()}`, x: nx + nw * 0.42, y: ny, w: 92, h: 14, kind: 'sludge', hp: 99 });
+              st.runnerHazards.push({ id: `hz_${platformOrdinal}`, x: nx + nw * 0.42, y: ny, w: 92, h: 14, kind: 'sludge', hp: 99 });
             }
           }
         }
@@ -3694,7 +4036,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               p.vy = 0;
               p.grounded = true;
               p.jumpsLeft = 2;
-              p.coyoteTimer = 0.12;
+              p.coyoteTimer = movementTuning.coyoteSeconds;
+              if (pl.crumbling && pl.crumbleTimer === undefined) {
+                pl.crumbleTimer = GLACIER_RUN_2D_CONFIG.platformMotion.crumbleSeconds;
+                showBanner('CRUMBLING ICE!', 'Move before the ledge gives way.', '#fbbf24', 800);
+              }
               if (p.jumpBufferTimer > 0) {
                 p.jumpBufferTimer = 0;
                 p.vy = -645 * (playerSlowed ? 0.9 : 1);
@@ -3705,12 +4051,20 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
           }
         }
-        if (wasGrounded && !p.grounded && p.vy >= 0) p.coyoteTimer = 0.12;
+        if (wasGrounded && !p.grounded && p.vy >= 0) p.coyoteTimer = movementTuning.coyoteSeconds;
+        const nextRunCheckpoint = GLACIER_RUN_2D_CONFIG.checkpointProgress[st.checkpointProgress];
+        const runProgress = st.runnerScroll / Math.max(1, st.levelEndX);
+        if (p.grounded && nextRunCheckpoint !== undefined && runProgress >= nextRunCheckpoint) {
+          st.checkpoint = { x: p.x, y: p.y, runnerScroll: st.runnerScroll };
+          st.checkpointRespawnAvailable = true;
+          st.checkpointProgress += 1;
+          showBanner('CHECKPOINT SAVED', 'One rescue available from here.', '#34d399', 1200);
+        }
 
         if (p.y > CANVAS_H + 80) {
           handlePlayerDamage(25, 0);
           const safePlat = st.runnerPlatforms.find((pl) => pl.x + pl.w > 180) || st.runnerPlatforms[0];
-          if (safePlat) {
+          if (p.y > CANVAS_H + 80 && safePlat) {
             p.x = Math.max(180, Math.min(340, safePlat.x + 80));
             p.y = safePlat.y - 120;
             p.vy = 0;
@@ -3933,6 +4287,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       // === PICKUPS ===
       for (let i = st.pickups.length - 1; i >= 0; i--) {
         const pk = st.pickups[i];
+        if (pk.visible === false) {
+          if (pk.respawnAt && now >= pk.respawnAt) {
+            pk.visible = true;
+            pk.respawnAt = undefined;
+          } else {
+            continue;
+          }
+        }
         if (st.mode === 'stickman_wrestling' || st.mode === 'stickman_brawl') {
           const deckTarget =
             st.mode === 'stickman_brawl' ? findNearestStationDeckFloor(pk.y + 18) : RAID_FLOOR;
@@ -3968,6 +4330,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
         }
 
+        const isStoredSpecial = pk.kind === 'slow_mo' || pk.kind === 'mega_shot';
+        if (isStoredSpecial && st.storedSpecial) continue;
+
         if (Math.hypot(pk.x - p.x, pk.y - (p.y - 34)) < 50) {
           if (pk.kind === 'drop') {
             st.drops += 1;
@@ -3982,22 +4347,61 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             soundEngine.playPickup('power');
             showBanner('+35 HP MEDKIT!', undefined, '#22c55e', 900);
           } else if (pk.kind === 'shield') {
-            p.shieldUntil = now + 10000;
+            p.shieldUntil = now + getTwoDConfig(st.mode).powerUpDurations.shield * 1000;
             soundEngine.playPickup('power');
             spawnParticles(pk.x, pk.y, '#38bdf8', 14, 210);
-            showBanner('FROST SHIELD ACTIVE (10s)', 'Invulnerable to enemy contact!', '#38bdf8', 1100);
+            showBanner(`FROST SHIELD ACTIVE (${getTwoDConfig(st.mode).powerUpDurations.shield}s)`, 'Invulnerable to enemy contact!', '#38bdf8', 1100);
           } else if (pk.kind === 'rage') {
-            p.rageUntil = now + 7000;
+            p.rageUntil = now + getTwoDConfig(st.mode).powerUpDurations.rage * 1000;
             soundEngine.playPickup('power');
-            showBanner('YETI RAGE BOOST (7s)', undefined, '#fb923c', 900);
+            showBanner(`YETI RAGE BOOST (${getTwoDConfig(st.mode).powerUpDurations.rage}s)`, undefined, '#fb923c', 900);
           } else if (pk.kind === 'magnet') {
-            p.magnetUntil = now + 8000;
+            p.magnetUntil = now + getTwoDConfig(st.mode).powerUpDurations.magnet * 1000;
             soundEngine.playPickup('power');
-            showBanner('DROP MAGNET (8s)', undefined, '#c084fc', 900);
+            showBanner(`DROP MAGNET (${getTwoDConfig(st.mode).powerUpDurations.magnet}s)`, undefined, '#c084fc', 900);
+          } else if (isStoredSpecial) {
+            st.storedSpecial = pk.kind;
+            soundEngine.playPickup('power');
+            showBanner(
+              `${pk.kind === 'slow_mo' ? 'SLOW-MO' : 'MEGA-SHOT'} STORED`,
+              'Press Q or Use Power-Up to activate.',
+              pk.kind === 'slow_mo' ? '#22d3ee' : '#facc15',
+              1200
+            );
           }
           spawnParticles(pk.x, pk.y, '#7dd3fc', 6, 120);
-          st.pickups.splice(i, 1);
+          if (pk.respawnSeconds) {
+            pk.visible = false;
+            pk.respawnAt = now + pk.respawnSeconds * 1000;
+          } else {
+            st.pickups.splice(i, 1);
+          }
         }
+      }
+
+      if (!groundedAtStepStart && p.grounded) {
+        p.landingTimer = getTwoDConfig(st.mode).presentation.landingSeconds;
+        spawnParticles(
+          p.x,
+          p.y - 3,
+          getTwoDConfig(st.mode).presentation.dustColor,
+          7,
+          95
+        );
+      }
+      const dustInterval = getTwoDConfig(st.mode).presentation.runDustInterval;
+      if (
+        p.grounded &&
+        p.pose === 'run' &&
+        Math.floor(st.elapsed / dustInterval) !== Math.floor((st.elapsed - dt) / dustInterval)
+      ) {
+        spawnParticles(
+          p.x - p.facing * 12,
+          p.y - 2,
+          getTwoDConfig(st.mode).presentation.dustColor,
+          2,
+          45
+        );
       }
 
       // === PARTICLES ===
@@ -4244,11 +4648,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           // Graphic Power-Ups (pulsing halo on strategic placements)
           for (const pk of st.pickups) {
+            if (pk.visible === false) continue;
             if (pk.strategic) {
               const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
               ctx.save();
               ctx.strokeStyle =
-                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#f43f5e' : '#34d399';
+                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#c084fc' : pk.kind === 'slow_mo' ? '#22d3ee' : pk.kind === 'mega_shot' ? '#facc15' : '#34d399';
               ctx.lineWidth = 2.5;
               ctx.globalAlpha = 0.7;
               ctx.beginPath();
@@ -4289,6 +4694,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             y: p.y,
             facing: p.facing,
             pose: p.pose,
+            landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
             animTime: st.elapsed,
             actionProgress: p.actionDuration > 0 ? 1 - p.actionTimer / p.actionDuration : 0,
             scale: 1.04,
@@ -4592,11 +4998,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             drawExtractionBunker(ctx, endX, RAID_FLOOR, bossAlive, nowMs * 0.001);
 
             for (const pk of st.pickups) {
+            if (pk.visible === false) continue;
             if (pk.strategic) {
               const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
               ctx.save();
               ctx.strokeStyle =
-                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#f43f5e' : '#34d399';
+                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#c084fc' : pk.kind === 'slow_mo' ? '#22d3ee' : pk.kind === 'mega_shot' ? '#facc15' : '#34d399';
               ctx.lineWidth = 2.5;
               ctx.globalAlpha = 0.72;
               ctx.beginPath();
@@ -4635,6 +5042,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               y: p.y,
               facing: p.facing,
               pose: p.pose,
+              landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
               animTime: st.elapsed,
               actionProgress: p.actionDuration > 0 ? 1 - p.actionTimer / p.actionDuration : 0,
               scale: 1.18,
@@ -4704,11 +5112,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
 
           for (const pk of st.pickups) {
+            if (pk.visible === false) continue;
             if (pk.strategic) {
               const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
               ctx.save();
               ctx.strokeStyle =
-                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#f43f5e' : '#34d399';
+                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#c084fc' : pk.kind === 'slow_mo' ? '#22d3ee' : pk.kind === 'mega_shot' ? '#facc15' : '#34d399';
               ctx.lineWidth = 2.5;
               ctx.globalAlpha = 0.72;
               ctx.beginPath();
@@ -4746,6 +5155,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             y: p.y,
             facing: p.facing,
             pose: p.pose,
+            landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
             animTime: st.elapsed,
             actionProgress: p.actionDuration > 0 ? 1 - p.actionTimer / p.actionDuration : 0,
             scale: 1.18,
@@ -4843,6 +5253,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           shieldLeft: Math.max(0, Math.ceil((p.shieldUntil - now) / 1000)),
           rageLeft: Math.max(0, Math.ceil((p.rageUntil - now) / 1000)),
           magnetLeft: Math.max(0, Math.ceil((p.magnetUntil - now) / 1000)),
+          slowMoLeft: Math.max(0, Math.ceil((st.slowMoUntil - now) / 1000)),
+          storedSpecial: st.storedSpecial,
           cluesFound,
           cluesTotal,
           currentRoom: room,
@@ -5016,6 +5428,20 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               </button>
             )}
 
+            {hud.storedSpecial && (
+              <button
+                type="button"
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  triggerAction('powerup');
+                }}
+                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border border-amber-300 bg-amber-400/90 px-3 text-[11px] font-bold uppercase text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.45)] active:scale-95 touch-none cursor-pointer"
+              >
+                <Zap className="h-3.5 w-3.5" />
+                Use {hud.storedSpecial === 'slow_mo' ? 'Slow-Mo' : 'Mega-Shot'} · Q
+              </button>
+            )}
+
             {/* Top Arc: Spin Kick (K), Slow-Mo Dive (Space), Mega-Shot (L) */}
             <div className="flex items-center gap-2">
               <button
@@ -5056,7 +5482,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
               <button
                 type="button"
-                aria-label={isBrawl ? 'Radar Ping' : 'Mega-Shot'}
+                aria-label="Character special"
                 onPointerDown={(e) => {
                   e.preventDefault();
                   try {
@@ -5067,15 +5493,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   triggerAction('special');
                 }}
                 className={`flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 text-[10px] font-bold leading-tight backdrop-blur-[2px] active:scale-90 touch-none cursor-pointer ${
-                  isBrawl
-                    ? 'border-purple-400/65 bg-[#08162a]/70 text-purple-200 active:bg-purple-400 active:text-slate-950'
-                    : megaReady
+                  megaReady
                     ? 'border-amber-200 bg-amber-400/90 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
                     : 'border-sky-400/40 bg-[#08162a]/70 text-slate-200'
                 }`}
               >
-                <span>{isBrawl ? 'Radar' : 'Mega'}</span>
-                <span className="text-[8px] opacity-75">{isBrawl ? 'L' : `${hud.finisher}%`}</span>
+                <span>Special</span>
+                <span className="text-[8px] opacity-75">L · {hud.finisher}%</span>
               </button>
             </div>
 
@@ -5548,23 +5972,33 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </div>
               )}
 
-              {(hud.shieldLeft > 0 || hud.rageLeft > 0 || hud.magnetLeft > 0) && (
-                <div className="flex flex-wrap gap-2 pt-0.5 text-[10px] font-bold">
+              {(hud.shieldLeft > 0 || hud.rageLeft > 0 || hud.magnetLeft > 0 || hud.slowMoLeft > 0 || hud.storedSpecial) && (
+                <div className="flex flex-wrap gap-x-2 gap-y-1 pt-0.5 text-[10px] font-bold">
                   {hud.shieldLeft > 0 && (
-                    <span className="inline-flex items-center gap-1 text-sky-300">
-                      <Shield className="h-3 w-3" /> Frost {hud.shieldLeft}s
+                    <span className={`flex flex-col gap-0.5 text-sky-300 ${hud.shieldLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
+                      <span className="inline-flex items-center gap-1"><Shield className="h-3 w-3" /> Shield {hud.shieldLeft}s</span>
+                      <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-sky-400" style={{ width: `${Math.min(100, (hud.shieldLeft / getTwoDConfig(selectedGameMode).powerUpDurations.shield) * 100)}%` }} /></span>
                     </span>
                   )}
                   {hud.rageLeft > 0 && (
-                    <span className="inline-flex items-center gap-1 text-orange-300">
-                      <Flame className="h-3 w-3" /> {hud.rageLeft}s
+                    <span className={`flex flex-col gap-0.5 text-orange-300 ${hud.rageLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
+                      <span className="inline-flex items-center gap-1"><Flame className="h-3 w-3" /> Rage {hud.rageLeft}s</span>
+                      <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-orange-400" style={{ width: `${Math.min(100, (hud.rageLeft / getTwoDConfig(selectedGameMode).powerUpDurations.rage) * 100)}%` }} /></span>
                     </span>
                   )}
                   {hud.magnetLeft > 0 && (
-                    <span className="inline-flex items-center gap-1 text-purple-300">
-                      <Zap className="h-3 w-3" /> {hud.magnetLeft}s
+                    <span className={`flex flex-col gap-0.5 text-purple-300 ${hud.magnetLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
+                      <span className="inline-flex items-center gap-1"><Zap className="h-3 w-3" /> Magnet {hud.magnetLeft}s</span>
+                      <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-purple-400" style={{ width: `${Math.min(100, (hud.magnetLeft / getTwoDConfig(selectedGameMode).powerUpDurations.magnet) * 100)}%` }} /></span>
                     </span>
                   )}
+                  {hud.slowMoLeft > 0 && (
+                    <span className={`flex flex-col gap-0.5 text-cyan-200 ${hud.slowMoLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
+                      <span className="inline-flex items-center gap-1"><Timer className="h-3 w-3" /> Slow-Mo {hud.slowMoLeft}s</span>
+                      <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-cyan-400" style={{ width: `${Math.min(100, (hud.slowMoLeft / getTwoDConfig(selectedGameMode).powerUpDurations.slowMo) * 100)}%` }} /></span>
+                    </span>
+                  )}
+                  {hud.storedSpecial && <span className="text-amber-200">Stored: {hud.storedSpecial.replace('_', ' ')} · Q</span>}
                 </div>
               )}
             </div>
@@ -5992,6 +6426,81 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           </div>
         )}
 
+        {phase === 'BRIEFING' && activeLevelRef.current && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#040B16]/90 p-3 sm:p-5">
+            <div
+              className="w-full max-w-lg arcade-panel rounded-2xl p-5 sm:p-7 space-y-4"
+              style={{ borderColor: `${activeLevelRef.current.themeTintHex}88` }}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Level briefing"
+            >
+              <div className="text-center">
+                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-300">
+                  {activeLevelRef.current.kind === 'boss'
+                    ? 'Boss briefing'
+                    : activeLevelRef.current.kind === 'bonus'
+                    ? 'Bonus · No penalty'
+                    : activeLevelRef.current.kind === 'daily'
+                    ? 'Daily challenge'
+                    : `Level ${activeLevelRef.current.id} briefing`}
+                </p>
+                <h2 className="title-3d-game-sm mt-1 text-2xl sm:text-3xl">
+                  {activeLevelRef.current.title}
+                </h2>
+                <p className="mt-2 text-sm text-slate-100">{activeLevelRef.current.objective}</p>
+                {activeLevelRef.current.mechanicIntroduced && activeLevelRef.current.practiceSection && (
+                  <p className="mt-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100">
+                    Practice section: learn {activeLevelRef.current.mechanicIntroduced} before the hazards intensify.
+                  </p>
+                )}
+              </div>
+              <div className="rounded-xl border border-slate-700 bg-slate-950/75 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
+                  Power-ups on this route
+                </p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {(activeLevelRef.current.powerUps2D ?? activeLevelRef.current.powerUps).map((powerUp) => (
+                    <span
+                      key={powerUp.id}
+                      className="rounded-full border border-sky-400/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-100"
+                      title={powerUp.zoneLabel}
+                    >
+                      {powerUp.kind.replace('_', ' ')}{powerUp.riskySidePath ? ' · side path' : ''}
+                    </span>
+                  ))}
+                  {(activeLevelRef.current.powerUps2D ?? activeLevelRef.current.powerUps).length === 0 && (
+                    <span className="text-xs text-slate-300">No power-ups on this route.</span>
+                  )}
+                </div>
+              </div>
+              {activeLevelRef.current.reward.label && (
+                <p className="text-center text-xs font-semibold text-amber-200">
+                  Clear reward: {activeLevelRef.current.reward.label}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  if (stateRef.current) stateRef.current.phase = 'COUNTDOWN';
+                  setPhase('COUNTDOWN');
+                }}
+                className="arcade-btn-primary inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-5 text-sm font-bold uppercase tracking-wider cursor-pointer"
+              >
+                Start · 3-2-1
+              </button>
+            </div>
+          </div>
+        )}
+
+        {phase === 'COUNTDOWN' && (
+          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#040B16]/65" aria-live="assertive">
+            <span className="font-display text-8xl font-black text-white drop-shadow-[0_0_24px_rgba(56,189,248,0.8)] animate-pulse">
+              {countdown}
+            </span>
+          </div>
+        )}
+
         {/* === PAUSE OVERLAY === */}
         {phase === 'PAUSED' && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#040B16]/85 p-3 sm:p-4">
@@ -6014,7 +6523,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => initMatchState(selectedGameMode, selectedMapId)}
+                  onClick={() => initMatchState(selectedGameMode, selectedMapId, selectedLevelId, true)}
                   className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-700 cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
@@ -6024,20 +6533,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   type="button"
                   onClick={() => {
                     if (stateRef.current) stateRef.current.phase = 'MENU';
+                    setMenuStep('level');
                     setPhase('MENU');
                   }}
                   className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-slate-200 hover:text-white cursor-pointer"
                 >
                   <Menu className="h-3.5 w-3.5" />
-                  Menu
-                </button>
-                <button
-                  type="button"
-                  onClick={handleExitToLanding}
-                  className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-sky-500/40 bg-sky-500/15 px-4 py-2.5 text-xs font-bold text-sky-200 hover:bg-sky-500/25 cursor-pointer"
-                >
-                  <Home className="h-3.5 w-3.5" />
-                  Home
+                  Level Select
                 </button>
                 <button
                   type="button"
@@ -6076,7 +6578,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               const nId = getNextRegularLevelId(levelCompleteData.level.id);
               if (nId) initMatchState(selectedGameMode, selectedMapId, nId);
             }}
-            onRetry={() => initMatchState(selectedGameMode, selectedMapId, levelCompleteData.level.id)}
+            onRetry={() => initMatchState(selectedGameMode, selectedMapId, levelCompleteData.level.id, true)}
             onLevelSelect={() => {
               if (stateRef.current) stateRef.current.phase = 'MENU';
               setMenuStep('level');
@@ -6100,7 +6602,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               setPhase('MENU');
             }}
             onClaimSummary={handleClaim}
-            onRestart={() => initMatchState(selectedGameMode, selectedMapId, selectedLevelId)}
+            onRestart={() => initMatchState(selectedGameMode, selectedMapId, selectedLevelId, true)}
             onReturnToMenu={() => {
               if (stateRef.current) stateRef.current.phase = 'MENU';
               setMenuStep('game');

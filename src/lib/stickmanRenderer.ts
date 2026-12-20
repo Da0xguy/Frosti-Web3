@@ -49,6 +49,7 @@ export interface StickmanDrawOptions {
   maxHp: number;
   label?: string;
   flashHit?: boolean;
+  landingImpact?: number;
 }
 
 // Clean vector Sui mascots rendered inline per frame without legacy raster stickers
@@ -59,7 +60,7 @@ function lerp(a: number, b: number, t: number): number {
 
 export function drawPowerUpIcon(
   ctx: CanvasRenderingContext2D,
-  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet',
+  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet' | 'slow_mo' | 'mega_shot',
   x: number,
   y: number,
   animTime: number
@@ -128,6 +129,10 @@ export function drawPowerUpIcon(
       ? 'rgba(56, 189, 248, 0.34)'
       : kind === 'rage'
       ? 'rgba(251, 146, 60, 0.36)'
+      : kind === 'slow_mo'
+      ? 'rgba(34, 211, 238, 0.36)'
+      : kind === 'mega_shot'
+      ? 'rgba(250, 204, 21, 0.38)'
       : 'rgba(192, 132, 252, 0.34)';
 
   const pulse = 22 + Math.sin(animTime * 6) * 2.5;
@@ -144,6 +149,10 @@ export function drawPowerUpIcon(
       ? '#38bdf8'
       : kind === 'rage'
       ? '#fb923c'
+      : kind === 'slow_mo'
+      ? '#22d3ee'
+      : kind === 'mega_shot'
+      ? '#facc15'
       : '#c084fc';
   ctx.lineWidth = 2.4;
   ctx.beginPath();
@@ -239,6 +248,33 @@ export function drawPowerUpIcon(
     ctx.beginPath();
     ctx.arc(0, -10, 5, Math.PI + 0.4, -0.4);
     ctx.stroke();
+  } else if (kind === 'slow_mo') {
+    ctx.strokeStyle = '#cffafe';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, 0, 9, -Math.PI * 0.8, Math.PI * 0.8);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-2, -8);
+    ctx.lineTo(-2, 1);
+    ctx.lineTo(5, 5);
+    ctx.stroke();
+  } else if (kind === 'mega_shot') {
+    ctx.fillStyle = '#facc15';
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(0, -12);
+    ctx.lineTo(4, -3);
+    ctx.lineTo(11, 0);
+    ctx.lineTo(4, 3);
+    ctx.lineTo(0, 12);
+    ctx.lineTo(-4, 3);
+    ctx.lineTo(-11, 0);
+    ctx.lineTo(-4, -3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
   }
 
   ctx.restore();
@@ -276,6 +312,7 @@ export function drawStickmanCharacter(
     maxHp,
     label,
     flashHit = false,
+    landingImpact = 0,
   } = opts;
 
   const resolvedChar = resolveCharacterId(characterId);
@@ -343,7 +380,13 @@ export function drawStickmanCharacter(
 
   ctx.save();
   ctx.translate(x, y);
-  ctx.scale(facing * scale, scale);
+  const impact = Math.max(0, Math.min(1, landingImpact));
+  const squash = Math.sin(impact * Math.PI) * 0.12;
+  const jumpStretch = pose === 'jump' ? 0.07 : pose === 'fall' ? -0.02 : 0;
+  ctx.scale(
+    facing * scale * (1 + squash * 0.65 - jumpStretch * 0.5),
+    scale * (1 - squash + jumpStretch)
+  );
 
   // Ground shadow
   ctx.save();
@@ -2517,7 +2560,7 @@ export function drawArcticOutpostParallax(
  */
 export function drawRunnerPlatformFoundations(
   ctx: CanvasRenderingContext2D,
-  platforms: { x: number; y: number; w: number }[],
+  platforms: { x: number; y: number; w: number; moving?: boolean; crumbling?: boolean; crumbleTimer?: number }[],
   canvasH: number,
   floorFill: string,
   floorTrim: string
@@ -2540,6 +2583,29 @@ export function drawRunnerPlatformFoundations(
 
     ctx.fillStyle = floorTrim;
     ctx.fillRect(pl.x, pl.y, pl.w, 7);
+    if (pl.moving) {
+      ctx.strokeStyle = '#22d3ee';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pl.x + 14, pl.y - 5);
+      ctx.lineTo(pl.x + 25, pl.y - 11);
+      ctx.lineTo(pl.x + 36, pl.y - 5);
+      ctx.moveTo(pl.x + pl.w - 36, pl.y - 5);
+      ctx.lineTo(pl.x + pl.w - 25, pl.y - 11);
+      ctx.lineTo(pl.x + pl.w - 14, pl.y - 5);
+      ctx.stroke();
+    }
+    if (pl.crumbling) {
+      ctx.strokeStyle = pl.crumbleTimer !== undefined && pl.crumbleTimer < 0.35 ? '#f87171' : '#fbbf24';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(pl.x + pl.w * 0.35, pl.y + 2);
+      ctx.lineTo(pl.x + pl.w * 0.4, pl.y + 12);
+      ctx.lineTo(pl.x + pl.w * 0.46, pl.y + 7);
+      ctx.moveTo(pl.x + pl.w * 0.64, pl.y + 1);
+      ctx.lineTo(pl.x + pl.w * 0.59, pl.y + 13);
+      ctx.stroke();
+    }
   }
 }
 

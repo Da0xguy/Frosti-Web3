@@ -151,7 +151,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="font-display text-xl sm:text-2xl text-white">Character Roster</h3>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-300">
             8 Sui-inspired heroes &amp; original validator mech. Each hero has a unique special ability in all 3D &amp; 2D modes.
           </p>
         </div>
@@ -203,17 +203,17 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                     }}
                     aria-hidden="true"
                   />
-                  <span className="text-xs font-bold truncate">{char.name}</span>
+                  <span className="text-xs font-bold text-slate-100 truncate">{char.name}</span>
                 </div>
                 {isEquipped ? (
                   <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                 ) : !unlocked ? (
-                  <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+                  <Lock className="h-3.5 w-3.5 text-slate-300 shrink-0" />
                 ) : null}
               </div>
 
               <div className="mt-1.5 flex items-center justify-between gap-1 text-[10px]">
-                <span className="text-slate-400 truncate">{char.role}</span>
+                <span className="text-slate-300 truncate">{char.role}</span>
                 {isPremium && (
                   <span className="rounded bg-cyan-400/20 px-1.5 py-0.5 font-mono font-semibold text-cyan-200">
                     PRO
@@ -370,7 +370,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                 return (
                   <div key={key} className="space-y-1">
                     <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-slate-400">{label}</span>
+                      <span className="text-slate-300">{label}</span>
                       <span className="font-mono font-semibold text-white">{val}</span>
                     </div>
                     <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
@@ -392,7 +392,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                   <div className="text-xs font-semibold text-white">
                     Primary: {focusedChar.abilities.primary.name}
                   </div>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-300">
                     {focusedChar.abilities.primary.description}
                   </p>
                 </div>
@@ -403,7 +403,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                   <div className="text-xs font-semibold text-white">
                     Secondary: {focusedChar.abilities.secondary.name}
                   </div>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-slate-300">
                     {focusedChar.abilities.secondary.description}
                   </p>
                 </div>

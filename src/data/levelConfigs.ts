@@ -6,10 +6,14 @@ import type {
   LevelId,
   LevelKind,
   PlayerProgressDoc,
+  PowerUp2DPlacement,
   PowerUpPlacement,
   ProgressionGameKey,
   SpecialLevelId,
 } from '../types';
+import { BEAN_RAID_2D_CONFIG } from './beanRaid2dConfig';
+import { ROOM_ESCAPE_2D_CONFIG } from './roomEscape2dConfig';
+import { GLACIER_RUN_2D_CONFIG } from './glacierRun2dConfig';
 
 export const PROGRESSION_GAME_KEYS: ProgressionGameKey[] = [
   'survival3d',
@@ -427,6 +431,16 @@ function buildHandPlacedPowerUps(
   return placements.slice(0, levelNum >= 8 ? 2 : levelNum >= 5 ? 3 : 4);
 }
 
+function getConfigured2DPowerUps(
+  game: ProgressionGameKey,
+  levelNum: number
+): PowerUp2DPlacement[] | undefined {
+  if (game === 'beanRaid2d') return BEAN_RAID_2D_CONFIG.powerUpsByLevel[levelNum];
+  if (game === 'roomEscape2d') return ROOM_ESCAPE_2D_CONFIG.powerUpsByLevel[levelNum];
+  if (game === 'glacierRun2d') return GLACIER_RUN_2D_CONFIG.powerUpsByLevel[levelNum];
+  return undefined;
+}
+
 function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
   const isBoss = num === 5 || num === 10;
   const kind: LevelKind = isBoss ? 'boss' : 'regular';
@@ -467,6 +481,7 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     : { coins: rewardCoins };
 
   const powerUps = buildHandPlacedPowerUps(game, num, kind);
+  const powerUps2D = getConfigured2DPowerUps(game, num);
 
   if (game === 'buggy3d') {
     const checkpoints = Math.min(8, 4 + Math.floor(idx / 2));
@@ -544,11 +559,15 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
   }
 
   // 2D games (Bean Raid, Room Escape, Glacier Run)
-  const enemyCount = Math.round(3 + idx * 1.2 + (isBoss ? 2 : 0));
-  const clueSteps = game === 'roomEscape2d' ? Math.min(6, 2 + Math.floor(idx / 2)) : undefined;
-  const stageLengthMult = Number((1 + t * 0.95 + (isBoss ? 0.15 : 0)).toFixed(2));
+  const beanTune = game === 'beanRaid2d' ? BEAN_RAID_2D_CONFIG.levelOverrides[num] : undefined;
+  const roomTune = game === 'roomEscape2d' ? ROOM_ESCAPE_2D_CONFIG.levelOverrides[num] : undefined;
+  const glacierTune = game === 'glacierRun2d' ? GLACIER_RUN_2D_CONFIG.levelOverrides[num] : undefined;
+  const enemyCount = beanTune?.enemyCount ?? Math.round(BEAN_RAID_2D_CONFIG.baseEnemies + idx * BEAN_RAID_2D_CONFIG.enemiesPerLevel + (isBoss ? 2 : 0));
+  const clueSteps = game === 'roomEscape2d' ? roomTune?.clueSteps ?? Math.min(ROOM_ESCAPE_2D_CONFIG.maxClueSteps, ROOM_ESCAPE_2D_CONFIG.baseClueSteps + Math.floor(idx / ROOM_ESCAPE_2D_CONFIG.clueStepsEveryLevels)) : undefined;
+  const glacierLength = GLACIER_RUN_2D_CONFIG.lengthBase + Math.min(idx, 3) * GLACIER_RUN_2D_CONFIG.gentlePerLevel + Math.max(0, Math.min(idx - 3, 4)) * GLACIER_RUN_2D_CONFIG.steepPerLevel + Math.max(0, idx - 7) * GLACIER_RUN_2D_CONFIG.hardPerLevel;
+  const stageLengthMult = glacierTune?.stageLengthMult ?? Number((game === 'glacierRun2d' ? glacierLength + (isBoss ? 0.15 : 0) : 1 + t * 0.95 + (isBoss ? 0.15 : 0)).toFixed(2));
   const healthPickups = Math.max(0, 3 - Math.floor(idx / 3));
-  const timeLimitSec = Math.round(125 + idx * 14 + (isBoss ? 40 : 0));
+  const timeLimitSec = roomTune?.timeLimitSec ?? Math.round(ROOM_ESCAPE_2D_CONFIG.timerBaseSec + idx * ROOM_ESCAPE_2D_CONFIG.timerPerLevelSec + (isBoss ? 40 : 0));
 
   return {
     game,
@@ -567,16 +586,21 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     themeTintHex,
     themeTintLabel,
     enemyCount,
-    enemyHpMult: Number((0.85 + t * 1.25 * bossBump).toFixed(2)),
-    enemySpeedMult: Number((0.88 + t * 0.5).toFixed(2)),
+    enemyHpMult: beanTune?.enemyHpMult ?? Number((BEAN_RAID_2D_CONFIG.hpBase + t * BEAN_RAID_2D_CONFIG.hpPerLevel * bossBump).toFixed(2)),
+    enemySpeedMult: beanTune?.enemySpeedMult ?? Number((BEAN_RAID_2D_CONFIG.speedBase + t * BEAN_RAID_2D_CONFIG.speedPerLevel).toFixed(2)),
     enemyDamageMult: Number((0.8 + t * 0.85 * bossBump).toFixed(2)),
-    spawnRateMult: Number((0.9 + t * 0.7).toFixed(2)),
+    spawnRateMult: beanTune?.spawnRateMult ?? Number((BEAN_RAID_2D_CONFIG.fireRateBase + t * BEAN_RAID_2D_CONFIG.fireRatePerLevel).toFixed(2)),
     waveCount: 1 + Math.floor(idx / 3),
     unlockedEnemyTypes: getUnlockedEnemies(game, num),
     stageLengthMult,
-    gapFrequency: Number((0.7 + t * 0.8).toFixed(2)),
-    hazardDensity: Number((0.75 + t * 1.05).toFixed(2)),
-    movingPlatforms: Math.floor(idx / 2) + (num >= 3 ? 1 : 0),
+    gapFrequency: glacierTune?.gapFrequency ?? Number((GLACIER_RUN_2D_CONFIG.gapBase + t * GLACIER_RUN_2D_CONFIG.gapGrowth).toFixed(2)),
+    hazardDensity: roomTune?.hazardDensity ?? glacierTune?.hazardDensity ?? Number(((game === 'roomEscape2d' ? ROOM_ESCAPE_2D_CONFIG.hazardBase + t * ROOM_ESCAPE_2D_CONFIG.hazardPerLevel : GLACIER_RUN_2D_CONFIG.hazardBase + t * GLACIER_RUN_2D_CONFIG.hazardGrowth)).toFixed(2)),
+    movingPlatforms: glacierTune?.movingPlatforms ?? 0,
+    crumblingPlatforms: glacierTune?.crumblingPlatforms ?? 0,
+    safeZoneLengthMult: glacierTune?.safeZoneLengthMult ?? 1,
+    roomCount: roomTune?.roomCount,
+    mechanicIntroduced: roomTune?.mechanicIntroduced ?? glacierTune?.mechanicIntroduced,
+    practiceSection: roomTune?.practiceSection ?? glacierTune?.practiceSection ?? false,
     clueSteps,
     healthPickups,
     timeLimitSec,
@@ -585,6 +609,7 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     minClearTimeSec: 6,
     maxPlausibleScore: 5200 + num * 1100 + (isBoss ? 3000 : 0),
     powerUps,
+    powerUps2D,
     boss,
     unlockRequirement: num === 1 ? undefined : { type: 'level_complete', level: num - 1 },
     reward,
@@ -593,6 +618,7 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
 
 function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
   const gameMode = KEY_TO_GAME_MODE[game];
+  const is2D = game === 'beanRaid2d' || game === 'roomEscape2d' || game === 'glacierRun2d';
   const bonusDefs: { id: SpecialLevelId; reqLevel: number; title: string; rewardCoins: number; badge: string }[] = [
     { id: 'bonus_1', reqLevel: 3, title: 'Coin Vault I', rewardCoins: 180, badge: 'treasure_scout' },
     { id: 'bonus_2', reqLevel: 6, title: 'Coin Vault II', rewardCoins: 260, badge: 'treasure_hunter' },
@@ -607,8 +633,8 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
     kind: 'bonus',
     title: b.title,
     objective: 'No-penalty bonus! Collect every coin & drop',
-    themeTintHex: '#fbbf24',
-    themeTintLabel: 'Golden Rush',
+    themeTintHex: is2D ? ['#22d3ee', '#34d399', '#fbbf24'][i] : '#fbbf24',
+    themeTintLabel: is2D ? ['Aurora Mint', 'Glacier Emerald', 'Golden Rush'][i] : 'Golden Rush',
     enemyCount: 0,
     enemyHpMult: 0.5,
     enemySpeedMult: 0.5,
@@ -630,6 +656,7 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
     reward: {
       coins: b.rewardCoins,
       badge: b.badge,
+      cosmeticId: is2D ? ['scarf_aurora', 'hat_crown', 'outfit_cyber'][i] : undefined,
       colorwayId: i === 2 ? 'golden_frost' : undefined,
       label: `${b.title} +${b.rewardCoins} Coins`,
     },
