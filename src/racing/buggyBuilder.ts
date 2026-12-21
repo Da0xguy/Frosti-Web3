@@ -14,6 +14,9 @@ export interface RallyBuggyRig {
   driverRoot: THREE.Object3D;
   emoteSprite: THREE.Sprite | null;
   setFinishEmote: (emote: 'cheer' | 'frustrated' | null) => void;
+  setCollisionEmote: (emote: 'bump' | 'angry' | 'shove' | null) => void;
+  setHitFlash: (amount: number) => void;
+  setDamageVisual: (healthFrac: number) => void;
   dispose: () => void;
 }
 
@@ -85,10 +88,12 @@ export function buildRallyBuggyRig(options: {
   isPlayer: boolean;
   displayName?: string;
   personalityLabel?: string;
+  bodyScale?: number;
   enableVolumetrics: boolean;
   furMap?: THREE.Texture;
 }): RallyBuggyRig {
   const root = new THREE.Group();
+  root.scale.setScalar(options.bodyScale ?? 1);
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
@@ -522,19 +527,92 @@ export function buildRallyBuggyRig(options: {
     emoteSprite.scale.set(1.5, 1.5, 1);
     emoteSprite.visible = false;
     root.add(emoteSprite);
+    const makeCollisionEmoteTex = (kind: 'bump' | 'angry' | 'shove') => {
+      const ec = document.createElement('canvas');
+      ec.width = 180;
+      ec.height = 100;
+      const ectx = ec.getContext('2d');
+      if (ectx) {
+        ectx.clearRect(0, 0, 180, 100);
+        ectx.fillStyle =
+          kind === 'shove'
+            ? 'rgba(239, 68, 68, 0.95)'
+            : kind === 'angry'
+            ? 'rgba(249, 115, 22, 0.95)'
+            : 'rgba(250, 204, 21, 0.95)';
+        ectx.beginPath();
+        ectx.roundRect(10, 12, 160, 74, 18);
+        ectx.fill();
+        ectx.strokeStyle = '#0f172a';
+        ectx.lineWidth = 6;
+        ectx.stroke();
+        ectx.fillStyle = '#0f172a';
+        ectx.font = '900 34px system-ui, sans-serif';
+        ectx.textAlign = 'center';
+        ectx.textBaseline = 'middle';
+        ectx.fillText(kind === 'shove' ? 'SHOVE!' : kind === 'angry' ? 'HEY!' : 'BUMP!', 90, 50);
+      }
+      const tex = new THREE.CanvasTexture(ec);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      extraTextures.push(tex);
+      return tex;
+    };
+    const bumpTex = makeCollisionEmoteTex('bump');
+    const angryTex = makeCollisionEmoteTex('angry');
+    const shoveTex = makeCollisionEmoteTex('shove');
+    (emoteSprite.userData as { collisionTex?: Record<'bump' | 'angry' | 'shove', THREE.CanvasTexture> }).collisionTex = {
+      bump: bumpTex,
+      angry: angryTex,
+      shove: shoveTex,
+    };
   }
 
+  let currentCollisionEmote: 'bump' | 'angry' | 'shove' | null = null;
   const setFinishEmote = (emote: 'cheer' | 'frustrated' | null) => {
     if (!emoteSprite || currentEmote === emote) return;
     currentEmote = emote;
     if (!emote) {
-      emoteSprite.visible = false;
+      if (!currentCollisionEmote) emoteSprite.visible = false;
       return;
     }
     const mat = emoteSprite.material as THREE.SpriteMaterial;
     mat.map = emote === 'cheer' ? cheerEmoteTex : frustratedEmoteTex;
     mat.needsUpdate = true;
+    emoteSprite.scale.set(1.5, 1.5, 1);
     emoteSprite.visible = true;
+  };
+
+  const setCollisionEmote = (emote: 'bump' | 'angry' | 'shove' | null) => {
+    if (!emoteSprite || currentEmote || currentCollisionEmote === emote) return;
+    currentCollisionEmote = emote;
+    if (!emote) {
+      emoteSprite.visible = false;
+      return;
+    }
+    const mapSet = (emoteSprite.userData as { collisionTex?: Record<'bump' | 'angry' | 'shove', THREE.CanvasTexture> }).collisionTex;
+    if (!mapSet) return;
+    const mat = emoteSprite.material as THREE.SpriteMaterial;
+    mat.map = mapSet[emote];
+    mat.needsUpdate = true;
+    emoteSprite.scale.set(2.8, 1.55, 1);
+    emoteSprite.visible = true;
+  };
+
+  const basePaintColor = new THREE.Color(options.isPlayer ? '#16293d' : '#1f2937');
+  const flashPaintColor = new THREE.Color('#fff7ed');
+  const baseTrimEmissive = options.isPlayer ? 0.45 : 0.28;
+  const setHitFlash = (amount: number) => {
+    const amt = Math.max(0, Math.min(1, amount));
+    paintMat.color.copy(basePaintColor).lerp(flashPaintColor, amt * 0.72);
+    paintMat.emissive.set(amt > 0.02 ? '#fb923c' : '#000000');
+    paintMat.emissiveIntensity = amt * 0.9;
+    trimMat.emissiveIntensity = baseTrimEmissive + amt * 1.1;
+  };
+
+  const setDamageVisual = (healthFrac: number) => {
+    const dmg = Math.max(0, Math.min(1, 1 - healthFrac));
+    hood.rotation.z = dmg > 0.28 ? (dmg - 0.28) * 0.14 : 0;
+    wing.rotation.z = dmg > 0.45 ? -(dmg - 0.45) * 0.16 : 0;
   };
 
   return {
@@ -549,6 +627,9 @@ export function buildRallyBuggyRig(options: {
     driverRoot: driverRig.root,
     emoteSprite,
     setFinishEmote,
+    setCollisionEmote,
+    setHitFlash,
+    setDamageVisual,
     dispose() {
       root.traverse((obj) => {
         const m = obj as THREE.Mesh;

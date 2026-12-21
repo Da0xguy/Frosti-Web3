@@ -42,7 +42,7 @@ const LOGICAL_W = 1200;
 const LOGICAL_H = 675;
 const RAID_FLOOR = 565;
 
-type Preview3DMode = 'survival' | 'car_racing' | 'shooting';
+type Preview3DMode = 'frostwell_quest' | 'car_racing' | 'shooting';
 
 interface Preview3DSubscriber {
   mode: Preview3DMode;
@@ -60,7 +60,7 @@ interface Preview3DSceneRig {
 
 /**
  * Single shared offscreen WebGL2 renderer that renders real Three.js gameplay
- * scenes for the 3D Arena game cards (`survival`, `car_racing`, `shooting`)
+ * scenes for the 3D Arena game cards (`frostwell_quest`, `car_racing`, `shooting`)
  * and blits them at 30fps onto each card's 2D canvas without exhausting WebGL contexts.
  */
 class Shared3DPreviewManager {
@@ -406,7 +406,7 @@ class Shared3DPreviewManager {
         camera.lookAt((hx + tx) * 0.5, 1.3, (hz + tz) * 0.5);
       };
     } else {
-      // 'survival' in Volcanic Spring (contrasts nicely with Glacier Well hero!)
+      // 'frostwell_quest' in Volcanic Spring (contrasts nicely with Glacier Well hero!)
       const heroRig: YetiRigParts = buildYetiRig({
         characterId: 'lofi_yeti',
         colorwayId: this.colorway,

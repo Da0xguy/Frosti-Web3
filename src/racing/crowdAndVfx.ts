@@ -1332,6 +1332,53 @@ export class RacingAudioEngine {
     osc.stop(now + 0.38);
   }
 
+  private lastImpactAt = 0;
+
+  playImpact(intensity: number, kind: 'car' | 'barrier' | 'rock' = 'car') {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    // Prevent audio buzz during sustained wall rubbing
+    if (now - this.lastImpactAt < 0.065) return;
+    this.lastImpactAt = now;
+
+    const amt = Math.max(0.12, Math.min(1, intensity));
+
+    // Low metallic thud body
+    const osc = this.ctx.createOscillator();
+    const oscGain = this.ctx.createGain();
+    osc.type = kind === 'rock' ? 'triangle' : 'sawtooth';
+    const baseFreq = kind === 'car' ? 145 : kind === 'rock' ? 92 : 185;
+    osc.frequency.setValueAtTime(baseFreq + amt * 65, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.11 + amt * 0.12);
+    oscGain.gain.setValueAtTime((0.12 + amt * 0.24), now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13 + amt * 0.13);
+    osc.connect(oscGain);
+    oscGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.28);
+
+    // Band-passed crunch/scrape noise burst
+    const len = Math.floor(this.ctx.sampleRate * (0.09 + amt * 0.12));
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i += 1) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    }
+    const noise = this.ctx.createBufferSource();
+    noise.buffer = buf;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(kind === 'car' ? 1650 : kind === 'barrier' ? 2100 : 880, now);
+    filter.Q.setValueAtTime(kind === 'car' ? 2.4 : 1.4, now);
+    const nGain = this.ctx.createGain();
+    nGain.gain.setValueAtTime(0.08 + amt * 0.22, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08 + amt * 0.12);
+    noise.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(this.masterGain);
+    noise.start(now);
+  }
+
   dispose() {
     try {
       this.ctx?.close();

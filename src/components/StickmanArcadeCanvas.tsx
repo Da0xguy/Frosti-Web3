@@ -95,10 +95,12 @@ import type {
   SaveSyncStatus,
 } from '../types';
 import {
+  getCharacterMotionProfile,
   getCharacterStatMultipliers,
   getRosterCharacter,
   toRosterCharacterId,
 } from '../data/characterRoster';
+import { GAME_FEEL } from '../three/gameFeel';
 import { BEAN_RAID_2D_CONFIG } from '../data/beanRaid2dConfig';
 import { ROOM_ESCAPE_2D_CONFIG } from '../data/roomEscape2dConfig';
 import { GLACIER_RUN_2D_CONFIG } from '../data/glacierRun2dConfig';
@@ -435,6 +437,16 @@ interface FighterEntity {
   jumpBufferTimer: number;
   hitCooldown: number;
   landingTimer?: number;
+  runPhase?: number;
+  squashX?: number;
+  squashY?: number;
+  squashVelX?: number;
+  squashVelY?: number;
+  skidTimer?: number;
+  landImpactStrength?: number;
+  lastStepSign?: number;
+  camLeadX?: number;
+  camAnchorX?: number;
   invulnTimer: number;
   flashTimer: number;
   grounded: boolean;
@@ -1859,6 +1871,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             p.coyoteTimer = 0;
             p.jumpsLeft = isFirst ? 1 : 0;
             p.pose = 'jump';
+            const mp = getCharacterMotionProfile(activeCharacterIdRef.current);
+            p.squashX = 1 - 0.14 * mp.squashMult;
+            p.squashY = 1 + 0.18 * mp.squashMult;
+            p.squashVelX = 0;
+            p.squashVelY = 0;
             soundEngine.playDash();
             spawnParticles(p.x, p.y, '#bae6fd', 5, 110);
           } else {
@@ -1936,6 +1953,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           p.jumpsLeft = isFirstJump ? 1 : 0;
           p.dashTimer = 0;
           p.pose = 'jump';
+          const mp = getCharacterMotionProfile(activeCharacterIdRef.current);
+          p.squashX = 1 - 0.15 * mp.squashMult;
+          p.squashY = 1 + 0.2 * mp.squashMult;
+          p.squashVelX = 0;
+          p.squashVelY = 0;
           soundEngine.playDash();
           spawnParticles(p.x, p.y, '#bae6fd', 6, 120);
         } else {
@@ -2637,9 +2659,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (now < st.hitStopUntil) return;
       const p = st.player;
       const groundedAtStepStart = p.grounded;
+      const preLandVy = p.vy;
       const keys = keysRef.current;
       const movementTuning = getTwoDConfig(st.mode).movement;
       const characterSpeedMult = getCharacterStatMultipliers(activeCharacterIdRef.current).speedMult;
+      const motionProf = getCharacterMotionProfile(activeCharacterIdRef.current);
 
       const slowFactor = now < st.slowMoUntil ? 0.38 : 1;
 
@@ -2665,6 +2689,23 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       p.coyoteTimer = Math.max(0, p.coyoteTimer - dt);
       p.jumpBufferTimer = Math.max(0, p.jumpBufferTimer - dt);
       p.landingTimer = Math.max(0, (p.landingTimer ?? 0) - dt);
+      p.skidTimer = Math.max(0, (p.skidTimer ?? 0) - dt);
+
+      // Spring-damp squash & stretch back to (1, 1)
+      let sqX = p.squashX ?? 1;
+      let sqY = p.squashY ?? 1;
+      let sqVX = p.squashVelX ?? 0;
+      let sqVY = p.squashVelY ?? 0;
+      const sqStiff = GAME_FEEL.characterMotion.squashSpringStiffness;
+      const sqDamp = Math.exp(-GAME_FEEL.characterMotion.squashSpringDamping * dt);
+      sqVX = (sqVX + (1 - sqX) * sqStiff * dt) * sqDamp;
+      sqVY = (sqVY + (1 - sqY) * sqStiff * dt) * sqDamp;
+      sqX = Math.max(0.72, Math.min(1.32, sqX + sqVX * dt));
+      sqY = Math.max(0.7, Math.min(1.32, sqY + sqVY * dt));
+      p.squashX = sqX;
+      p.squashY = sqY;
+      p.squashVelX = sqVX;
+      p.squashVelY = sqVY;
 
       const autoAssistReady =
         autoFireRef.current &&
@@ -2704,11 +2745,28 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         } else {
           if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
           const targetVx = moveDir * maxSpeed * (p.actionTimer > 0 ? 0.8 : 1);
-          p.vx += (targetVx - p.vx) * Math.min(1, dt * (moveDir !== 0 ? movementTuning.acceleration : movementTuning.friction));
+          const isReversing =
+            p.grounded &&
+            moveDir !== 0 &&
+            Math.sign(moveDir) !== Math.sign(p.vx) &&
+            Math.abs(p.vx) > maxSpeed * GAME_FEEL.characterMotion.skidMinSpeedRatio;
+          if (isReversing) {
+            p.skidTimer = 0.14;
+            if (Math.random() < 0.55) spawnParticles(p.x - Math.sign(p.vx) * 10, p.y - 2, '#cbd5e1', 1, 65);
+          }
+          const rate = p.grounded
+            ? moveDir !== 0
+              ? movementTuning.acceleration * motionProf.accelMult * (isReversing ? 1.25 : 1)
+              : movementTuning.friction * motionProf.decelMult
+            : (moveDir !== 0 ? movementTuning.acceleration : movementTuning.friction * 0.5) * motionProf.airControlMult;
+          p.vx += (targetVx - p.vx) * Math.min(1, dt * rate);
           if (moveDir !== 0) p.facing = moveDir > 0 ? 1 : -1;
           if (p.actionTimer <= 0) {
             if (sliding && p.grounded) p.pose = 'slide';
-            else if (!p.grounded) p.pose = p.vy < 0 ? 'jump' : 'fall';
+            else if (!p.grounded) {
+              p.pose = Math.abs(p.vy) < GAME_FEEL.characterMotion.apexVyThreshold ? 'apex' : p.vy < 0 ? 'jump' : 'fall';
+            } else if ((p.landingTimer ?? 0) > 0.08 && (p.landImpactStrength ?? 0) > 0.45) p.pose = 'land';
+            else if ((p.skidTimer ?? 0) > 0) p.pose = 'skid';
             else if (Math.abs(p.vx) > 45) p.pose = 'run';
             else p.pose = 'idle';
           }
@@ -2861,7 +2919,22 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         p.x = Math.max(45, Math.min(st.levelEndX + 40, p.x));
-        const targetCamX = Math.max(0, Math.min(st.levelEndX - CANVAS_W + 170, p.x - 360));
+        const deadZone = GAME_FEEL.characterMotion.cameraDeadZone2D;
+        const anchorX = p.camAnchorX ?? p.x;
+        if (Math.abs(p.x - anchorX) > deadZone) {
+          p.camAnchorX = p.x - Math.sign(p.x - anchorX) * deadZone;
+        } else {
+          p.camAnchorX = anchorX;
+        }
+        const desiredLead =
+          Math.abs(p.vx) > 30
+            ? Math.sign(p.vx) * Math.min(GAME_FEEL.characterMotion.cameraLookAhead2D, Math.abs(p.vx) * 0.24)
+            : p.facing * GAME_FEEL.characterMotion.cameraLookAhead2D * 0.35;
+        p.camLeadX = (p.camLeadX ?? 0) + (desiredLead - (p.camLeadX ?? 0)) * Math.min(1, dt * GAME_FEEL.characterMotion.cameraLookAheadRate);
+        const targetCamX = Math.max(
+          0,
+          Math.min(st.levelEndX - CANVAS_W + 170, p.camAnchorX + p.camLeadX - 360)
+        );
         st.cameraX += (targetCamX - st.cameraX) * Math.min(1, dt * 8.5);
 
         // Close-range Spin Kick Hitbox (K) — hits enemies, obstacles, and explosive barrels!
@@ -3370,11 +3443,28 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           if (p.actionTimer <= 0) p.pose = 'run';
         } else {
           if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
-          p.vx += (dx * maxSpeed - p.vx) * Math.min(1, dt * (dx !== 0 ? movementTuning.acceleration : movementTuning.friction));
+          const isReversing =
+            p.grounded &&
+            dx !== 0 &&
+            Math.sign(dx) !== Math.sign(p.vx) &&
+            Math.abs(p.vx) > maxSpeed * GAME_FEEL.characterMotion.skidMinSpeedRatio;
+          if (isReversing) {
+            p.skidTimer = 0.14;
+            if (Math.random() < 0.5) spawnParticles(p.x - Math.sign(p.vx) * 10, p.y - 2, '#94a3b8', 1, 55);
+          }
+          const rate = p.grounded
+            ? dx !== 0
+              ? movementTuning.acceleration * motionProf.accelMult * (isReversing ? 1.2 : 1)
+              : movementTuning.friction * motionProf.decelMult
+            : (dx !== 0 ? movementTuning.acceleration : movementTuning.friction * 0.45) * motionProf.airControlMult;
+          p.vx += (dx * maxSpeed - p.vx) * Math.min(1, dt * rate);
           if (dx !== 0) p.facing = dx > 0 ? 1 : -1;
           p.vy += 1380 * dt;
           if (p.actionTimer <= 0) {
-            if (!p.grounded) p.pose = p.vy < 0 ? 'jump' : 'fall';
+            if (!p.grounded) {
+              p.pose = Math.abs(p.vy) < GAME_FEEL.characterMotion.apexVyThreshold ? 'apex' : p.vy < 0 ? 'jump' : 'fall';
+            } else if ((p.landingTimer ?? 0) > 0.08 && (p.landImpactStrength ?? 0) > 0.45) p.pose = 'land';
+            else if ((p.skidTimer ?? 0) > 0) p.pose = 'skid';
             else if (Math.abs(p.vx) > 35) p.pose = 'run';
             else p.pose = 'idle';
           }
@@ -3438,7 +3528,19 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
         }
 
-        const targetCamX = Math.max(0, Math.min(STATION_W - CANVAS_W, p.x - CANVAS_W * 0.45));
+        const deadZone = GAME_FEEL.characterMotion.cameraDeadZone2D;
+        const anchorX = p.camAnchorX ?? p.x;
+        if (Math.abs(p.x - anchorX) > deadZone) {
+          p.camAnchorX = p.x - Math.sign(p.x - anchorX) * deadZone;
+        } else {
+          p.camAnchorX = anchorX;
+        }
+        const desiredLead =
+          Math.abs(p.vx) > 25
+            ? Math.sign(p.vx) * Math.min(GAME_FEEL.characterMotion.cameraLookAhead2D * 0.85, Math.abs(p.vx) * 0.22)
+            : p.facing * GAME_FEEL.characterMotion.cameraLookAhead2D * 0.3;
+        p.camLeadX = (p.camLeadX ?? 0) + (desiredLead - (p.camLeadX ?? 0)) * Math.min(1, dt * GAME_FEEL.characterMotion.cameraLookAheadRate);
+        const targetCamX = Math.max(0, Math.min(STATION_W - CANVAS_W, p.camAnchorX + p.camLeadX - CANVAS_W * 0.45));
         const targetCamY = Math.max(0, Math.min(STATION_H - CANVAS_H, p.y - CANVAS_H * 0.65));
         st.cameraX += (targetCamX - st.cameraX) * Math.min(1, dt * 8);
         st.cameraY += (targetCamY - st.cameraY) * Math.min(1, dt * 7);
@@ -4098,7 +4200,17 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
         const sliding = Boolean(keys['s'] || keys['arrowdown']);
         if (sliding && !p.grounded) p.vy += 1100 * dt;
-        p.pose = !p.grounded ? (p.vy < 0 ? 'jump' : 'fall') : sliding ? 'slide' : 'run';
+        p.pose = !p.grounded
+          ? Math.abs(p.vy) < GAME_FEEL.characterMotion.apexVyThreshold
+            ? 'apex'
+            : p.vy < 0
+            ? 'jump'
+            : 'fall'
+          : sliding
+          ? 'slide'
+          : (p.landingTimer ?? 0) > 0.08 && (p.landImpactStrength ?? 0) > 0.45
+          ? 'land'
+          : 'run';
 
         p.vy += 1580 * dt;
         p.y += p.vy * dt;
@@ -4558,14 +4670,42 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
       }
 
+      // Velocity-synced stride phase (prevents sliding feet) + surface-matched footsteps
+      const horizSpeed = st.mode === 'stickman_run' ? st.runnerSpeed : Math.abs(p.vx);
+      const stride2D = GAME_FEEL.characterMotion.strideLength2D * motionProf.strideMult;
+      const stepSurface: 'snow' | 'ice' | 'metal' | 'stone' =
+        st.mode === 'stickman_brawl' ? 'metal' : st.mode === 'stickman_run' ? 'snow' : 'stone';
+      if (p.grounded && p.pose === 'run' && horizSpeed > 25) {
+        const prevPhase = p.runPhase ?? 0;
+        const nextPhase = prevPhase + (horizSpeed / stride2D) * Math.PI * 2 * dt;
+        p.runPhase = nextPhase;
+        const curSign = Math.sin(nextPhase) >= 0 ? 1 : -1;
+        if (p.lastStepSign !== undefined && p.lastStepSign !== curSign) {
+          soundEngine.playFootstep(stepSurface, Math.min(1.2, horizSpeed / 360));
+        }
+        p.lastStepSign = curSign;
+      } else if (!p.grounded) {
+        p.lastStepSign = undefined;
+      }
+
       if (!groundedAtStepStart && p.grounded) {
-        p.landingTimer = getTwoDConfig(st.mode).presentation.landingSeconds;
+        const impactStrength = Math.max(0.25, Math.min(1, preLandVy / 680));
+        p.landImpactStrength = impactStrength;
+        p.landingTimer = getTwoDConfig(st.mode).presentation.landingSeconds * (0.75 + impactStrength * 0.65);
+        p.squashX = 1 + 0.22 * impactStrength * motionProf.squashMult;
+        p.squashY = 1 - 0.24 * impactStrength * motionProf.squashMult;
+        p.squashVelX = 0;
+        p.squashVelY = 0;
+        if (impactStrength > 0.55) {
+          st.shake = Math.max(st.shake, impactStrength * 4.2 * motionProf.squashMult);
+        }
+        soundEngine.playLand(impactStrength * motionProf.squashMult, stepSurface);
         spawnParticles(
           p.x,
           p.y - 3,
           getTwoDConfig(st.mode).presentation.dustColor,
-          7,
-          95
+          Math.round(5 + impactStrength * 7),
+          80 + impactStrength * 55
         );
       }
       const dustInterval = getTwoDConfig(st.mode).presentation.runDustInterval;
@@ -4601,7 +4741,20 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const st = stateRef.current;
       const mode = st ? st.mode : selectedGameMode;
       const mapId = st ? st.mapId : selectedMapId;
-      const pal = getMapBackdropColors(mapId);
+      const basePal = getMapBackdropColors(mapId);
+      const lvlTheme = activeLevelRef.current?.theme;
+      const pal = lvlTheme
+        ? {
+            skyTop: lvlTheme.skyTopHex,
+            skyBot: lvlTheme.skyBotHex,
+            ridgeFar: lvlTheme.fogHex,
+            ridgeNear: lvlTheme.groundHex,
+            floorFill: lvlTheme.roadHex,
+            floorTrim: lvlTheme.accentHex,
+            accent: lvlTheme.accentHex,
+            particle: lvlTheme.particleHex,
+          }
+        : basePal;
 
       ctx.save();
       ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
@@ -4615,7 +4768,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       if (mode === 'stickman_brawl') {
         // === SIDE-VIEW MULTI-ROOM STATION CUTAWAY ===
-        ctx.fillStyle = '#050d1a';
+        ctx.fillStyle = lvlTheme ? lvlTheme.skyTopHex : '#050d1a';
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
         const camX = st ? st.cameraX : 330;
@@ -4874,6 +5027,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             facing: p.facing,
             pose: p.pose,
             landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
+            runPhase: p.runPhase,
+            squashX: p.squashX ?? 1,
+            squashY: p.squashY ?? 1,
             animTime: st.elapsed,
             actionProgress: p.actionDuration > 0 ? 1 - p.actionTimer / p.actionDuration : 0,
             scale: 1.04,
@@ -5241,6 +5397,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               facing: p.facing,
               pose: p.pose,
               landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
+              runPhase: p.runPhase,
+              squashX: p.squashX ?? 1,
+              squashY: p.squashY ?? 1,
               animTime: st.elapsed,
               actionProgress: p.actionDuration > 0 ? 1 - p.actionTimer / p.actionDuration : 0,
               scale: 1.18,
@@ -5354,6 +5513,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             facing: p.facing,
             pose: p.pose,
             landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
+            runPhase: p.runPhase,
+            squashX: p.squashX ?? 1,
+            squashY: p.squashY ?? 1,
             animTime: st.elapsed,
             actionProgress: p.actionDuration > 0 ? 1 - p.actionTimer / p.actionDuration : 0,
             scale: 1.18,
@@ -6634,20 +6796,42 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               aria-modal="true"
               aria-label="Level briefing"
             >
-              <div className="text-center">
-                <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-slate-300">
-                  {activeLevelRef.current.kind === 'boss'
-                    ? 'Boss briefing'
-                    : activeLevelRef.current.kind === 'bonus'
-                    ? 'Bonus · No penalty'
-                    : activeLevelRef.current.kind === 'daily'
-                    ? 'Daily challenge'
-                    : `Level ${activeLevelRef.current.id} briefing`}
-                </p>
+              <div className="text-center space-y-1.5">
+                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-bold uppercase tracking-wider">
+                  <span className="text-slate-300">
+                    {activeLevelRef.current.kind === 'boss'
+                      ? 'Boss briefing'
+                      : activeLevelRef.current.kind === 'bonus'
+                      ? 'Bonus · No penalty'
+                      : activeLevelRef.current.kind === 'daily'
+                      ? 'Daily challenge'
+                      : `Level ${activeLevelRef.current.id} briefing`}
+                  </span>
+                  {activeLevelRef.current.theme?.name && (
+                    <span className="rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-sky-200">
+                      {activeLevelRef.current.theme.name}
+                    </span>
+                  )}
+                  {activeLevelRef.current.difficultyRating && (
+                    <span className="rounded border border-slate-600 bg-slate-800 px-2 py-0.5 font-mono text-amber-200">
+                      Diff {activeLevelRef.current.difficultyRating}
+                    </span>
+                  )}
+                </div>
                 <h2 className="title-3d-game-sm mt-1 text-2xl sm:text-3xl">
                   {activeLevelRef.current.title}
                 </h2>
-                <p className="mt-2 text-sm text-slate-100">{activeLevelRef.current.objective}</p>
+                <p className="text-sm text-slate-100">{activeLevelRef.current.objective}</p>
+                {activeLevelRef.current.mechanicLabel && (
+                  <p className="inline-flex items-center rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-200">
+                    Mechanic: {activeLevelRef.current.mechanicLabel}
+                  </p>
+                )}
+                {activeLevelRef.current.introTip && (
+                  <p className="text-xs text-slate-300">
+                    Tip: {activeLevelRef.current.introTip}
+                  </p>
+                )}
                 {activeLevelRef.current.mechanicIntroduced && activeLevelRef.current.practiceSection && (
                   <p className="mt-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100">
                     Practice section: learn {activeLevelRef.current.mechanicIntroduced} before the hazards intensify.

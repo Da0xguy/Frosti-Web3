@@ -6,8 +6,11 @@ import { COSMETICS_CATALOG } from '../data/moveContracts';
 export type StickmanPose =
   | 'idle'
   | 'run'
+  | 'skid'
   | 'jump'
+  | 'apex'
   | 'fall'
+  | 'land'
   | 'guard'
   | 'jab'
   | 'heavy'
@@ -50,6 +53,9 @@ export interface StickmanDrawOptions {
   label?: string;
   flashHit?: boolean;
   landingImpact?: number;
+  runPhase?: number;
+  squashX?: number;
+  squashY?: number;
 }
 
 // Clean vector Sui mascots rendered inline per frame without legacy raster stickers
@@ -313,6 +319,9 @@ export function drawStickmanCharacter(
     label,
     flashHit = false,
     landingImpact = 0,
+    runPhase,
+    squashX = 1,
+    squashY = 1,
   } = opts;
 
   const resolvedChar = resolveCharacterId(characterId);
@@ -382,10 +391,10 @@ export function drawStickmanCharacter(
   ctx.translate(x, y);
   const impact = Math.max(0, Math.min(1, landingImpact));
   const squash = Math.sin(impact * Math.PI) * 0.12;
-  const jumpStretch = pose === 'jump' ? 0.07 : pose === 'fall' ? -0.02 : 0;
+  const jumpStretch = pose === 'jump' ? 0.07 : pose === 'apex' ? 0.03 : pose === 'fall' ? -0.02 : 0;
   ctx.scale(
-    facing * scale * (1 + squash * 0.65 - jumpStretch * 0.5),
-    scale * (1 - squash + jumpStretch)
+    facing * scale * (1 + squash * 0.65 - jumpStretch * 0.5) * squashX,
+    scale * (1 - squash + jumpStretch) * squashY
   );
 
   // Ground shadow
@@ -426,7 +435,7 @@ export function drawStickmanCharacter(
     lForearm = 0.82;
     rForearm = 0.92;
   } else if (pose === 'run') {
-    const c = animTime * 12.2;
+    const c = runPhase !== undefined ? runPhase : animTime * 12.2;
     const s = Math.sin(c);
     const cosC = Math.cos(c);
     torsoLean = 0.28;
@@ -442,6 +451,18 @@ export function drawStickmanCharacter(
     lForearm = 1.05 + Math.max(0, s) * 0.32;
     rUpperArm = -0.1 + s * 0.82;
     rForearm = 1.05 + Math.max(0, -s) * 0.32;
+  } else if (pose === 'skid') {
+    // Braced heels, torso leaned backward against momentum, arms wide for balance
+    torsoLean = -0.34;
+    hipY = -39;
+    lThigh = 0.72;
+    lShin = -0.22;
+    rThigh = -0.18;
+    rShin = -0.68;
+    lUpperArm = -1.15;
+    lForearm = 0.45;
+    rUpperArm = 1.25;
+    rForearm = 0.52;
   } else if (pose === 'jump') {
     torsoLean = 0.2;
     hipY = -42;
@@ -453,6 +474,18 @@ export function drawStickmanCharacter(
     lForearm = 0.45;
     rUpperArm = 1.75;
     rForearm = 0.45;
+  } else if (pose === 'apex') {
+    // Brief weightless hang at the crest of the jump
+    torsoLean = 0.1;
+    hipY = -43;
+    lThigh = 0.58;
+    lShin = -0.88;
+    rThigh = -0.18;
+    rShin = -0.78;
+    lUpperArm = 1.85;
+    lForearm = 0.55;
+    rUpperArm = -1.15;
+    rForearm = 0.55;
   } else if (pose === 'fall') {
     torsoLean = 0.06;
     hipY = -44;
@@ -464,6 +497,18 @@ export function drawStickmanCharacter(
     lForearm = 0.35;
     rUpperArm = -1.75;
     rForearm = 0.45;
+  } else if (pose === 'land') {
+    // Absorbing impact crouch
+    torsoLean = 0.26;
+    hipY = -36;
+    lThigh = 0.62;
+    lShin = -0.85;
+    rThigh = -0.25;
+    rShin = -0.78;
+    lUpperArm = 0.9;
+    lForearm = 0.85;
+    rUpperArm = -0.55;
+    rForearm = 0.9;
   } else if (pose === 'guard') {
     torsoLean = -0.05;
     hipY = -41;

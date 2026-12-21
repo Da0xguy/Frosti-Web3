@@ -36,8 +36,15 @@ export interface RacingAssetBundle {
 
 const SKY_BY_TRACK: Record<RaceTrackId, string> = {
   glacier_well: skyGlacierUrl,
+  blizzard_night: skyAuroraUrl,
   aurora_summit: skyAuroraUrl,
+  ice_cave_tunnel: skyAuroraUrl,
+  frozen_lake: skyGlacierUrl,
+  volcanic_vents: skyOrbitalUrl,
+  storm_canyon: skyGlacierUrl,
+  neon_arcade: skyOrbitalUrl,
   orbital_rift: skyOrbitalUrl,
+  monarch_citadel: skyOrbitalUrl,
 };
 
 const OPTIONAL_GLB_KEYS = [

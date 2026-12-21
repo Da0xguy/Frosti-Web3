@@ -1,6 +1,16 @@
 import type { CharacterId, GraphicsQualityLevel, MapId, YetiColorId } from '../types';
 
-export type RaceTrackId = 'glacier_well' | 'aurora_summit' | 'orbital_rift';
+export type RaceTrackId =
+  | 'glacier_well'
+  | 'blizzard_night'
+  | 'aurora_summit'
+  | 'ice_cave_tunnel'
+  | 'frozen_lake'
+  | 'volcanic_vents'
+  | 'storm_canyon'
+  | 'neon_arcade'
+  | 'orbital_rift'
+  | 'monarch_citadel';
 
 export type RacePhase =
   | 'LEVEL_SELECT'
@@ -24,6 +34,7 @@ export interface RaceTrackTheme {
   name: string;
   subtitle: string;
   weatherLabel: string;
+  musicTag?: string;
   fogColor: string;
   fogDensity: number;
   ambientSky: string;
@@ -40,9 +51,22 @@ export interface RaceTrackTheme {
   snowWind: [number, number];
   iceColor: string;
   lanternColor: string;
-  landmarkType: 'tusk_arch' | 'lighthouse' | 'ruined_tower';
+  landmarkType:
+    | 'tusk_arch'
+    | 'lighthouse'
+    | 'ruined_tower'
+    | 'blizzard_beacon'
+    | 'ice_spire'
+    | 'volcanic_caldera'
+    | 'canyon_monolith'
+    | 'neon_gantry'
+    | 'orbital_ring';
   hasAurora?: boolean;
   isNightVariant?: boolean;
+  hasSteamVents?: boolean;
+  hasMovingObstacles?: boolean;
+  hasShortcutGate?: boolean;
+  lowGravity?: boolean;
 }
 
 export interface TrackZoneMarker {
@@ -99,10 +123,31 @@ export interface RacerState {
   finishTime: number;
   place: number;
   nitro: number; // 0..100
-  boostTimer: number;
+  nitroCooldown: number; // seconds remaining after fully emptying
+  nitroActive: boolean; // currently draining tank to boost
+  boostIntensity: number; // 0..1 smooth ramp-up / fall-off envelope
+  slipstreaming: boolean;
+  nearMissCooldown: number;
+  boostTimer: number; // external pad/shortcut burst seconds
   shieldTimer: number;
   magnetTimer: number;
   hitFlash: number;
+  // Physical collider & mass properties
+  mass: number;
+  bodyScale: number;
+  length: number;
+  width: number;
+  health: number;
+  maxHealth: number;
+  jiggleAmp: number;
+  jigglePhase: number;
+  gripPenaltyTimer: number;
+  collisionEmote: 'bump' | 'angry' | 'shove' | null;
+  collisionEmoteTimer: number;
+  aiShoveTimer: number;
+  aiAvoidLatOffset: number;
+  aiAvoidTimer: number;
+  lastImpactCooldown: number;
   // AI params
   aiPersonality: AiPersonality;
   aiBaseSkill: number;
@@ -160,10 +205,51 @@ export interface RaceHudSnapshot {
   trackName: string;
   isReversed: boolean;
   isNight: boolean;
+  mechanicLabel?: string;
+  objectiveType?: string;
+  timeAttackLeftSec?: number | null;
+  windActive?: boolean;
+  eliminatedCount?: number;
+  healthPct?: number;
+  damageEnabled?: boolean;
+  nitroCooldownSec?: number;
+  nitroLow?: boolean;
+  slipstreaming?: boolean;
+  boostIntensity?: number;
 }
 
-export function normalizeRaceTrackId(mapId: MapId): RaceTrackId {
-  if (mapId === 'aurora_summit') return 'aurora_summit';
-  if (mapId === 'orbital_rift') return 'orbital_rift';
-  return 'glacier_well';
+export function normalizeRaceTrackId(mapId: MapId | RaceTrackId | string): RaceTrackId {
+  switch (mapId) {
+    case 'blizzard_night':
+    case 'aurora_summit':
+    case 'ice_cave_tunnel':
+    case 'frozen_lake':
+    case 'volcanic_vents':
+    case 'storm_canyon':
+    case 'neon_arcade':
+    case 'orbital_rift':
+    case 'monarch_citadel':
+    case 'glacier_well':
+      return mapId;
+    default:
+      return 'glacier_well';
+  }
 }
+
+export function toMapId(trackId: RaceTrackId): MapId {
+  switch (trackId) {
+    case 'volcanic_vents':
+      return 'volcanic_springs';
+    case 'aurora_summit':
+    case 'blizzard_night':
+    case 'ice_cave_tunnel':
+      return 'aurora_summit';
+    case 'orbital_rift':
+    case 'neon_arcade':
+    case 'monarch_citadel':
+      return 'orbital_rift';
+    default:
+      return 'glacier_well';
+  }
+}
+

@@ -484,7 +484,7 @@ export function buildArcticEnvironment(
   maxAnisotropy: number,
   isSoftwareGl: boolean,
   mapId: MapId = 'glacier_well',
-  gameMode: GameModeId = 'survival',
+  gameMode: GameModeId = 'frostwell_quest',
   layoutSeed?: number
 ): ArenaEnvironmentHandles {
   const group = new THREE.Group();
@@ -2000,8 +2000,8 @@ export function buildArcticEnvironment(
     });
   }
 
-  // Temple-run inspired relic gates give Survival its own forward-running route.
-  if (gameMode === 'survival') {
+  // Temple-run inspired relic gates give Frostwell Quest its own forward-running route.
+  if (gameMode === 'frostwell_quest') {
     const route = getRunnerRouteWaypoints(mapId, resolvedSeed);
     const relicMat = new THREE.MeshStandardMaterial({
       color:
@@ -2451,8 +2451,8 @@ export function buildArcticEnvironment(
       crowdCamPos,
       crowdCelebrate = false
     ) {
-      ringWall.visible = gameMode === 'survival';
-      ringFloor.visible = gameMode === 'survival';
+      ringWall.visible = gameMode === 'frostwell_quest';
+      ringFloor.visible = gameMode === 'frostwell_quest';
       ringWall.scale.set(ringRadiusWorld, 1, ringRadiusWorld);
       ringFloor.scale.set(ringRadiusWorld, ringRadiusWorld, 1);
 

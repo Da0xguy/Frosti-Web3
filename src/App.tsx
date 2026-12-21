@@ -23,6 +23,7 @@ import { LandingHero3D } from './components/LandingHero3D';
 import { YetiArenaCanvas } from './components/YetiArenaCanvas';
 import { SnowDrifterRacing3D } from './components/SnowDrifterRacing3D';
 import { StickmanArcadeCanvas } from './components/StickmanArcadeCanvas';
+import { FrostwellQuest3D } from './components/FrostwellQuest3D';
 import { MyYetiView } from './components/MyYetiView';
 import { LeaderboardWellView } from './components/LeaderboardWellView';
 import { DocsAndMoveView } from './components/DocsAndMoveView';
@@ -34,11 +35,13 @@ import {
   flushPendingLevelSaves,
   getSessionWallet,
   loadGuestProgress,
+  saveFrostwellProgress,
   saveSelectedYetiCloud,
   submitLevelComplete,
   unlockCharacterCloud,
 } from './lib/progressionClient';
 import { GAME_MODES, getGameModeSpec } from './data/gameCatalog';
+import { migrateGameModeId } from './data/levelConfigs';
 import {
   anchorGameDataOnChain,
   fetchSuiTestnetWalletInfo,
@@ -58,7 +61,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [isGamePlaying, setIsGamePlaying] = useState(false);
   const [autoLaunchMode, setAutoLaunchMode] = useState<'launcher' | 'choose_map' | 'tunnel' | null>(null);
-  const [selectedGameMode, setSelectedGameMode] = useState<GameModeId>('survival');
+  const [selectedGameMode, setSelectedGameMode] = useState<GameModeId>('frostwell_quest');
   const [selectedMapId, setSelectedMapId] = useState<MapId>('glacier_well');
   const [selectedCharacterId, setSelectedCharacterId] = useState<CharacterId>(() => {
     const saved = localStorage.getItem(STORAGE_CHAR_KEY) as CharacterId | null;
@@ -176,6 +179,23 @@ export default function App() {
       return { coinsEarned: result.coinsEarned, unlockedNext: result.unlockedNext };
     },
     [showToast, walletSignedIn, yeti?.name]
+  );
+
+  const handleSaveFrostwell = useCallback(
+    async (
+      frostwellState: import('./types').FrostwellSaveState,
+      coinsDelta = 0
+    ): Promise<void> => {
+      setSaveStatus(walletSignedIn ? 'saving' : 'guest');
+      const result = await saveFrostwellProgress(
+        progressDocRef.current,
+        frostwellState,
+        coinsDelta
+      );
+      setProgressDoc(result.player);
+      setSaveStatus(result.syncedToCloud ? 'saved' : walletSignedIn ? 'idle' : 'guest');
+    },
+    [walletSignedIn]
   );
 
   useEffect(() => {
@@ -612,7 +632,7 @@ export default function App() {
         frostGems: summary.frostGems,
         survivalSeconds: summary.survivalSeconds,
         mode: summary.mode,
-        gameMode: summary.gameMode || 'survival',
+        gameMode: migrateGameModeId(summary.gameMode),
         mapId: summary.mapId,
         hitsLanded: summary.hitsLanded,
         cratesSmashed: summary.cratesSmashed,
@@ -725,7 +745,7 @@ export default function App() {
             yeti={yeti}
             onLaunchGame={() => launchArena('launcher')}
             onLaunchMode={(gm) => launchArena('choose_map', undefined, gm)}
-            onLaunchTunnel={(mapId) => launchArena('tunnel', mapId, 'survival')}
+            onLaunchTunnel={(mapId) => launchArena('tunnel', mapId, 'shooting')}
             onOpenMyYeti={() => setActiveTab('yeti')}
           />
         </main>
@@ -827,6 +847,21 @@ export default function App() {
                   saveStatus={saveStatus}
                   onRetrySync={() => void handleRetrySync()}
                   onLevelComplete={handleLevelComplete}
+                />
+              ) : selectedGameMode === 'frostwell_quest' ? (
+                <FrostwellQuest3D
+                  yeti={yeti}
+                  playerName={yeti?.name || 'Lofi Cub'}
+                  selectedCharacterId={yeti?.characterId || selectedCharacterId}
+                  selectedColorway={selectedColorway}
+                  customColors={yeti?.customColors || customColors}
+                  progressDoc={progressDoc}
+                  saveStatus={saveStatus}
+                  onSaveFrostwell={handleSaveFrostwell}
+                  onRetrySync={() => void handleRetrySync()}
+                  onReturnHome={() => setActiveTab('home')}
+                  onOpenCharacters={() => setActiveTab('yeti')}
+                  onPlayingStateChange={setIsGamePlaying}
                 />
               ) : (
                 <YetiArenaCanvas

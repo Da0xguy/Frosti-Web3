@@ -358,8 +358,8 @@ export const ArenaMiniMap: React.FC<ArenaMiniMapProps> = ({
             );
           })}
 
-          {/* Shrinking Blizzard Storm Ring (Survival) */}
-          {gameMode === 'survival' && (() => {
+          {/* Shrinking Blizzard Storm Ring (Frostwell Quest) */}
+          {gameMode === 'frostwell_quest' && (() => {
             const center = mapPoint(ARENA_CENTER_X, ARENA_CENTER_Y);
             const rRing = Math.max(10, (ringRadius / ARENA_W) * (SVG_W - 12));
             return (

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { RacingAssetBundle } from './racingAssets';
 import type { CrowdAnchor } from './crowdAndVfx';
+import type { SolidObstacle } from './vehicleCollisions';
 import type { RaceTrackId, RaceTrackTheme, TrackZoneMarker } from './racingTypes';
 import { GAME_FEEL } from '../three/gameFeel';
 
@@ -29,12 +30,47 @@ export interface TrackPickup {
   id: string;
   s: number;
   lateral: number;
-  kind: 'nitro' | 'shield' | 'coin' | 'magnet';
+  kind: 'nitro' | 'shield' | 'coin' | 'magnet' | 'repair';
   mesh: THREE.Group;
   respawnAt: number;
   wx: number;
   wy: number;
   wz: number;
+}
+
+export interface MovingHazardZone {
+  s: number;
+  baseLateral: number;
+  amplitude: number;
+  speed: number;
+  phase: number;
+  lateral: number;
+  radius: number;
+  mesh: THREE.Group;
+  wx: number;
+  wy: number;
+  wz: number;
+}
+
+export interface SteamVentZone {
+  s: number;
+  lateral: number;
+  radius: number;
+  cycleSec: number;
+  phase: number;
+  active: boolean;
+  plume: THREE.Mesh;
+  ring: THREE.Mesh;
+  wx: number;
+  wy: number;
+  wz: number;
+}
+
+export interface ShortcutGateZone {
+  s: number;
+  lateral: number;
+  width: number;
+  mesh: THREE.Group;
 }
 
 export interface BuiltRaceTrack {
@@ -51,6 +87,10 @@ export interface BuiltRaceTrack {
   gantryLights: THREE.Mesh[];
   boostPads: BoostPadZone[];
   pickups: TrackPickup[];
+  movingHazards: MovingHazardZone[];
+  steamVents: SteamVentZone[];
+  shortcutGates: ShortcutGateZone[];
+  obstacles: SolidObstacle[];
   crowdAnchors: CrowdAnchor[];
   zones: TrackZoneMarker[];
   flickerLights: Array<{ light: THREE.PointLight; flame?: THREE.Mesh; baseIntensity: number; phase: number }>;
@@ -67,34 +107,61 @@ export interface BuiltRaceTrack {
 export const RACE_TRACK_THEMES: Record<RaceTrackId, RaceTrackTheme> = {
   glacier_well: {
     id: 'glacier_well',
-    name: 'Glacier Village',
-    subtitle: 'Twilight Blizzard · Bridge & Tusk Arch',
-    weatherLabel: 'Twilight Blizzard',
-    fogColor: '#16243a',
-    fogDensity: 0.0029,
-    ambientSky: '#7ea8d8',
+    name: 'Dawn Village',
+    subtitle: 'Clear Polar Dawn · Bridge & Tusk Arch',
+    weatherLabel: 'Clear Polar Dawn',
+    musicTag: 'alpine_dawn',
+    fogColor: '#2d3f5e',
+    fogDensity: 0.0021,
+    ambientSky: '#ffd9b8',
     ambientGround: '#1a2436',
-    ambientIntensity: 0.92,
-    sunColor: '#c9ddff',
-    sunIntensity: 1.55,
-    sunPos: [140, 120, -120],
+    ambientIntensity: 1.05,
+    sunColor: '#ffe3bd',
+    sunIntensity: 1.85,
+    sunPos: [160, 105, -130],
     rimColor: '#f59e0b',
-    rimIntensity: 0.75,
-    snowTint: '#dbeafe',
+    rimIntensity: 0.78,
+    snowTint: '#f1f5ff',
     roadTint: '#cbd5e1',
-    snowfallRate: 1.0,
-    snowWind: [7.5, 4.2],
+    snowfallRate: 0.45,
+    snowWind: [3.2, 2.0],
     iceColor: '#38bdf8',
     lanternColor: '#ff8a2b',
     landmarkType: 'tusk_arch',
   },
+  blizzard_night: {
+    id: 'blizzard_night',
+    name: 'Blizzard Night',
+    subtitle: 'Whiteout Storm · Beacon & Headlights',
+    weatherLabel: 'Blizzard Night',
+    musicTag: 'night_wind',
+    fogColor: '#0c182b',
+    fogDensity: 0.0046,
+    ambientSky: '#60a5fa',
+    ambientGround: '#0a1220',
+    ambientIntensity: 0.56,
+    sunColor: '#bae6fd',
+    sunIntensity: 0.9,
+    sunPos: [-90, 110, -140],
+    rimColor: '#38bdf8',
+    rimIntensity: 1.05,
+    snowTint: '#b8cde6',
+    roadTint: '#94a3b8',
+    snowfallRate: 1.75,
+    snowWind: [16.0, 9.5],
+    iceColor: '#0ea5e9',
+    lanternColor: '#fbbf24',
+    landmarkType: 'blizzard_beacon',
+    isNightVariant: true,
+  },
   aurora_summit: {
     id: 'aurora_summit',
     name: 'Aurora Ridge',
-    subtitle: 'Northern Lights · Lighthouse & Frozen Lake',
+    subtitle: 'Northern Lights · Lighthouse & Moving Chicane',
     weatherLabel: 'Aurora Night',
-    fogColor: '#0b182d',
-    fogDensity: 0.0025,
+    musicTag: 'aurora_synth',
+    fogColor: '#0b1c2e',
+    fogDensity: 0.0024,
     ambientSky: '#4ade80',
     ambientGround: '#0e172a',
     ambientIntensity: 0.85,
@@ -111,77 +178,342 @@ export const RACE_TRACK_THEMES: Record<RaceTrackId, RaceTrackTheme> = {
     lanternColor: '#fbbf24',
     landmarkType: 'lighthouse',
     hasAurora: true,
+    hasMovingObstacles: true,
+  },
+  ice_cave_tunnel: {
+    id: 'ice_cave_tunnel',
+    name: 'Ice Cave Tunnel',
+    subtitle: 'Crystal Spires · Extended Glacier Cavern',
+    weatherLabel: 'Crystal Echoes',
+    musicTag: 'crystal_cave',
+    fogColor: '#0e2845',
+    fogDensity: 0.0034,
+    ambientSky: '#7dd3fc',
+    ambientGround: '#0d2238',
+    ambientIntensity: 0.82,
+    sunColor: '#e0f2fe',
+    sunIntensity: 1.2,
+    sunPos: [90, 130, 80],
+    rimColor: '#22d3ee',
+    rimIntensity: 1.1,
+    snowTint: '#bfe8ff',
+    roadTint: '#8ab4cf',
+    snowfallRate: 0.75,
+    snowWind: [5.5, 3.0],
+    iceColor: '#38bdf8',
+    lanternColor: '#22d3ee',
+    landmarkType: 'ice_spire',
+  },
+  frozen_lake: {
+    id: 'frozen_lake',
+    name: 'Frozen Lake',
+    subtitle: 'Wide Thin-Ice Basin · Boss Duel',
+    weatherLabel: 'Thin-Ice Gale',
+    musicTag: 'glacier_pulse',
+    fogColor: '#274d73',
+    fogDensity: 0.0023,
+    ambientSky: '#bae6fd',
+    ambientGround: '#1e3a5f',
+    ambientIntensity: 1.0,
+    sunColor: '#f0f9ff',
+    sunIntensity: 1.75,
+    sunPos: [140, 140, -90],
+    rimColor: '#38bdf8',
+    rimIntensity: 0.9,
+    snowTint: '#dcf3ff',
+    roadTint: '#93c5fd',
+    snowfallRate: 0.85,
+    snowWind: [10.0, 4.0],
+    iceColor: '#0ea5e9',
+    lanternColor: '#fbbf24',
+    landmarkType: 'ice_spire',
+  },
+  volcanic_vents: {
+    id: 'volcanic_vents',
+    name: 'Volcanic Steam Vents',
+    subtitle: 'Caldera Basin · Active Thermal Geysers',
+    weatherLabel: 'Thermal Steam',
+    musicTag: 'ember_drive',
+    fogColor: '#33150f',
+    fogDensity: 0.0029,
+    ambientSky: '#fdba74',
+    ambientGround: '#240f0a',
+    ambientIntensity: 0.95,
+    sunColor: '#fb923c',
+    sunIntensity: 1.65,
+    sunPos: [120, 95, -140],
+    rimColor: '#ef4444',
+    rimIntensity: 1.15,
+    snowTint: '#c4b1a6',
+    roadTint: '#78665d',
+    snowfallRate: 0.6,
+    snowWind: [5.0, -3.0],
+    iceColor: '#f97316',
+    lanternColor: '#ff5722',
+    landmarkType: 'volcanic_caldera',
+    hasSteamVents: true,
+  },
+  storm_canyon: {
+    id: 'storm_canyon',
+    name: 'Storm Canyon',
+    subtitle: 'High Crosswinds · Suspension Gorge',
+    weatherLabel: 'Crosswind Squall',
+    musicTag: 'storm_drums',
+    fogColor: '#232d3d',
+    fogDensity: 0.0032,
+    ambientSky: '#94a3b8',
+    ambientGround: '#111827',
+    ambientIntensity: 0.82,
+    sunColor: '#cbd5e1',
+    sunIntensity: 1.35,
+    sunPos: [-160, 90, 120],
+    rimColor: '#f59e0b',
+    rimIntensity: 0.95,
+    snowTint: '#cbd5e1',
+    roadTint: '#8795a8',
+    snowfallRate: 1.55,
+    snowWind: [22.0, 5.5],
+    iceColor: '#60a5fa',
+    lanternColor: '#f59e0b',
+    landmarkType: 'canyon_monolith',
+    hasMovingObstacles: true,
+  },
+  neon_arcade: {
+    id: 'neon_arcade',
+    name: 'Neon Arcade Night',
+    subtitle: 'Synthwave Circuit · Shortcut Gate',
+    weatherLabel: 'Neon Night',
+    musicTag: 'synthwave_race',
+    fogColor: '#1f0c3d',
+    fogDensity: 0.0026,
+    ambientSky: '#e879f9',
+    ambientGround: '#120726',
+    ambientIntensity: 0.78,
+    sunColor: '#c084fc',
+    sunIntensity: 1.15,
+    sunPos: [100, 115, -130],
+    rimColor: '#22d3ee',
+    rimIntensity: 1.25,
+    snowTint: '#c4c9e6',
+    roadTint: '#594f82',
+    snowfallRate: 0.7,
+    snowWind: [4.5, 2.5],
+    iceColor: '#e879f9',
+    lanternColor: '#22d3ee',
+    landmarkType: 'neon_gantry',
+    hasAurora: true,
+    isNightVariant: true,
+    hasShortcutGate: true,
   },
   orbital_rift: {
     id: 'orbital_rift',
-    name: 'Orbital Rift',
-    subtitle: 'Clear Polar Dawn · Ruined Tower & Banked Drop',
-    weatherLabel: 'Clear Polar Dawn',
-    fogColor: '#2a344c',
-    fogDensity: 0.0018,
-    ambientSky: '#ffd9b8',
-    ambientGround: '#1e293b',
-    ambientIntensity: 1.08,
-    sunColor: '#ffdfb3',
-    sunIntensity: 1.95,
+    name: 'Orbital Space Track',
+    subtitle: 'Zero-G Rim · Reverse Banked Drops',
+    weatherLabel: 'Orbital Low-G',
+    musicTag: 'orbital_drift',
+    fogColor: '#09112b',
+    fogDensity: 0.0017,
+    ambientSky: '#a5b4fc',
+    ambientGround: '#050816',
+    ambientIntensity: 0.88,
+    sunColor: '#e0e7ff',
+    sunIntensity: 1.55,
     sunPos: [180, 75, -160],
     rimColor: '#60a5fa',
-    rimIntensity: 0.8,
-    snowTint: '#f1f5f9',
-    roadTint: '#cbd5e1',
-    snowfallRate: 0.32,
+    rimIntensity: 1.1,
+    snowTint: '#dbe3f8',
+    roadTint: '#636694',
+    snowfallRate: 0.4,
     snowWind: [2.2, 1.4],
-    iceColor: '#7dd3fc',
-    lanternColor: '#fb923c',
-    landmarkType: 'ruined_tower',
+    iceColor: '#818cf8',
+    lanternColor: '#38bdf8',
+    landmarkType: 'orbital_ring',
+    hasAurora: true,
+    isNightVariant: true,
+    lowGravity: true,
+  },
+  monarch_citadel: {
+    id: 'monarch_citadel',
+    name: 'Monarch Citadel',
+    subtitle: 'Eclipse Finale · Vents, Ice & Gusts',
+    weatherLabel: 'Eclipse Blizzard',
+    musicTag: 'boss_finale',
+    fogColor: '#2b0b16',
+    fogDensity: 0.0033,
+    ambientSky: '#fda4af',
+    ambientGround: '#14050b',
+    ambientIntensity: 0.74,
+    sunColor: '#fb7185',
+    sunIntensity: 1.35,
+    sunPos: [-130, 100, -160],
+    rimColor: '#facc15',
+    rimIntensity: 1.25,
+    snowTint: '#cfc3c8',
+    roadTint: '#6b535b',
+    snowfallRate: 1.4,
+    snowWind: [14.0, 6.0],
+    iceColor: '#f43f5e',
+    lanternColor: '#facc15',
+    landmarkType: 'volcanic_caldera',
+    hasAurora: true,
+    isNightVariant: true,
+    hasSteamVents: true,
+    hasMovingObstacles: true,
+    hasShortcutGate: true,
   },
 };
 
 function getTrackControlPoints(trackId: RaceTrackId): THREE.Vector3[] {
-  if (trackId === 'aurora_summit') {
-    return [
-      new THREE.Vector3(0, 2, 0),
-      new THREE.Vector3(0, 2, -135),
-      new THREE.Vector3(75, 11, -245),
-      new THREE.Vector3(195, 19, -225),
-      new THREE.Vector3(245, 7, -110),
-      new THREE.Vector3(175, 1.5, -5),
-      new THREE.Vector3(220, 14, 125),
-      new THREE.Vector3(115, 22, 235),
-      new THREE.Vector3(-45, 11, 210),
-      new THREE.Vector3(-125, 3, 120),
-      new THREE.Vector3(-58, 2, 55),
-    ];
+  switch (trackId) {
+    case 'blizzard_night':
+      // Tight alpine switchbacks with steep summit crest & fast drop
+      return [
+        new THREE.Vector3(0, 2, 0),
+        new THREE.Vector3(-45, 5, -120),
+        new THREE.Vector3(55, 16, -210),
+        new THREE.Vector3(-25, 24, -295),
+        new THREE.Vector3(140, 18, -320),
+        new THREE.Vector3(210, 6, -200),
+        new THREE.Vector3(120, 4, -85),
+        new THREE.Vector3(230, 13, 35),
+        new THREE.Vector3(150, 9, 175),
+        new THREE.Vector3(-10, 4, 155),
+        new THREE.Vector3(-105, 2, 95),
+      ];
+    case 'aurora_summit':
+      // Sweeping coastal lighthouse ridge with S-bend chicanes
+      return [
+        new THREE.Vector3(0, 2, 0),
+        new THREE.Vector3(0, 2, -135),
+        new THREE.Vector3(75, 11, -245),
+        new THREE.Vector3(195, 19, -225),
+        new THREE.Vector3(245, 7, -110),
+        new THREE.Vector3(175, 1.5, -5),
+        new THREE.Vector3(220, 14, 125),
+        new THREE.Vector3(115, 22, 235),
+        new THREE.Vector3(-45, 11, 210),
+        new THREE.Vector3(-125, 3, 120),
+        new THREE.Vector3(-58, 2, 55),
+      ];
+    case 'ice_cave_tunnel':
+      // Technical compact twisting cavern loop with sharp hairpin
+      return [
+        new THREE.Vector3(0, 2, 0),
+        new THREE.Vector3(35, 3, -115),
+        new THREE.Vector3(135, 9, -155),
+        new THREE.Vector3(185, 14, -70),
+        new THREE.Vector3(95, 6, -15),
+        new THREE.Vector3(170, 2, 95),
+        new THREE.Vector3(120, 11, 200),
+        new THREE.Vector3(-25, 15, 225),
+        new THREE.Vector3(-135, 9, 150),
+        new THREE.Vector3(-90, 4, 60),
+      ];
+    case 'frozen_lake':
+      // Very wide, ultra-fast flat ice lake oval with sweeping kidney chicane
+      return [
+        new THREE.Vector3(0, 1.5, 0),
+        new THREE.Vector3(10, 1.5, -170),
+        new THREE.Vector3(130, 2.5, -260),
+        new THREE.Vector3(285, 4, -210),
+        new THREE.Vector3(320, 1.5, -60),
+        new THREE.Vector3(250, 2, 110),
+        new THREE.Vector3(165, 1.5, 215),
+        new THREE.Vector3(20, 3, 250),
+        new THREE.Vector3(-130, 2, 185),
+        new THREE.Vector3(-115, 1.5, 60),
+      ];
+    case 'volcanic_vents':
+      // Dramatic caldera climb + plunging back-straight hairpins
+      return [
+        new THREE.Vector3(0, 3, 0),
+        new THREE.Vector3(-20, 10, -145),
+        new THREE.Vector3(90, 22, -265),
+        new THREE.Vector3(240, 28, -215),
+        new THREE.Vector3(260, 14, -80),
+        new THREE.Vector3(130, 6, 10),
+        new THREE.Vector3(245, 9, 145),
+        new THREE.Vector3(140, 21, 265),
+        new THREE.Vector3(-40, 12, 235),
+        new THREE.Vector3(-165, 6, 130),
+        new THREE.Vector3(-90, 3, 45),
+      ];
+    case 'storm_canyon':
+      // Long narrow wind-carved canyon straight + twin bridges + sharp apexes
+      return [
+        new THREE.Vector3(0, 4, 0),
+        new THREE.Vector3(0, 6, -210),
+        new THREE.Vector3(65, 18, -325),
+        new THREE.Vector3(210, 24, -305),
+        new THREE.Vector3(270, 12, -170),
+        new THREE.Vector3(260, 14, 15),
+        new THREE.Vector3(200, 6, 185),
+        new THREE.Vector3(55, 10, 290),
+        new THREE.Vector3(-95, 18, 220),
+        new THREE.Vector3(-140, 8, 85),
+        new THREE.Vector3(-75, 4, 30),
+      ];
+    case 'neon_arcade':
+      // High-speed angular cyber-loop with double apex straightaway & inner shortcut curve
+      return [
+        new THREE.Vector3(0, 2, 0),
+        new THREE.Vector3(0, 2, -160),
+        new THREE.Vector3(110, 8, -245),
+        new THREE.Vector3(235, 6, -185),
+        new THREE.Vector3(215, 14, -35),
+        new THREE.Vector3(120, 4, 55),
+        new THREE.Vector3(225, 10, 170),
+        new THREE.Vector3(90, 16, 260),
+        new THREE.Vector3(-75, 9, 230),
+        new THREE.Vector3(-135, 4, 120),
+        new THREE.Vector3(-85, 2, 35),
+      ];
+    case 'orbital_rift':
+      // Grand high-elevation space track with banked roller-coaster drops
+      return [
+        new THREE.Vector3(0, 4, 0),
+        new THREE.Vector3(0, 4, -185),
+        new THREE.Vector3(95, 18, -305),
+        new THREE.Vector3(260, 30, -235),
+        new THREE.Vector3(285, 9, -55),
+        new THREE.Vector3(180, 2, 65),
+        new THREE.Vector3(225, 16, 195),
+        new THREE.Vector3(85, 24, 290),
+        new THREE.Vector3(-95, 14, 250),
+        new THREE.Vector3(-165, 6, 110),
+        new THREE.Vector3(-90, 4, 40),
+      ];
+    case 'monarch_citadel':
+      // Epic finale circuit combining long straight, double hairpin, summit ridge & cavern plunge
+      return [
+        new THREE.Vector3(0, 3, 0),
+        new THREE.Vector3(-15, 5, -185),
+        new THREE.Vector3(95, 19, -315),
+        new THREE.Vector3(255, 29, -270),
+        new THREE.Vector3(310, 12, -110),
+        new THREE.Vector3(205, 3, -10),
+        new THREE.Vector3(265, 15, 130),
+        new THREE.Vector3(170, 26, 275),
+        new THREE.Vector3(-15, 17, 295),
+        new THREE.Vector3(-160, 9, 195),
+        new THREE.Vector3(-125, 4, 80),
+      ];
+    default:
+      // Dawn Village (signature flowing opener circuit)
+      return [
+        new THREE.Vector3(0, 2, 0),
+        new THREE.Vector3(0, 2, -130),
+        new THREE.Vector3(62, 7, -235),
+        new THREE.Vector3(178, 15, -245),
+        new THREE.Vector3(242, 8, -145),
+        new THREE.Vector3(175, 2.5, -45),
+        new THREE.Vector3(218, 11, 78),
+        new THREE.Vector3(155, 18, 195),
+        new THREE.Vector3(15, 10, 220),
+        new THREE.Vector3(-95, 3.5, 145),
+        new THREE.Vector3(-72, 2, 55),
+      ];
   }
-  if (trackId === 'orbital_rift') {
-    return [
-      new THREE.Vector3(0, 4, 0),
-      new THREE.Vector3(0, 4, -185),
-      new THREE.Vector3(95, 16, -295),
-      new THREE.Vector3(250, 26, -230),
-      new THREE.Vector3(270, 8, -55),
-      new THREE.Vector3(180, 2, 65),
-      new THREE.Vector3(215, 12, 185),
-      new THREE.Vector3(85, 19, 275),
-      new THREE.Vector3(-85, 12, 240),
-      new THREE.Vector3(-155, 5, 110),
-      new THREE.Vector3(-90, 4, 40),
-    ];
-  }
-  // Glacier Village (default signature circuit with village straight, bridge, hairpin, ice cave & tusk arch)
-  return [
-    new THREE.Vector3(0, 2, 0),
-    new THREE.Vector3(0, 2, -130),
-    new THREE.Vector3(62, 7, -235),
-    new THREE.Vector3(178, 15, -245),
-    new THREE.Vector3(242, 8, -145),
-    new THREE.Vector3(175, 2.5, -45),
-    new THREE.Vector3(218, 11, 78),
-    new THREE.Vector3(155, 18, 195),
-    new THREE.Vector3(15, 10, 220),
-    new THREE.Vector3(-95, 3.5, 145),
-    new THREE.Vector3(-72, 2, 55),
-  ];
 }
 
 function makeRoadSurfaceTexture(): THREE.CanvasTexture {
@@ -391,9 +723,26 @@ export function buildRaceTrackWorld(
         ? 8.8
         : 9.8 + Math.sin(t * Math.PI * 6) * 0.9;
 
-    const isBridge = t > 0.22 && t < 0.30;
-    const isTunnel = t > 0.58 && t < 0.67;
-    const isIce = (t > 0.36 && t < 0.46) || (t > 0.72 && t < 0.78);
+    const isBridge =
+      trackId === 'storm_canyon'
+        ? (t > 0.18 && t < 0.28) || (t > 0.68 && t < 0.76)
+        : trackId === 'frozen_lake'
+        ? false
+        : t > 0.22 && t < 0.30;
+    const isTunnel =
+      trackId === 'ice_cave_tunnel'
+        ? (t > 0.28 && t < 0.44) || (t > 0.60 && t < 0.74)
+        : trackId === 'frozen_lake'
+        ? false
+        : t > 0.58 && t < 0.67;
+    const isIce =
+      trackId === 'frozen_lake'
+        ? t > 0.14 && t < 0.86
+        : trackId === 'ice_cave_tunnel'
+        ? (t > 0.26 && t < 0.48) || (t > 0.58 && t < 0.78)
+        : trackId === 'volcanic_vents'
+        ? t > 0.74 && t < 0.80
+        : (t > 0.36 && t < 0.46) || (t > 0.72 && t < 0.78);
 
     samples.push({
       t,
@@ -1063,6 +1412,83 @@ export function buildRaceTrackWorld(
     beamPivot.add(beamCone);
     group.add(beamPivot);
     lighthouseBeam = beamPivot;
+  } else if (theme.landmarkType === 'blizzard_beacon') {
+    const pylon = new THREE.Mesh(new THREE.CylinderGeometry(1.4, 3.8, 32, 8), rockMat);
+    pylon.position.copy(lmPos).add(new THREE.Vector3(0, 16, 0));
+    group.add(pylon);
+    const orb = new THREE.Mesh(
+      new THREE.OctahedronGeometry(3.2, 0),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8' })
+    );
+    orb.position.copy(lmPos).add(new THREE.Vector3(0, 34, 0));
+    group.add(orb);
+    const blLight = new THREE.PointLight('#38bdf8', 85, 110, 1.2);
+    blLight.position.copy(lmPos).add(new THREE.Vector3(0, 34, 0));
+    group.add(blLight);
+    flickerLights.push({ light: blLight, baseIntensity: 85, phase: 0.7 });
+  } else if (theme.landmarkType === 'ice_spire') {
+    const spireMat = new THREE.MeshPhysicalMaterial({
+      color: theme.iceColor,
+      roughness: 0.12,
+      metalness: 0.15,
+      transparent: true,
+      opacity: 0.88,
+      clearcoat: 1.0,
+    });
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      const h = 24 + (sIdx % 2) * 14;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(4.2 - sIdx * 0.5, h, 6), spireMat);
+      cone.position.copy(lmPos).add(new THREE.Vector3((sIdx - 1.5) * 6.5, h * 0.45, (sIdx % 2) * 5));
+      cone.rotation.z = (sIdx - 1.5) * 0.12;
+      group.add(cone);
+    }
+  } else if (theme.landmarkType === 'volcanic_caldera') {
+    const caldera = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 16.5, 22, 12), rockMat);
+    caldera.position.copy(lmPos).add(new THREE.Vector3(0, 10, 0));
+    group.add(caldera);
+    const lavaPool = new THREE.Mesh(
+      new THREE.CircleGeometry(8.5, 16),
+      new THREE.MeshBasicMaterial({ color: '#f97316' })
+    );
+    lavaPool.rotation.x = -Math.PI / 2;
+    lavaPool.position.copy(lmPos).add(new THREE.Vector3(0, 21.2, 0));
+    group.add(lavaPool);
+    const vLight = new THREE.PointLight('#fb923c', 120, 140, 1.1);
+    vLight.position.copy(lmPos).add(new THREE.Vector3(0, 28, 0));
+    group.add(vLight);
+    flickerLights.push({ light: vLight, baseIntensity: 120, phase: 2.1 });
+  } else if (theme.landmarkType === 'canyon_monolith') {
+    for (const side of [-1, 1]) {
+      const slab = new THREE.Mesh(new THREE.BoxGeometry(10, 38, 12), rockMat);
+      slab.position.copy(lmSp.pos).addScaledVector(lmSp.right, side * 24).add(new THREE.Vector3(0, 16, 0));
+      group.add(slab);
+    }
+    const span = new THREE.Mesh(new THREE.BoxGeometry(56, 5, 8), rockMat);
+    span.position.copy(lmSp.pos).add(new THREE.Vector3(0, 34, 0));
+    group.add(span);
+  } else if (theme.landmarkType === 'neon_gantry') {
+    const neonMat = new THREE.MeshBasicMaterial({ color: '#e879f9' });
+    const cyanMat = new THREE.MeshBasicMaterial({ color: '#22d3ee' });
+    for (const gFrac of [0.18, 0.44, 0.72]) {
+      const gSp = samples[Math.floor(SAMPLE_COUNT * gFrac)];
+      const arch = new THREE.Mesh(new THREE.TorusGeometry(gSp.halfWidth + 2.5, 0.65, 8, 24, Math.PI), gFrac === 0.44 ? cyanMat : neonMat);
+      arch.position.copy(gSp.pos).add(new THREE.Vector3(0, 0.5, 0));
+      arch.lookAt(gSp.pos.clone().add(gSp.tangent));
+      group.add(arch);
+    }
+  } else if (theme.landmarkType === 'orbital_ring') {
+    const ringMat = new THREE.MeshStandardMaterial({
+      color: '#a5b4fc',
+      emissive: '#4f46e5',
+      emissiveIntensity: 0.75,
+      metalness: 0.6,
+      roughness: 0.25,
+    });
+    const bigRing = new THREE.Mesh(new THREE.TorusGeometry(42, 1.8, 10, 48), ringMat);
+    bigRing.position.copy(lmPos).add(new THREE.Vector3(0, 46, 0));
+    bigRing.rotation.x = 0.55;
+    bigRing.rotation.y = 0.4;
+    group.add(bigRing);
   } else {
     const ruin = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.6, 26, 9), rockMat);
     ruin.position.copy(lmPos).add(new THREE.Vector3(0, 13, 0));
@@ -1074,6 +1500,110 @@ export function buildRaceTrackWorld(
     bLight.position.copy(lmPos).add(new THREE.Vector3(0, 30, 0));
     group.add(bLight);
     flickerLights.push({ light: bLight, flame: cap, baseIntensity: 65, phase: 1.2 });
+  }
+
+  // 7b) Signature Interactive Props: Moving Barrels, Volcanic Steam Vents & Shortcut Gates
+  const movingHazards: MovingHazardZone[] = [];
+  if (theme.hasMovingObstacles) {
+    const hazardMat = new THREE.MeshStandardMaterial({
+      color: '#f43f5e',
+      emissive: '#9f1239',
+      emissiveIntensity: 0.38,
+      roughness: 0.45,
+      metalness: 0.35,
+    });
+    const stripeMat = new THREE.MeshBasicMaterial({ color: '#fde047' });
+    for (const frac of [0.16, 0.34, 0.51, 0.79]) {
+      const hSp = samples[Math.floor(SAMPLE_COUNT * frac)];
+      const hGrp = new THREE.Group();
+      const barrel = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 2.3, 12), hazardMat);
+      barrel.position.y = 1.15;
+      const stripe = new THREE.Mesh(new THREE.CylinderGeometry(1.19, 1.19, 0.36, 12), stripeMat);
+      stripe.position.y = 1.25;
+      hGrp.add(barrel, stripe);
+      hGrp.position.copy(hSp.pos);
+      group.add(hGrp);
+      movingHazards.push({
+        s: hSp.s,
+        baseLateral: 0,
+        amplitude: Math.max(3.5, hSp.halfWidth - 2.6),
+        speed: 1.35 + frac * 1.1,
+        phase: frac * 11,
+        lateral: 0,
+        radius: 1.65,
+        mesh: hGrp,
+        wx: hSp.pos.x,
+        wy: hSp.pos.y,
+        wz: hSp.pos.z,
+      });
+    }
+  }
+
+  const steamVents: SteamVentZone[] = [];
+  if (theme.hasSteamVents) {
+    const ventRingMat = new THREE.MeshBasicMaterial({
+      color: '#f97316',
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.75,
+    });
+    const ventPlumeMat = new THREE.MeshBasicMaterial({
+      color: '#ffedd5',
+      transparent: true,
+      opacity: 0.48,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    for (let vi = 0; vi < 6; vi++) {
+      const frac = 0.14 + vi * 0.13;
+      const vSp = samples[Math.floor(SAMPLE_COUNT * frac)];
+      const lat = (vi % 2 === 0 ? -1 : 1) * 3.8;
+      const vPos = vSp.pos.clone().addScaledVector(vSp.right, lat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(1.2, 2.35, 18), ventRingMat.clone());
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.set(vPos.x, vPos.y + 0.14, vPos.z);
+      const plume = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 2.1, 8.5, 10, 1, true), ventPlumeMat.clone());
+      plume.position.set(vPos.x, vPos.y + 4.3, vPos.z);
+      group.add(ring, plume);
+      steamVents.push({
+        s: vSp.s,
+        lateral: lat,
+        radius: 2.55,
+        cycleSec: 3.4,
+        phase: vi * 0.9,
+        active: false,
+        plume,
+        ring,
+        wx: vPos.x,
+        wy: vPos.y,
+        wz: vPos.z,
+      });
+    }
+  }
+
+  const shortcutGates: ShortcutGateZone[] = [];
+  if (theme.hasShortcutGate) {
+    const gateMat = new THREE.MeshBasicMaterial({
+      color: '#22d3ee',
+      transparent: true,
+      opacity: 0.72,
+    });
+    for (const frac of [0.32, 0.69]) {
+      const gSp = samples[Math.floor(SAMPLE_COUNT * frac)];
+      const lat = -gSp.halfWidth * 0.56;
+      const gGrp = new THREE.Group();
+      const postL = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), gateMat);
+      const postR = new THREE.Mesh(new THREE.BoxGeometry(0.45, 5.2, 0.45), gateMat);
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.5, 0.5), gateMat);
+      postL.position.set(-2.2, 2.6, 0);
+      postR.position.set(2.2, 2.6, 0);
+      bar.position.set(0, 5.2, 0);
+      gGrp.add(postL, postR, bar);
+      gGrp.position.copy(gSp.pos).addScaledVector(gSp.right, lat);
+      gGrp.lookAt(gGrp.position.clone().add(gSp.tangent));
+      group.add(gGrp);
+      shortcutGates.push({ s: gSp.s, lateral: lat, width: 4.8, mesh: gGrp });
+    }
   }
 
   // 8) Dense Pine Forests outside curves (multi-tier 3D pines + generated billboard sprites!)
@@ -1232,6 +1762,7 @@ export function buildRaceTrackWorld(
   const barrierPostGeo = new THREE.BoxGeometry(0.18, 0.9, 0.18);
   const barrierRailGeo = new THREE.CylinderGeometry(0.23, 0.23, 5.2, 8);
   const barrierCapGeo = new THREE.BoxGeometry(0.44, 0.12, 5.2);
+  const obstacles: SolidObstacle[] = [];
   for (let i = 0; i < SAMPLE_COUNT; i += 5) {
     const sp = samples[i];
     if (Math.abs(sp.bank) > 0.075 && !sp.isBridge) {
@@ -1256,11 +1787,19 @@ export function buildRaceTrackWorld(
       anchorToGround(railGroup);
 
       if (i % 10 === 0) {
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2 + (i % 3), 1), rockMat);
+        const rockRadius = 3.2 + (i % 3);
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(rockRadius, 1), rockMat);
         rock.position.copy(sp.pos).addScaledVector(sp.right, outSide * (sp.halfWidth + 6.5));
         rock.scale.set(1.15, 1.25, 1.45);
         group.add(rock);
         anchorToGround(rock);
+        obstacles.push({
+          wx: rock.position.x,
+          wy: rock.position.y,
+          wz: rock.position.z,
+          radius: rockRadius * 1.15,
+          kind: 'rock',
+        });
       }
     }
     if (i % 10 === 0) {
@@ -1306,6 +1845,15 @@ export function buildRaceTrackWorld(
     boulderDummy.scale.set(sx, sy, sz);
     boulderDummy.updateMatrix();
     boulderInstances.setMatrixAt(boulderIndex++, boulderDummy.matrix);
+    if (offset < sp.halfWidth + 5.6) {
+      obstacles.push({
+        wx: bx,
+        wy: by,
+        wz: bz,
+        radius: Math.max(sx, sz) * 0.95,
+        kind: 'rock',
+      });
+    }
   }
   boulderInstances.count = boulderIndex;
   boulderInstances.instanceMatrix.needsUpdate = true;
@@ -1373,9 +1921,10 @@ export function buildRaceTrackWorld(
   });
   const padBasis = new THREE.Matrix4();
   const padLocalX = new THREE.Vector3();
-  [0.10, 0.34, 0.56, 0.79, 0.91].forEach((frac, idx) => {
+  const padCandidates = [0.28, 0.72, 0.48, 0.88];
+  padCandidates.slice(0, GAME_FEEL.nitro.boostPadsMax).forEach((frac, idx) => {
     const sp = sampleAtS(frac * totalLength);
-    const lat = idx % 2 === 0 ? 0 : idx % 3 === 0 ? 3.5 : -3.5;
+    const lat = idx % 2 === 0 ? -2.2 : 2.2;
     const pad = new THREE.Group();
     pad.position.copy(sp.pos).addScaledVector(sp.right, lat).addScaledVector(sp.up, 0.16);
     padLocalX.crossVectors(sp.up, sp.tangent).normalize();
@@ -1406,20 +1955,33 @@ export function buildRaceTrackWorld(
   const pickupGlowTex = new THREE.CanvasTexture(pickupGlowCanvas);
 
   const pickups: TrackPickup[] = [];
+  const canisterSpots: Array<{ frac: number; lat: number; kind: 'nitro' }> = [
+    { frac: 0.21, lat: -3.6, kind: 'nitro' }, // Exit of first hard bend / risky outer line
+    { frac: 0.62, lat: 4.1, kind: 'nitro' },  // End of mid-lap straight / shortcut side
+    { frac: 0.84, lat: -2.8, kind: 'nitro' }, // Backup if config ever raises canistersPerLap to 3
+  ];
   const pickupDefs: Array<{ frac: number; lat: number; kind: TrackPickup['kind'] }> = [
-    { frac: 0.16, lat: -3.8, kind: 'nitro' },
+    ...canisterSpots.slice(0, Math.max(1, Math.min(3, GAME_FEEL.nitro.canistersPerLap))),
     { frac: 0.25, lat: 0, kind: 'coin' },
     { frac: 0.39, lat: 4.5, kind: 'shield' },
-    { frac: 0.52, lat: -4.2, kind: 'nitro' },
+    { frac: 0.46, lat: -2.0, kind: 'repair' },
     { frac: 0.64, lat: 0, kind: 'coin' },
     { frac: 0.74, lat: 4.0, kind: 'magnet' },
-    { frac: 0.86, lat: -2.8, kind: 'nitro' },
+    { frac: 0.81, lat: 2.2, kind: 'repair' },
   ];
   pickupDefs.forEach((pd, idx) => {
     const sp = sampleAtS(pd.frac * totalLength);
     const pg = new THREE.Group();
     const color =
-      pd.kind === 'nitro' ? '#22d3ee' : pd.kind === 'shield' ? '#a855f7' : pd.kind === 'magnet' ? '#10b981' : '#facc15';
+      pd.kind === 'nitro'
+        ? '#22d3ee'
+        : pd.kind === 'shield'
+        ? '#a855f7'
+        : pd.kind === 'magnet'
+        ? '#10b981'
+        : pd.kind === 'repair'
+        ? '#4ade80'
+        : '#facc15';
     const iconMat = new THREE.MeshStandardMaterial({
       color,
       emissive: color,
@@ -1437,6 +1999,10 @@ export function buildRaceTrackWorld(
       const nose = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.65, 10), iconMat);
       nose.position.y = 0.95;
       icon.add(bottle, nose);
+    } else if (pd.kind === 'repair') {
+      const barH = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.52, 0.4), iconMat);
+      const barV = new THREE.Mesh(new THREE.BoxGeometry(0.52, 1.65, 0.4), iconMat);
+      icon.add(barH, barV);
     } else if (pd.kind === 'shield') {
       const shieldShape = new THREE.Shape();
       shieldShape.moveTo(-0.9, 0.85);
@@ -1518,6 +2084,10 @@ export function buildRaceTrackWorld(
     gantryLights,
     boostPads,
     pickups,
+    movingHazards,
+    steamVents,
+    shortcutGates,
+    obstacles,
     crowdAnchors,
     zones,
     flickerLights,
@@ -1546,6 +2116,32 @@ export function buildRaceTrackWorld(
       });
       if (lighthouseBeam) {
         lighthouseBeam.rotation.y = time * 0.55;
+      }
+      for (const mh of movingHazards) {
+        const lat = mh.baseLateral + Math.sin(time * mh.speed + mh.phase) * mh.amplitude;
+        mh.lateral = lat;
+        const mSp = sampleAtS(mh.s);
+        mh.wx = mSp.pos.x + mSp.right.x * lat;
+        mh.wy = mSp.pos.y + mSp.right.y * lat;
+        mh.wz = mSp.pos.z + mSp.right.z * lat;
+        mh.mesh.position.set(mh.wx, mh.wy, mh.wz);
+        mh.mesh.rotation.y = time * 1.8;
+      }
+      for (const sv of steamVents) {
+        const cyc = ((time + sv.phase) % sv.cycleSec) / sv.cycleSec;
+        sv.active = cyc > 0.56;
+        sv.plume.visible = sv.active;
+        if (sv.active) {
+          const pScale = 0.65 + Math.sin((cyc - 0.56) * Math.PI * 2.2) * 0.45;
+          sv.plume.scale.set(1, Math.max(0.25, pScale), 1);
+          sv.plume.position.y = sv.wy + 4.3 * Math.max(0.25, pScale);
+        }
+        (sv.ring.material as THREE.MeshBasicMaterial).color.set(
+          sv.active ? '#ef4444' : cyc > 0.36 ? '#facc15' : '#f97316'
+        );
+      }
+      for (const sg of shortcutGates) {
+        sg.mesh.scale.setScalar(1 + Math.sin(time * 4.5 + sg.s) * 0.04);
       }
       for (const p of pickups) {
         p.mesh.visible = time >= p.respawnAt;

@@ -257,6 +257,16 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
               <span className="font-display text-base sm:text-lg text-white truncate">
                 {selectedLevel.title}
               </span>
+              {selectedLevel.theme?.name && (
+                <span className="rounded border border-sky-400/35 bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-200">
+                  {selectedLevel.theme.name}
+                </span>
+              )}
+              {selectedLevel.difficultyRating && (
+                <span className="rounded border border-slate-600 bg-slate-800/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-200">
+                  Diff {selectedLevel.difficultyRating}
+                </span>
+              )}
               {selectedLevel.reward.label && (
                 <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300">
                   <Crown className="h-3 w-3" />
@@ -264,9 +274,26 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
                 </span>
               )}
             </div>
-            <p className="text-[11px] font-medium text-slate-300 line-clamp-1">
+            <p className="text-[11px] font-medium text-slate-200 line-clamp-1">
               {selectedLevel.objective}
             </p>
+            {(selectedLevel.mechanicLabel || selectedLevel.introTip) && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                {selectedLevel.objectiveType && (
+                  <span className="rounded border border-indigo-400/35 bg-indigo-500/15 px-1.5 py-0.5 font-bold uppercase tracking-wide text-indigo-200">
+                    {selectedLevel.objectiveType.replace(/_/g, ' ')}
+                  </span>
+                )}
+                {selectedLevel.mechanicLabel && (
+                  <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 font-bold text-emerald-200">
+                    Mechanic: {selectedLevel.mechanicLabel}
+                  </span>
+                )}
+                {selectedLevel.introTip && (
+                  <span className="text-slate-400 line-clamp-1">{selectedLevel.introTip}</span>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-1.5">
               {(selectedLevel.powerUps2D ?? selectedLevel.powerUps).map((pu) => {
                 const meta = PU_META[pu.kind];

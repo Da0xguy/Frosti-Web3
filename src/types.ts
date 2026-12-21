@@ -127,7 +127,7 @@ export interface PlayableCharacterSpec {
 export type MapId = 'glacier_well' | 'volcanic_springs' | 'aurora_summit' | 'orbital_rift';
 
 export type GameModeId =
-  | 'survival'
+  | 'frostwell_quest'
   | 'car_racing'
   | 'shooting'
   | 'stickman_brawl'
@@ -438,7 +438,7 @@ export interface TunnelRoomSnapshot {
 // ============================================================================
 
 export type ProgressionGameKey =
-  | 'survival3d'
+  | 'frostwell3d'
   | 'buggy3d'
   | 'shooter3d'
   | 'beanRaid2d'
@@ -499,6 +499,63 @@ export interface LevelRewardSpec {
   label?: string;
 }
 
+export type LevelObjectiveType =
+  | 'standard_race'
+  | 'time_attack'
+  | 'elimination'
+  | 'collect'
+  | 'chase'
+  | 'survival'
+  | 'extraction'
+  | 'escape'
+  | 'boss_battle';
+
+export type SignatureMechanicId =
+  | 'none'
+  | 'thin_ice'
+  | 'shortcut_gate'
+  | 'moving_obstacles'
+  | 'crumbling_ice'
+  | 'wind_gusts'
+  | 'time_attack'
+  | 'elimination'
+  | 'collect_items'
+  | 'boss_chase'
+  | 'reverse_laps'
+  | 'night_visibility'
+  | 'steam_vents'
+  | 'low_gravity_jumps';
+
+export interface LevelThemeSpec {
+  id: string;
+  name: string;
+  skyTopHex: string;
+  skyBotHex: string;
+  fogHex: string;
+  fogDensity: number;
+  ambientHex: string;
+  sunHex: string;
+  accentHex: string;
+  groundHex: string;
+  roadHex: string;
+  particleHex: string;
+  weatherLabel: string;
+  musicTag: string;
+  isNight?: boolean;
+}
+
+export interface LevelSummaryRow {
+  game: ProgressionGameKey;
+  level: LevelId;
+  title: string;
+  layoutId: string;
+  theme: string;
+  objectiveType: LevelObjectiveType;
+  mechanic: string;
+  difficulty: number;
+  boss?: string;
+}
+
 export interface LevelConfig {
   game: ProgressionGameKey;
   gameMode: GameModeId;
@@ -507,6 +564,21 @@ export interface LevelConfig {
   kind: LevelKind;
   title: string;
   objective: string;
+  objectiveType?: LevelObjectiveType;
+  signatureMechanic?: SignatureMechanicId;
+  mechanicLabel?: string;
+  introTip?: string;
+  difficultyRating?: number;
+  layoutId?: string;
+  layoutSeed?: number;
+  theme?: LevelThemeSpec;
+  landmarks?: string[];
+  hazards?: string[];
+  raceTrackKey?: string;
+  windStrength?: number;
+  iceCoverage?: number;
+  isReversedTrack?: boolean;
+  isNightLevel?: boolean;
   themeTintHex: string;
   themeTintLabel: string;
   /** Enemy / hazard / pacing multipliers (data-driven curve) */
@@ -568,6 +640,44 @@ export interface GameProgress {
   levels: Record<string, PlayerLevelRecord>;
 }
 
+export interface FrostwellQuestEntry {
+  status: 'locked' | 'available' | 'active' | 'ready' | 'completed';
+  stepIndex: number;
+  counts: Record<string, number>;
+  completedAt?: string;
+}
+
+export interface FrostwellSaveState {
+  version: number;
+  lastCampfireId: string;
+  spawnX: number;
+  spawnZ: number;
+  dayTime: number; // 0..1 (0.28 morning, 0.52 noon, 0.78 dusk, 0.92 night)
+  weather: 'clear' | 'snowfall' | 'blizzard';
+  hp: number;
+  stamina: number;
+  coinsEarned: number;
+  discoveredAreas: string[];
+  inventory: Record<string, number>;
+  hotbar: string[];
+  quests: Record<string, FrostwellQuestEntry>;
+  npcMemory: Record<string, string[]>;
+  litCampfires: string[];
+  litBraziers: string[];
+  openedChests: string[];
+  brokenIceWalls: string[];
+  solvedPuzzles: string[];
+  collectedWorldItems: string[];
+  defeatedBosses: string[];
+  bridgeRepaired: boolean;
+  caveGateOpen: boolean;
+  beaconLit: boolean;
+  torchLit: boolean;
+  cubRescued: boolean;
+  badges: string[];
+  updatedAt: string;
+}
+
 export interface PlayerProgressDoc {
   walletAddress: string;
   createdAt: string;
@@ -583,6 +693,7 @@ export interface PlayerProgressDoc {
     lastDate: string;
     score: number;
   };
+  frostwellQuest?: FrostwellSaveState;
 }
 
 export interface LevelCompletionMetrics {

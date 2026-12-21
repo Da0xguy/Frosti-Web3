@@ -64,6 +64,7 @@ import type {
   YetiObject,
 } from '../types';
 import {
+  getCharacterMotionProfile,
   getCharacterStatMultipliers,
   getRosterCharacter,
   toRosterCharacterId,
@@ -228,7 +229,7 @@ function nudgeOutsideObstacles(
   ly: number,
   clearance: number,
   mapId: MapId,
-  gameMode: GameModeId = 'survival'
+  gameMode: GameModeId = 'frostwell_quest'
 ): { x: number; y: number } {
   const res = resolveArenaObstacleCollision(lx, ly, 0, 0, clearance, mapId, gameMode);
   return {
@@ -815,7 +816,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     cratesSmashed: 0,
     wellBanks: 0,
     beaconTicks: 0,
-    tasks: createTasksForMode('survival'),
+    tasks: createTasksForMode('frostwell_quest'),
     entities: [] as LocalYeti[],
     pickups: [] as Pickup[],
     crates: [] as CrateProp[],
@@ -1716,7 +1717,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           ARENA_CENTER_Y + 95,
           22,
           mapId,
-          'survival'
+          'frostwell_quest'
         );
         playerYeti.x = pQuestSpawn.x;
         playerYeti.y = pQuestSpawn.y;
@@ -1789,7 +1790,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         // Place 3 Ancient Waystone Relics + Escape Portal uniquely per map layout
         const questLayout = getSurvivalQuestLayout(mapId);
         s.relics = questLayout.relicPoints.map((rp, idx) => {
-          const pos = nudgeOutsideObstacles(rp.x, rp.y, 44, mapId, 'survival');
+          const pos = nudgeOutsideObstacles(rp.x, rp.y, 44, mapId, 'frostwell_quest');
           return {
             id: `relic_${idx + 1}`,
             index: idx + 1,
@@ -1806,7 +1807,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           questLayout.portalPoint.y,
           48,
           mapId,
-          'survival'
+          'frostwell_quest'
         );
         s.escapePortal = {
           open: lvl?.kind === 'bonus',
@@ -1860,7 +1861,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         const stratPickups: Pickup[] = (lvl?.powerUps || []).map((pu, pIdx) => {
           const sx = 240 + pu.nx * (ARENA_W - 480);
           const sy = 200 + pu.ny * (ARENA_H - 400);
-          const pos = nudgeOutsideObstacles(sx, sy, 28, mapId, 'survival');
+          const pos = nudgeOutsideObstacles(sx, sy, 28, mapId, 'frostwell_quest');
           return {
             id: `strat_sv_${pIdx}_${pu.kind}`,
             kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
@@ -1896,7 +1897,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     tunnelSnapshotRef.current = null;
   }, []);
 
-  const connectTunnel = useCallback((mode: GameModeId = 'survival') => {
+  const connectTunnel = useCallback((mode: GameModeId = 'frostwell_quest') => {
     disconnectTunnel();
     const pid = `p_${Math.random().toString(36).slice(2, 8)}`;
     tunnelPlayerIdRef.current = pid;
@@ -2147,7 +2148,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 knockouts: 0,
                 survivalSeconds: survived,
                 mode: 'tunnel',
-                gameMode: 'survival',
+                gameMode: 'frostwell_quest',
                 mapId: snap.mapId,
                 hitsLanded: Math.floor(me.score / 60),
                 cratesSmashed: 1,
@@ -2395,7 +2396,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         knockouts: s.monstersSlain,
         survivalSeconds: Math.max(1, Math.round(s.elapsed)),
         mode: 'solo',
-        gameMode: 'survival',
+        gameMode: 'frostwell_quest',
         mapId: mapIdRef.current,
         hitsLanded: s.hitsLanded,
         cratesSmashed: s.cratesSmashed,
@@ -2820,7 +2821,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       }
 
       let droppedWeaponLabel = '';
-      if (gameModeRef.current === 'survival') {
+      if (gameModeRef.current === 'frostwell_quest') {
         const weaponChance =
           propKind === 'ice_pillar' ? 0.38 : propKind === 'frozen_barrel' ? 0.32 : 0.26;
         if (Math.random() < weaponChance) {
@@ -2843,7 +2844,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           s.shake = Math.max(s.shake, 0.34);
           soundEngine.playSlam();
           soundEngine.playPickup('gem');
-          if (gameModeRef.current === 'survival') {
+          if (gameModeRef.current === 'frostwell_quest') {
             updateTaskProgress('task_crates', s.cratesSmashed + s.beaconTicks, attacker);
           }
           const propName =
@@ -2896,7 +2897,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     if (!player || player.eliminated) return;
     const nowMs = Date.now();
     const activeWep: 'standard' | QuestWeaponKind =
-      gameModeRef.current === 'survival' &&
+      gameModeRef.current === 'frostwell_quest' &&
       player.weaponKind &&
       player.weaponKind !== 'standard' &&
       (player.weaponAmmo || 0) > 0 &&
@@ -3224,7 +3225,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
   const triggerEmote = useCallback(
     (kind: 'wave' | 'dance') => {
-      if (gameStateRef.current !== 'PLAYING' || gameModeRef.current !== 'survival') return;
+      if (gameStateRef.current !== 'PLAYING' || gameModeRef.current !== 'frostwell_quest') return;
 
       if (playModeRef.current === 'tunnel') {
         if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -3286,7 +3287,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     (selectedMode: PlayMode, gmOverride?: GameModeId, levelOverride?: LevelId) => {
       const gm = gmOverride || gameModeRef.current;
       const effectiveMode: PlayMode =
-        selectedMode === 'tunnel' && (gm === 'survival' || gm === 'car_racing') ? 'tunnel' : 'solo';
+        selectedMode === 'tunnel' && (gm === 'frostwell_quest' || gm === 'car_racing') ? 'tunnel' : 'solo';
       setPlayMode(effectiveMode);
       playModeRef.current = effectiveMode;
       setSummary(null);
@@ -3651,8 +3652,49 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     }
     fpMesh.instanceMatrix.needsUpdate = true;
     let fpCursor = 0;
-    let fpLastX = 9999;
-    let fpLastZ = 9999;
+    const fpAge = new Float32Array(MAX_FOOTPRINTS);
+    const fpPosX = new Float32Array(MAX_FOOTPRINTS);
+    const fpPosZ = new Float32Array(MAX_FOOTPRINTS);
+    const fpYawArr = new Float32Array(MAX_FOOTPRINTS);
+    fpAge.fill(99);
+
+    // Zero-allocation pooled cold breath puffs (exhaled in front of player's face)
+    const MAX_BREATH = 10;
+    const breathGeo = new THREE.SphereGeometry(0.16, 7, 7);
+    const breathMat = new THREE.MeshBasicMaterial({
+      color: '#e0f2fe',
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    const breathMesh = new THREE.InstancedMesh(breathGeo, breathMat, MAX_BREATH);
+    breathMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    scene.add(breathMesh);
+    const breathDummy = new THREE.Object3D();
+    const breathAge = new Float32Array(MAX_BREATH);
+    const breathPX = new Float32Array(MAX_BREATH);
+    const breathPY = new Float32Array(MAX_BREATH);
+    const breathPZ = new Float32Array(MAX_BREATH);
+    const breathVX = new Float32Array(MAX_BREATH);
+    const breathVZ = new Float32Array(MAX_BREATH);
+    breathAge.fill(99);
+    for (let i = 0; i < MAX_BREATH; i++) {
+      breathDummy.position.set(0, -10, 0);
+      breathDummy.scale.setScalar(0.001);
+      breathDummy.updateMatrix();
+      breathMesh.setMatrixAt(i, breathDummy.matrix);
+    }
+    breathMesh.instanceMatrix.needsUpdate = true;
+    let breathCursor = 0;
+    let breathTimer = 0.8;
+    let playerLandingPulse = 0;
+    let prevPlayerDashing = false;
+    let camAnchorX = 0;
+    let camAnchorZ = 0;
+    let camLeadX = 0;
+    let camLeadZ = 0;
+    let playerVelWorldX = 0;
+    let playerVelWorldZ = 0;
 
     // Decoy clones (Ika Split Signature) & Chain laser (NODE-X Consensus Overload)
     const decoyGroup = new THREE.Group();
@@ -3734,6 +3776,19 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         hemiLight.color.set('#bae6fd');
         hemiLight.groundColor.set('#0f2942');
         rimLight.color.set('#38bdf8');
+      }
+
+      const lvlTheme = activeLevelRef.current?.theme;
+      if (lvlTheme) {
+        const isVisNight = activeLevelRef.current?.signatureMechanic === 'night_visibility';
+        scene.background = new THREE.Color(lvlTheme.skyBotHex);
+        scene.fog = new THREE.FogExp2(
+          lvlTheme.fogHex,
+          isVisNight ? Math.max(0.0155, lvlTheme.fogDensity * 1.4) : Math.max(0.006, lvlTheme.fogDensity)
+        );
+        hemiLight.color.set(lvlTheme.ambientHex);
+        hemiLight.groundColor.set(lvlTheme.groundHex);
+        rimLight.color.set(lvlTheme.accentHex);
       }
     };
     rebuildMapEnvironment(mapIdRef.current, gameModeRef.current);
@@ -4860,13 +4915,14 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             iy = shapedMove.y;
             const mag = Math.hypot(ix, iy);
             const heroMoveMult = getCharacterStatMultipliers(characterIdRef.current).speedMult;
+            const motionProf = getCharacterMotionProfile(characterIdRef.current);
             const moveSpd = 265 * mapSpec.speedMult * heroMoveMult * (now < player.boostUntil ? 1.32 : 1);
             if (mag > 0.05) {
-              const accelAlpha = 1 - Math.exp(-GAME_FEEL.character.accelerationRate * dt);
+              const accelAlpha = 1 - Math.exp(-GAME_FEEL.character.accelerationRate * motionProf.accelMult * dt);
               player.vx += (ix * moveSpd - player.vx) * accelAlpha;
               player.vy += (iy * moveSpd - player.vy) * accelAlpha;
             } else {
-              const decel = Math.exp(-GAME_FEEL.character.decelerationRate * dt);
+              const decel = Math.exp(-GAME_FEEL.character.decelerationRate * motionProf.decelMult * dt);
               player.vx *= decel;
               player.vy *= decel;
             }
@@ -6773,16 +6829,16 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
       // ---- 2. Sync 3D Scene Objects with Current State ----
       const tunnelSnap =
-        (gm === 'survival' || gm === 'car_racing') && playModeRef.current === 'tunnel'
+        (gm === 'frostwell_quest' || gm === 'car_racing') && playModeRef.current === 'tunnel'
           ? tunnelSnapshotRef.current
           : null;
       const ringRadiusWorld = (tunnelSnap ? tunnelSnap.ringRadius : s.ringRadius) * WORLD_SCALE;
       const myPlayerActor = tunnelSnap
         ? tunnelSnap.players.find((p) => p.id === tunnelPlayerIdRef.current)
         : s.entities.find((e) => e.id === 'player');
-      const bankReady = gm === 'survival' && (myPlayerActor?.carriedDrops || 0) >= 2;
+      const bankReady = gm === 'frostwell_quest' && (myPlayerActor?.carriedDrops || 0) >= 2;
       const blessingActive =
-        gm === 'survival' &&
+        gm === 'frostwell_quest' &&
         (tunnelSnap ? now < (tunnelSnap.blessingUntil || 0) : now < s.blessingUntil);
 
       const playerRaceNextCp =
@@ -6862,7 +6918,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       const showYetis = gm !== 'car_racing';
       const showKarts = gm === 'car_racing';
       const showShooterTargets = gm === 'shooting';
-      const showSurvivalQuest = gm === 'survival' && !tunnelSnap;
+      const showSurvivalQuest = gm === 'frostwell_quest' && !tunnelSnap;
 
       actorsGroup.visible = showYetis;
       kartsGroup.visible = showKarts;
@@ -6870,8 +6926,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       monstersGroup.visible = showSurvivalQuest;
       questGroup.visible = showSurvivalQuest;
       weaponPodGroup.visible = showSurvivalQuest;
-      cratesGroup.visible = gm === 'survival' || gm === 'shooting';
-      hazardsGroup.visible = gm === 'survival';
+      cratesGroup.visible = gm === 'frostwell_quest' || gm === 'shooting';
+      hazardsGroup.visible = gm === 'frostwell_quest';
       aimReticle.visible = gm === 'shooting' && gameStateRef.current === 'PLAYING';
       if (aimReticle.visible) {
         aimReticle.position.set(toWorldX(aimLogicalRef.current.x), 0, toWorldZ(aimLogicalRef.current.y));
@@ -6879,7 +6935,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       }
 
       const activeBeacon = tunnelSnap ? tunnelSnap.beacon : s.beacon;
-      beaconGroup.visible = gm === 'survival' && Boolean(tunnelSnap) && activeBeacon.active;
+      beaconGroup.visible = gm === 'frostwell_quest' && Boolean(tunnelSnap) && activeBeacon.active;
       if (beaconGroup.visible) {
         beaconGroup.position.set(toWorldX(activeBeacon.x), 0, toWorldZ(activeBeacon.y));
         beaconRing.scale.setScalar(1 + Math.sin(elapsedTime * 5) * 0.08);
@@ -7021,7 +7077,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           rig.root.visible = !act.eliminated;
           if (act.eliminated) continue;
 
-          if (act.isMe && gm === 'survival' && rig.weaponGroup) {
+          if (act.isMe && gm === 'frostwell_quest' && rig.weaponGroup) {
             const desiredWep = act.weaponKind || 'standard';
             if (rig.root.userData.equippedPodWeapon !== desiredWep) {
               rig.root.userData.equippedPodWeapon = desiredWep;
@@ -7067,22 +7123,108 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           }
 
           const speed = Math.hypot(act.vx, act.vy);
+          const motionProf = getCharacterMotionProfile(act.characterId);
           const targetYaw = Math.atan2(act.facingX, act.facingY);
           let diff = targetYaw - rig.root.rotation.y;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          rig.root.rotation.y += diff * (1 - Math.exp(-GAME_FEEL.character.facingRate * dt));
+          const turnRate = GAME_FEEL.character.facingRate * motionProf.turnRateMult;
+          rig.root.rotation.y += diff * (1 - Math.exp(-turnRate * dt));
 
-          rig.bodyPivot.scale.setScalar(act.dashing ? 1.04 : 1);
+          // Lateral lean into turns derived from angular velocity difference
+          const turnLean = THREE.MathUtils.clamp(
+            diff * GAME_FEEL.characterMotion.leanScale * motionProf.leanMult,
+            -GAME_FEEL.characterMotion.maxLeanRad,
+            GAME_FEEL.characterMotion.maxLeanRad
+          );
+
+          // Head look-at toward aim (shooting) or forward turn direction
+          let lookAtYaw = THREE.MathUtils.clamp(diff * 0.55, -GAME_FEEL.characterMotion.maxHeadYaw, GAME_FEEL.characterMotion.maxHeadYaw);
+          if (act.isMe && gm === 'shooting') {
+            const adx = aimLogicalRef.current.x - actorX;
+            const ady = aimLogicalRef.current.y - actorY;
+            if (Math.hypot(adx, ady) > 12) {
+              let aimDiff = Math.atan2(adx, ady) - rig.root.rotation.y;
+              while (aimDiff > Math.PI) aimDiff -= Math.PI * 2;
+              while (aimDiff < -Math.PI) aimDiff += Math.PI * 2;
+              lookAtYaw = THREE.MathUtils.clamp(aimDiff, -GAME_FEEL.characterMotion.maxHeadYaw, GAME_FEEL.characterMotion.maxHeadYaw);
+            }
+          }
+
+          if (act.isMe) {
+            playerVelWorldX = act.vx / 26.5;
+            playerVelWorldZ = act.vy / 26.5;
+            if (prevPlayerDashing && !act.dashing) {
+              playerLandingPulse = 0.72 * motionProf.squashMult;
+              queueBurst(actorX, actorY, '#e0f2fe', 7);
+              soundEngine.playLand(0.45 * motionProf.squashMult, 'snow');
+            }
+            prevPlayerDashing = act.dashing;
+          }
+
+          const stepLanding = act.isMe ? playerLandingPulse : 0;
+          if (act.isMe) playerLandingPulse = 0;
+
           animateYetiWalk(rig, {
             speed,
             dt,
             elapsedTime,
             dashing: act.dashing,
             throwPulse: act.throwPulse,
-            lateralTurn: THREE.MathUtils.clamp(-act.vx * 0.00035, -0.09, 0.09),
+            lateralTurn: turnLean,
             emote: now < act.emoteUntil ? act.emote : 'none',
+            grounded: !act.dashing,
+            verticalVel: act.dashing ? 85 : 0,
+            landingImpact: stepLanding,
+            lookAtYaw,
+            strideLength: GAME_FEEL.characterMotion.strideLength3D * motionProf.strideMult,
+            springStiffness: GAME_FEEL.characterMotion.scarfSpringStiffness,
+            springDamping: GAME_FEEL.characterMotion.scarfSpringDamping,
+            onFootstep: act.isMe && gameStateRef.current === 'PLAYING'
+              ? (side, speedNorm) => {
+                  const yaw = rig.root.rotation.y;
+                  const sideX = Math.cos(yaw) * 0.28 * side;
+                  const sideZ = -Math.sin(yaw) * 0.28 * side;
+                  fpPosX[fpCursor] = wx + sideX;
+                  fpPosZ[fpCursor] = wz + sideZ;
+                  fpYawArr[fpCursor] = yaw;
+                  fpAge[fpCursor] = 0;
+                  fpCursor = (fpCursor + 1) % MAX_FOOTPRINTS;
+
+                  // Subtle snow puff scaled by movement speed
+                  if (speedNorm > 0.35) {
+                    queueBurst(actorX + sideX * 22, actorY + sideZ * 22, '#e0f2fe', speedNorm > 0.9 ? 3 : 2);
+                  }
+                  const stepSurface: 'snow' | 'ice' | 'metal' | 'stone' =
+                    mapIdRef.current === 'glacier_well'
+                      ? 'ice'
+                      : mapIdRef.current === 'orbital_rift'
+                      ? 'metal'
+                      : mapIdRef.current === 'volcanic_springs'
+                      ? 'stone'
+                      : 'snow';
+                  soundEngine.playFootstep(stepSurface, speedNorm);
+                }
+              : undefined,
           });
+
+          // Periodic cold breath puffs in front of the player
+          if (act.isMe && gameStateRef.current === 'PLAYING') {
+            breathTimer -= dt;
+            if (breathTimer <= 0) {
+              breathTimer = GAME_FEEL.characterMotion.breathIntervalSeconds * (speed > 140 ? 0.65 : 1) + Math.random() * 0.5;
+              const yaw = rig.root.rotation.y;
+              const fwdX = Math.sin(yaw);
+              const fwdZ = Math.cos(yaw);
+              breathPX[breathCursor] = wx + fwdX * 0.52;
+              breathPY[breathCursor] = 1.62;
+              breathPZ[breathCursor] = wz + fwdZ * 0.52;
+              breathVX[breathCursor] = fwdX * 0.9 + playerVelWorldX * 0.25;
+              breathVZ[breathCursor] = fwdZ * 0.9 + playerVelWorldZ * 0.25;
+              breathAge[breathCursor] = 0;
+              breathCursor = (breathCursor + 1) % MAX_BREATH;
+            }
+          }
 
           rig.shieldMesh.visible = now < act.shieldUntil;
           if (rig.shieldMesh.visible) rig.shieldMesh.rotation.y += dt * 1.8;
@@ -7553,7 +7695,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
       // Sync Hazards (Survival)
       const seenHazardIds = new Set<string>();
-      if (!tunnelSnap && gm === 'survival') {
+      if (!tunnelSnap && gm === 'frostwell_quest') {
         for (const hz of s.hazards) {
           seenHazardIds.add(hz.id);
           let hObj = hazardMeshes.get(hz.id);
@@ -7670,13 +7812,38 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         }
       }
 
-      // ---- 3. Dynamic Mode-Aware 3D Chase Camera + FOV Speed Cue ----
-      let targetCamX = focusX * 0.72;
+      // ---- 3. Dynamic Mode-Aware 3D Chase Camera with Soft Dead Zone & Velocity Look-Ahead ----
+      let camFocusX = focusX;
+      let camFocusZ = focusZ;
+      if (gm !== 'car_racing' && gameStateRef.current === 'PLAYING') {
+        const dz = GAME_FEEL.characterMotion.cameraDeadZone3D;
+        const offX = focusX - camAnchorX;
+        const offZ = focusZ - camAnchorZ;
+        const offD = Math.hypot(offX, offZ);
+        if (offD > dz) {
+          const pull = (offD - dz) / offD;
+          camAnchorX += offX * pull;
+          camAnchorZ += offZ * pull;
+        }
+        const desiredLeadX = THREE.MathUtils.clamp(playerVelWorldX * 0.16, -GAME_FEEL.characterMotion.cameraLookAhead3D, GAME_FEEL.characterMotion.cameraLookAhead3D);
+        const desiredLeadZ = THREE.MathUtils.clamp(playerVelWorldZ * 0.16, -GAME_FEEL.characterMotion.cameraLookAhead3D, GAME_FEEL.characterMotion.cameraLookAhead3D);
+        camLeadX = THREE.MathUtils.damp(camLeadX, desiredLeadX, GAME_FEEL.characterMotion.cameraLookAheadRate, dt);
+        camLeadZ = THREE.MathUtils.damp(camLeadZ, desiredLeadZ, GAME_FEEL.characterMotion.cameraLookAheadRate, dt);
+        camFocusX = camAnchorX + camLeadX;
+        camFocusZ = camAnchorZ + camLeadZ;
+      } else {
+        camAnchorX = focusX;
+        camAnchorZ = focusZ;
+        camLeadX = 0;
+        camLeadZ = 0;
+      }
+
+      let targetCamX = camFocusX * 0.72;
       let targetCamY = gameStateRef.current === 'TITLE_MENU' ? 16.5 : 15.2;
-      let targetCamZ = focusZ * 0.72 + (gameStateRef.current === 'TITLE_MENU' ? 21.0 : 15.8);
-      let lookX = focusX * 0.8;
+      let targetCamZ = camFocusZ * 0.72 + (gameStateRef.current === 'TITLE_MENU' ? 21.0 : 15.8);
+      let lookX = camFocusX * 0.8;
       let lookY = 0.9;
-      let lookZ = focusZ * 0.8;
+      let lookZ = camFocusZ * 0.8;
 
       if (gm === 'car_racing' && chaseYaw !== null && gameStateRef.current !== 'TITLE_MENU') {
         const effYaw = chaseYaw + touchLookYawRef.current * 0.65;
@@ -7723,23 +7890,40 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       _v3B.set(smoothLookX, smoothLookY, smoothLookZ);
       camera.lookAt(_v3B);
 
-      // Update lightweight snow footprint trail ring buffer
-      const pEnt = s.entities.find((e) => e.id === 'player');
-      if (pEnt && gameStateRef.current === 'PLAYING' && gm !== 'car_racing') {
-        const pwx = toWorldX(pEnt.x);
-        const pwz = toWorldZ(pEnt.y);
-        if (Math.hypot(pwx - fpLastX, pwz - fpLastZ) > 0.9) {
-          fpLastX = pwx;
-          fpLastZ = pwz;
-          fpDummy.position.set(pwx, 0.04, pwz);
-          fpDummy.rotation.set(0, Math.atan2(pEnt.facingX, pEnt.facingY), 0);
-          fpDummy.scale.set(0.95, 1, 1.35);
+      // Update fading snow footprints (smoothly taper out over 4.5s, zero allocations)
+      let fpDirty = false;
+      for (let i = 0; i < MAX_FOOTPRINTS; i++) {
+        if (fpAge[i] < 4.5) {
+          fpAge[i] += dt;
+          const life = Math.max(0, 1 - fpAge[i] / 4.5);
+          fpDummy.position.set(fpPosX[i], 0.04, fpPosZ[i]);
+          fpDummy.rotation.set(0, fpYawArr[i], 0);
+          fpDummy.scale.set(0.75 * life, 1, 1.15 * life);
           fpDummy.updateMatrix();
-          fpMesh.setMatrixAt(fpCursor, fpDummy.matrix);
-          fpMesh.instanceMatrix.needsUpdate = true;
-          fpCursor = (fpCursor + 1) % MAX_FOOTPRINTS;
+          fpMesh.setMatrixAt(i, fpDummy.matrix);
+          fpDirty = true;
         }
       }
+      if (fpDirty) fpMesh.instanceMatrix.needsUpdate = true;
+
+      // Update pooled cold breath puffs (rise, drift, expand, then shrink away)
+      let breathDirty = false;
+      for (let i = 0; i < MAX_BREATH; i++) {
+        if (breathAge[i] < 1.15) {
+          breathAge[i] += dt;
+          const t = breathAge[i] / 1.15;
+          breathPX[i] += breathVX[i] * dt;
+          breathPY[i] += 0.55 * dt;
+          breathPZ[i] += breathVZ[i] * dt;
+          const sc = t >= 1 ? 0.001 : Math.sin(t * Math.PI) * (0.85 + t * 1.1);
+          breathDummy.position.set(breathPX[i], breathPY[i], breathPZ[i]);
+          breathDummy.scale.setScalar(Math.max(0.001, sc));
+          breathDummy.updateMatrix();
+          breathMesh.setMatrixAt(i, breathDummy.matrix);
+          breathDirty = true;
+        }
+      }
+      if (breathDirty) breathMesh.instanceMatrix.needsUpdate = true;
 
       // Sync Ika decoy clone meshes & NODE-X chain lightning beam
       const nowMs = Date.now();
@@ -7853,6 +8037,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       arenaCrowdAudioRef.current = null;
       fpGeo.dispose();
       fpMat.dispose();
+      breathGeo.dispose();
+      breathMat.dispose();
       decoyMat.dispose();
       decoyMeshes.forEach((dm) => dm.geometry.dispose());
       laserGeo.dispose();
@@ -7966,8 +8152,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
   useEffect(() => {
     if (autoLaunchMode === 'tunnel') {
-      onChangeGameMode('survival');
-      startGame('tunnel', 'survival');
+      onChangeGameMode('frostwell_quest');
+      startGame('tunnel', 'frostwell_quest');
       onAutoLaunchHandled?.();
     } else if (autoLaunchMode === 'choose_map') {
       openGameMapLauncher('choose_map');
@@ -8070,7 +8256,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 </div>
               )}
 
-              {selectedGameMode === 'survival' && hud.activeWeapon !== 'standard' && (() => {
+              {selectedGameMode === 'frostwell_quest' && hud.activeWeapon !== 'standard' && (() => {
                 const wepSpec = getQuestWeaponSpec(hud.activeWeapon);
                 const badgeCls =
                   hud.activeWeapon === 'ice_axe'
@@ -8216,8 +8402,18 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               )}
               </div>
               {activeLevelRef.current && (
-                <div className="rounded-lg border border-sky-400/25 bg-[#040B16]/75 px-3 py-0.5 text-[10px] font-semibold text-sky-100/90 max-w-[380px] truncate">
-                  {activeLevelRef.current.objective}
+                <div className="flex flex-wrap items-center justify-center gap-1.5 rounded-lg border border-sky-400/25 bg-[#040B16]/80 px-3 py-0.5 text-[10px] font-semibold text-sky-100/95 max-w-[520px]">
+                  {activeLevelRef.current.theme?.name && (
+                    <span className="rounded bg-sky-500/20 border border-sky-400/40 px-1.5 py-0 text-[9px] uppercase tracking-wider text-sky-200">
+                      {activeLevelRef.current.theme.name}
+                    </span>
+                  )}
+                  {activeLevelRef.current.mechanicLabel && (
+                    <span className="rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0 text-[9px] font-bold text-emerald-200">
+                      {activeLevelRef.current.mechanicLabel}
+                    </span>
+                  )}
+                  <span className="truncate">{activeLevelRef.current.objective}</span>
                 </div>
               )}
               {bossHud && (
@@ -8368,7 +8564,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           )}
 
         {gameState === 'PLAYING' &&
-          selectedGameMode === 'survival' &&
+          selectedGameMode === 'frostwell_quest' &&
           (hud.extractPct > 0 ||
             hud.relicChargePct > 0 ||
             hud.blessingLeft > 0 ||
@@ -8522,7 +8718,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
               {/* Right Circular Action Buttons */}
               <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none">
-                {selectedGameMode === 'survival' && (
+                {selectedGameMode === 'frostwell_quest' && (
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
@@ -8559,7 +8755,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                       triggerDashOrSpecial();
                     }}
                     disabled={
-                      selectedGameMode === 'survival'
+                      selectedGameMode === 'frostwell_quest'
                         ? !hud.dashReady
                         : selectedGameMode === 'shooting'
                         ? !hud.novaReady
@@ -8598,7 +8794,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                     </span>
                   </button>
 
-                  {selectedGameMode === 'survival' && (
+                  {selectedGameMode === 'frostwell_quest' && (
                     <button
                       type="button"
                       onPointerDown={(e) => {
@@ -9409,7 +9605,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {selectedGameMode === 'survival' && (
+          {selectedGameMode === 'frostwell_quest' && (
             <>
               <button
                 type="button"
@@ -9437,7 +9633,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             onClick={triggerDashOrSpecial}
             disabled={
               gameState !== 'PLAYING' ||
-              (selectedGameMode === 'survival'
+              (selectedGameMode === 'frostwell_quest'
                 ? !hud.dashReady
                 : selectedGameMode === 'shooting'
                 ? !hud.novaReady
@@ -9481,7 +9677,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             </button>
           )}
 
-          {selectedGameMode === 'survival' && (
+          {selectedGameMode === 'frostwell_quest' && (
             <button
               type="button"
               onClick={triggerMelee}

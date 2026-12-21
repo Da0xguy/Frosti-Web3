@@ -53,6 +53,56 @@ export const GAME_FEEL = {
     wallSpeedLoss: 1.15,
     wallRestitution: 0.18,
   },
+  collision: {
+    restitution: 0.34,
+    carFriction: 0.28,
+    headOnSpeedLoss: 0.22,
+    sideSwipeGripPenalty: 0.62,
+    sideSwipeGripDuration: 0.55,
+    spinTorqueScale: 0.22,
+    separationSlop: 0.03,
+    separationPushPct: 0.88,
+    minOverlapPush: 0.16,
+    substeps: 2,
+    cellSize: 14,
+    damageEnabled: true,
+    damageScale: 1.35,
+    minHealthSpeedMult: 0.82,
+    rockRestitution: 0.22,
+    rockSpeedLoss: 0.26,
+  },
+  nitro: {
+    maxMeter: 100,
+    startMeter: 60, // Player & rivals start with partial tank so skill earns the rest
+    minActivateMeter: 12,
+    drainPerSecond: 28.5, // ~3.5 seconds of full continuous boost from 100
+    emptyCooldownSeconds: 2.0,
+    passiveRegenPerSec: 1.1, // Very slow baseline trickle
+    driftRegenPerSec: 11.5,
+    slipstreamRegenPerSec: 9.0,
+    slipstreamRangeMeters: 22,
+    slipstreamConeHalfWidth: 3.1,
+    nearMissDistance: 4.8,
+    nearMissMinRelSpeed: 6.0,
+    nearMissCooldownSeconds: 2.5,
+    nearMissBonus: 10,
+    canisterRefill: 38,
+    canisterRespawnSeconds: 24,
+    canistersPerLap: 2, // Limit 1-3 strategic canisters per lap
+    boostPadsMax: 2, // Rare, deliberate boost pads
+    boostPadDuration: 1.15,
+    boostPadBonus: 0, // Pads grant a brief burst, not free tank refills
+    shortcutNitroBonus: 14,
+    maxTopSpeedBonus: 0.27, // +27% top speed at full ramp
+    maxEngineForceBonus: 0.45,
+    rampUpSeconds: 0.25,
+    fallOffSeconds: 0.42,
+    boostGripMultiplier: 0.78, // Harder to turn cleanly while boosting
+    boostIceGripMultiplier: 0.56, // High spin-out risk on glacier ice
+    lowWarningThreshold: 25,
+    cameraFovBoost: 4.2,
+    cameraPullbackBoost: 0.75,
+  },
   suspension: {
     restLength: 0.95,
     maxTravel: 0.42,
@@ -116,6 +166,33 @@ export const GAME_FEEL = {
     accelerationRate: 19.5,
     decelerationRate: 13.4,
     facingRate: 10,
+  },
+  characterMotion: {
+    crossfadeSeconds: 0.19,
+    strideLength3D: 118, // logical units per full gait cycle (prevents foot sliding)
+    strideLength2D: 145, // px per full gait cycle in 2D side-scrollers
+    leanScale: 0.14,
+    maxLeanRad: 0.2,
+    headLookRate: 9.5,
+    maxHeadYaw: 0.58,
+    maxHeadPitch: 0.28,
+    scarfSpringStiffness: 92,
+    scarfSpringDamping: 11.5,
+    ribbonSpringStiffness: 76,
+    ribbonSpringDamping: 10,
+    squashSpringStiffness: 240,
+    squashSpringDamping: 16,
+    breathIntervalSeconds: 2.8,
+    coyoteSeconds: 0.1,
+    jumpBufferSeconds: 0.1,
+    skidMinSpeedRatio: 0.42,
+    apexVyThreshold: 115,
+    airControlMult: 0.64,
+    cameraDeadZone3D: 0.42,
+    cameraLookAhead3D: 1.9,
+    cameraDeadZone2D: 26,
+    cameraLookAhead2D: 96,
+    cameraLookAheadRate: 4.5,
   },
   camera: {
     racingFollowRate: 9,

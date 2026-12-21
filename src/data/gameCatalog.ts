@@ -28,15 +28,15 @@ export const RACE_BOUNDS = {
 
 export const GAME_MODES: GameModeSpec[] = [
   {
-    id: 'survival',
+    id: 'frostwell_quest',
     dimension: '3D',
-    name: 'Arcade Survival',
-    shortLabel: 'Survival 3D',
-    subtitle: '5-Yeti Squad · Monster Ambush · 3 Waystones · Escape Gate',
+    name: 'Frostwell Quest',
+    shortLabel: 'Frostwell 3D',
+    subtitle: 'Isometric Snowy Village · 8 Quests · Puzzles · Boss & Beacon',
     description:
-      'Embark with a 5-Yeti squad! Fight off attacking Frost Stalkers, Brutes, and Abyssal Wraiths, awaken 3 Waystone Relics, and reach the Escape Portal alive.',
-    controlsSummary: 'WASD / Arrows move · Space Dash · Click / J Throw · K Sword · 1/E Wave · 2/F Dance',
-    supportsTunnel: true,
+      'Explore Frostwell Village, Whispering Pines, Mirror Lake, Crystal Hollow, Howling Pass, and the Ruined Watchtower. Talk to villagers, craft gear, solve ice puzzles, defeat the Frost Guardian, and light the beacon.',
+    controlsSummary: 'WASD / Tap-to-Move · E Interact · Space Hero Ability · J Attack · T Torch · Q Quest Log · I Inventory',
+    supportsTunnel: false,
   },
   {
     id: 'car_racing',
@@ -387,7 +387,7 @@ export function getMapModeDetails(mapId: MapId, gameMode: GameModeId): {
       summary: 'Wide frozen-shore sweepers with staggered apex barriers, coastal jump ramps, and snow chicanes.',
     };
   }
-  if (gameMode === 'survival') {
+  if (gameMode === 'frostwell_quest') {
     if (mapId === 'volcanic_springs') {
       return {
         tag: 'Caldera Diagonal Gauntlet',
@@ -653,7 +653,7 @@ function transformLayoutPoint(
 
 export function getMapObstacles(
   mapId: MapId,
-  gameMode: GameModeId = 'survival',
+  gameMode: GameModeId = 'frostwell_quest',
   seedOverride?: number
 ): ArenaObstacle[] {
   const resolvedSeed = seedOverride !== undefined ? seedOverride : getActiveMapLayoutSeed(mapId);
@@ -1163,7 +1163,7 @@ export function resolveArenaObstacleCollision(
   vy: number,
   actorRadius: number,
   mapId: MapId,
-  gameMode: GameModeId = 'survival',
+  gameMode: GameModeId = 'frostwell_quest',
   seedOverride?: number
 ): { x: number; y: number; vx: number; vy: number } {
   let rx = x;
@@ -1409,7 +1409,7 @@ export const CAREER_QUESTS: CareerQuest[] = [
   {
     id: 'quest_snowball_ace',
     title: 'Frost Marksman',
-    description: 'Land 12 hits across Arcade Survival or Frost Fire runs.',
+    description: 'Land 12 hits across Frostwell Quest or Frost Fire runs.',
     metric: 'hitsLanded',
     target: 12,
     rewardGems: 20,

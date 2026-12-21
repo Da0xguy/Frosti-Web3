@@ -304,6 +304,116 @@ class ArcticSoundEngine {
     osc.start(now);
     osc.stop(now + 0.13);
   }
+  private noiseBuffer: AudioBuffer | null = null;
+  private lastStepMs = 0;
+
+  private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+    if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
+      return this.noiseBuffer;
+    }
+    const len = Math.floor(ctx.sampleRate * 0.14);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    this.noiseBuffer = buf;
+    return buf;
+  }
+
+  public playFootstep(
+    surface: 'snow' | 'ice' | 'metal' | 'stone' = 'snow',
+    speedNorm = 0.6
+  ): void {
+    const nowMs = performance.now();
+    if (nowMs - this.lastStepMs < 95) return;
+    this.lastStepMs = nowMs;
+
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const clamped = Math.max(0.2, Math.min(1.25, speedNorm));
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+    const jitter = 0.9 + Math.random() * 0.22;
+
+    if (surface === 'ice') {
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(1900 * jitter, now);
+      gain.gain.setValueAtTime(0.022 * clamped, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+    } else if (surface === 'metal') {
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(620 * jitter, now);
+      filter.Q.setValueAtTime(4.5, now);
+      gain.gain.setValueAtTime(0.032 * clamped, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    } else if (surface === 'stone') {
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(480 * jitter, now);
+      filter.Q.setValueAtTime(2.2, now);
+      gain.gain.setValueAtTime(0.028 * clamped, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    } else {
+      // Crisp packed-snow crunch
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1050 * jitter, now);
+      filter.Q.setValueAtTime(1.4, now);
+      gain.gain.setValueAtTime(0.028 * clamped, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+    }
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.085);
+  }
+
+  public playLand(
+    intensity = 0.5,
+    surface: 'snow' | 'ice' | 'metal' | 'stone' = 'snow'
+  ): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const strength = Math.max(0.18, Math.min(1, intensity));
+
+    // Soft low thud
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'sine';
+    const baseFreq = surface === 'metal' ? 145 : surface === 'ice' ? 170 : 105;
+    osc.frequency.setValueAtTime(baseFreq + strength * 30, now);
+    osc.frequency.exponentialRampToValueAtTime(42, now + 0.11);
+    oscGain.gain.setValueAtTime(0.055 * strength, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+
+    // Matching crunch burst
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(surface === 'ice' ? 2100 : surface === 'metal' ? 760 : 900, now);
+    filter.Q.setValueAtTime(surface === 'metal' ? 3.5 : 1.1, now);
+    const nGain = ctx.createGain();
+    nGain.gain.setValueAtTime(0.042 * strength, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+    src.connect(filter);
+    filter.connect(nGain);
+    nGain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + 0.11);
+  }
 }
 
 export const soundEngine = new ArcticSoundEngine();

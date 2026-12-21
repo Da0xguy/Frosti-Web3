@@ -204,8 +204,8 @@ const FEATURE_SPOTLIGHTS: {
     summary:
       'Smash glacial barrels or defeat elites to drop the 10-second Frost Shield. Grants full invulnerability to enemy contact, triggers knockback shockwaves, and lets you barrel through traps unscathed.',
     highlights: ['10.0s enemy contact invulnerability', 'Active deflection knockback burst', 'Drops in both 3D & 2D arenas'],
-    modeToLaunch: 'survival',
-    actionLabel: 'Test in Survival 3D',
+    modeToLaunch: 'frostwell_quest',
+    actionLabel: 'Explore Frostwell Quest',
     accent: '#38bdf8',
   },
   {
@@ -215,19 +215,19 @@ const FEATURE_SPOTLIGHTS: {
     summary:
       'Weapon pods drop dynamically across waves so your squad can swap mid-fight between Glacial Ice-Axes, piercing Frost-Spears, Cryo Cannons, Plasma Glaives, and Tri-Rail Scatterguns.',
     highlights: ['5 distinct temporary weapon tiers', 'Piercing lances & AoE frost blasts', 'Spawned by crates & monster waves'],
-    modeToLaunch: 'survival',
-    actionLabel: 'Hunt Weapon Drops',
+    modeToLaunch: 'shooting',
+    actionLabel: 'Try Shooter Arena',
     accent: '#60a5fa',
   },
   {
     id: 'squad_quest',
-    title: '5-Yeti Squad Escape Quest',
-    tag: 'Waystones & Dread Bosses',
+    title: 'Frostwell Village Quest',
+    tag: 'Puzzles, Bosses & Beacon Finale',
     summary:
-      'Start every survival quest alongside 4 Yeti allies. Hold ground to awaken 3 Waystone Relics while fending off Stalkers, Brutes, Wraiths, and the Dread Frost Boss to unlock the Escape Portal.',
-    highlights: ['5-Yeti cooperative formation', '3 Waystone Relic defense zones', 'Towering multi-phase Boss encounter'],
-    modeToLaunch: 'survival',
-    actionLabel: 'Start Escape Quest',
+      'Explore a snowy isometric village, help villagers through 14 quests, solve brazier and ice-wall puzzles, defeat the Frost Guardian, and light the ruined Watchtower Beacon.',
+    highlights: ['6 interconnected arctic areas', '8 main & 6 side quests with dialogue', 'Day/night cycle & dynamic weather'],
+    modeToLaunch: 'frostwell_quest',
+    actionLabel: 'Start Frostwell Quest',
     accent: '#fbbf24',
   },
   {
@@ -329,7 +329,7 @@ const NPC_ROSTER: {
     faction: 'Quest Apex Boss',
     name: 'Dread Frost Warden',
     threat: 'Extreme · Final Wave Titan',
-    arena: '3D Survival Quest',
+    arena: 'Frostwell Quest',
     bio: 'Towering obsidian-armored warlord crowned with ember frost horns and winged crystal pinions. Wields a rune-forged Dread Greataxe and guards the final Waystone.',
     abilities: ['Cleave Shockwave', 'Chest Furnace Surge', 'High-HP Armor Plating'],
     accent: '#f59e0b',
@@ -339,7 +339,7 @@ const NPC_ROSTER: {
     faction: 'Heavy Siege Unit',
     name: 'Glacial Brute Juggernaut',
     threat: 'High · Frontline Bruiser',
-    arena: '3D Survival Quest',
+    arena: 'Frostwell Quest',
     bio: 'Bulky siege golem encased in layered steel pauldrons and horned helm armor. Advances relentlessly with a cryo-infused War-Maul to scatter squad formations.',
     abilities: ['War-Maul Overhead Smash', 'Heavy Knockback Resistance', 'Drops Rare Weapon Pods'],
     accent: '#fb7185',
@@ -349,7 +349,7 @@ const NPC_ROSTER: {
     faction: 'Ranged Rift Caster',
     name: 'Abyssal Frost Wraith',
     threat: 'High · Floating Assassin',
-    arena: '3D Survival & Shooter',
+    arena: 'Frostwell Quest & Shooter',
     bio: 'Spectral shroud phantom crowned with an orbiting halo of cryo runes and dual scythe-claws. Hovers above terrain obstacles to ambush flanks.',
     abilities: ['Orbiting Rune Volley', 'Hovering Flank Maneuver', 'Bone Mask Gaze'],
     accent: '#e879f9',
@@ -359,7 +359,7 @@ const NPC_ROSTER: {
     faction: 'Pack Predator',
     name: 'Horned Frost Stalker',
     threat: 'Medium · Fast Swarmer',
-    arena: '3D Survival Quest',
+    arena: 'Frostwell Quest',
     bio: 'Agile horned hunter built for speed. Charges in coordinated packs with razor wrist blades to overwhelm isolated Yetis during Waystone charges.',
     abilities: ['High-Speed Sprint Lunge', 'Pack Flanking AI', 'Dorsal Ice Spine Dash'],
     accent: '#38bdf8',
@@ -530,7 +530,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
     scene.add(rim);
 
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
-    const env = buildArcticEnvironment(maxAniso, isSoftwareGl, 'glacier_well', 'survival', 0);
+    const env = buildArcticEnvironment(maxAniso, isSoftwareGl, 'glacier_well', 'frostwell_quest', 0);
     scene.add(env.group);
 
     const arcadeHall = buildSuiArcadeHall(maxAniso, isSoftwareGl);
@@ -1185,7 +1185,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
                 <GameVideoPreview
                   mode={
                     activeWorld.id === 'volcanic_springs'
-                      ? 'survival'
+                      ? 'frostwell_quest'
                       : activeWorld.id === 'aurora_summit'
                       ? 'shooting'
                       : 'car_racing'
@@ -1267,7 +1267,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
             </AnimatePresence>
 
             <div className="pt-5 flex items-center justify-between gap-3">
-              <span className="text-xs text-slate-400">Playable in Survival, Buggy &amp; Shooter</span>
+              <span className="text-xs text-slate-400">Playable in Frostwell Quest, Buggy &amp; Shooter</span>
               <button
                 type="button"
                 onClick={() => onLaunchMode('car_racing')}
@@ -1516,7 +1516,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
                       ? 'stickman_wrestling'
                       : activeNpc.id === 'warden_2d'
                       ? 'stickman_brawl'
-                      : 'survival'
+                      : 'frostwell_quest'
                   )
                 }
                 className="inline-flex items-center gap-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0"
@@ -1639,7 +1639,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
                   ? 'orbital_rift'
                   : gm.id === 'shooting'
                   ? 'aurora_summit'
-                  : gm.id === 'survival'
+                  : gm.id === 'frostwell_quest'
                   ? 'volcanic_springs'
                   : 'glacier_well';
 

@@ -24,7 +24,7 @@ export const LeaderboardWellView: React.FC<LeaderboardWellViewProps> = ({
   wellImpact,
 }) => {
   const [filterMode, setFilterMode] = useState<'all' | 'solo' | 'tunnel'>('all');
-  const [lbGameKey, setLbGameKey] = useState<ProgressionGameKey>('survival3d');
+  const [lbGameKey, setLbGameKey] = useState<ProgressionGameKey>('frostwell3d');
   const [lbLevelFilter, setLbLevelFilter] = useState<string>('all');
   const [levelRows, setLevelRows] = useState<LevelLeaderboardEntry[]>([]);
   const [lbLoading, setLbLoading] = useState(false);

@@ -1,4 +1,5 @@
 import type {
+  FrostwellSaveState,
   LevelCompletionMetrics,
   LevelId,
   LevelLeaderboardEntry,
@@ -13,6 +14,7 @@ import {
   getLevelConfig,
   getTodayUtcDateString,
   isLevelUnlocked,
+  migrateProgressDoc,
 } from '../data/levelConfigs';
 
 const GUEST_STORAGE_KEY = 'yeti_flurry_guest_progress_v1';
@@ -62,9 +64,10 @@ export function loadGuestProgress(): PlayerProgressDoc | null {
   try {
     const raw = localStorage.getItem(GUEST_STORAGE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as PlayerProgressDoc;
+    const parsed = JSON.parse(raw) as Partial<PlayerProgressDoc>;
     if (!parsed || typeof parsed !== 'object' || !parsed.progress) return null;
-    return parsed;
+    const migrated = migrateProgressDoc(parsed);
+    return migrated;
   } catch {
     return null;
   }
@@ -530,6 +533,46 @@ export async function fetchLevelLeaderboard(
     return Array.isArray(data.entries) ? data.entries : [];
   } catch {
     return [];
+  }
+}
+
+export async function saveFrostwellProgress(
+  current: PlayerProgressDoc,
+  frostwellState: FrostwellSaveState,
+  extraCoins = 0
+): Promise<{ player: PlayerProgressDoc; syncedToCloud: boolean }> {
+  const safeExtra = Math.max(0, Math.min(1000, Math.round(extraCoins)));
+  const updated: PlayerProgressDoc = {
+    ...current,
+    coins: Math.max(0, Math.round((current.coins || 0) + safeExtra)),
+    frostwellQuest: {
+      ...frostwellState,
+      updatedAt: new Date().toISOString(),
+    },
+  };
+  saveGuestProgress(updated);
+
+  if (!inMemorySessionToken) {
+    return { player: updated, syncedToCloud: false };
+  }
+
+  try {
+    const res = await fetch('/progress/frostwell', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${inMemorySessionToken}`,
+      },
+      body: JSON.stringify({
+        frostwellQuest: updated.frostwellQuest,
+        coinsDelta: safeExtra,
+      }),
+    });
+    if (!res.ok) return { player: updated, syncedToCloud: false };
+    const data = (await res.json()) as { player?: PlayerProgressDoc };
+    return { player: data.player || updated, syncedToCloud: true };
+  } catch {
+    return { player: updated, syncedToCloud: false };
   }
 }
 

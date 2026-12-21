@@ -5,6 +5,7 @@ import type {
   LevelConfig,
   LevelId,
   LevelKind,
+  LevelSummaryRow,
   PlayerProgressDoc,
   PowerUp2DPlacement,
   PowerUpPlacement,
@@ -14,9 +15,10 @@ import type {
 import { BEAN_RAID_2D_CONFIG } from './beanRaid2dConfig';
 import { ROOM_ESCAPE_2D_CONFIG } from './roomEscape2dConfig';
 import { GLACIER_RUN_2D_CONFIG } from './glacierRun2dConfig';
+import { GAME_LEVEL_BLUEPRINTS, LEVEL_THEMES } from './levelThemesAndVariety';
 
 export const PROGRESSION_GAME_KEYS: ProgressionGameKey[] = [
-  'survival3d',
+  'frostwell3d',
   'buggy3d',
   'shooter3d',
   'beanRaid2d',
@@ -33,7 +35,7 @@ export const SPECIAL_LEVEL_IDS: SpecialLevelId[] = [
 ];
 
 export const GAME_MODE_TO_KEY: Record<GameModeId, ProgressionGameKey> = {
-  survival: 'survival3d',
+  frostwell_quest: 'frostwell3d',
   car_racing: 'buggy3d',
   shooting: 'shooter3d',
   stickman_wrestling: 'beanRaid2d',
@@ -42,7 +44,7 @@ export const GAME_MODE_TO_KEY: Record<GameModeId, ProgressionGameKey> = {
 };
 
 export const KEY_TO_GAME_MODE: Record<ProgressionGameKey, GameModeId> = {
-  survival3d: 'survival',
+  frostwell3d: 'frostwell_quest',
   buggy3d: 'car_racing',
   shooter3d: 'shooting',
   beanRaid2d: 'stickman_wrestling',
@@ -51,7 +53,7 @@ export const KEY_TO_GAME_MODE: Record<ProgressionGameKey, GameModeId> = {
 };
 
 export const GAME_KEY_LABELS: Record<ProgressionGameKey, string> = {
-  survival3d: 'Survival 3D',
+  frostwell3d: 'Frostwell Quest',
   buggy3d: 'Buggy 3D',
   shooter3d: 'Shooter 3D',
   beanRaid2d: 'Bean Raid 2D',
@@ -59,11 +61,34 @@ export const GAME_KEY_LABELS: Record<ProgressionGameKey, string> = {
   glacierRun2d: 'Glacier Run 2D',
 };
 
-export function toProgressionGameKey(modeOrKey: GameModeId | ProgressionGameKey): ProgressionGameKey {
+/** Safe migration for legacy 'survival' / 'survival3d' save keys. */
+export function migrateGameModeId(raw?: string | null): GameModeId {
+  if (raw === 'survival' || raw === 'survival3d' || raw === 'frostwell3d' || !raw) {
+    return 'frostwell_quest';
+  }
+  const valid: GameModeId[] = [
+    'frostwell_quest',
+    'car_racing',
+    'shooting',
+    'stickman_brawl',
+    'stickman_wrestling',
+    'stickman_run',
+  ];
+  return valid.includes(raw as GameModeId) ? (raw as GameModeId) : 'frostwell_quest';
+}
+
+export function migrateProgressionGameKey(raw?: string | null): ProgressionGameKey {
+  if (raw === 'survival3d' || raw === 'survival' || !raw) return 'frostwell3d';
+  if ((PROGRESSION_GAME_KEYS as string[]).includes(raw)) return raw as ProgressionGameKey;
+  return 'frostwell3d';
+}
+
+export function toProgressionGameKey(modeOrKey: GameModeId | ProgressionGameKey | string): ProgressionGameKey {
+  if (modeOrKey === 'survival3d' || modeOrKey === 'survival') return 'frostwell3d';
   if ((PROGRESSION_GAME_KEYS as string[]).includes(modeOrKey)) {
     return modeOrKey as ProgressionGameKey;
   }
-  return GAME_MODE_TO_KEY[modeOrKey as GameModeId] || 'survival3d';
+  return GAME_MODE_TO_KEY[modeOrKey as GameModeId] || 'frostwell3d';
 }
 
 export function getTodayUtcDateString(date = new Date()): string {
@@ -89,12 +114,12 @@ function seededRand(seed: number): () => number {
 }
 
 const ENEMY_TIERS: Record<ProgressionGameKey, { base: string[]; l3: string; l5: string; l7: string; l9: string }> = {
-  survival3d: {
-    base: ['frost_stalker', 'ice_crawler'],
-    l3: 'frost_archer',
-    l5: 'brute_captain',
-    l7: 'void_stalker',
-    l9: 'apex_wraith',
+  frostwell3d: {
+    base: ['frost_wolf', 'ice_sentry'],
+    l3: 'pass_warden',
+    l5: 'crystal_golem',
+    l7: 'storm_stalker',
+    l9: 'frost_guardian',
   },
   buggy3d: {
     base: ['drift_bot'],
@@ -144,14 +169,14 @@ function getUnlockedEnemies(game: ProgressionGameKey, levelNum: number): string[
 }
 
 const BOSS_SPECS: Record<ProgressionGameKey, { mid: BossConfig; final: BossConfig }> = {
-  survival3d: {
+  frostwell3d: {
     mid: {
-      id: 'frost_warden',
-      name: 'Frost Warden',
-      title: 'Gatekeeper of the Waystones',
+      id: 'crystal_golem_alpha',
+      name: 'Hollow Warden',
+      title: 'Keeper of Crystal Hollow',
       maxHp: 420,
       phases: 2,
-      attackPatterns: ['Ice Ring Slam', 'Shard Volley'],
+      attackPatterns: ['Ice Ring Slam', 'Crystal Shard'],
       accentHex: '#38bdf8',
     },
     final: {
@@ -267,17 +292,17 @@ const BOSS_SPECS: Record<ProgressionGameKey, { mid: BossConfig; final: BossConfi
 };
 
 const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
-  survival3d: [
-    'Snowdrift Entry',
-    'Frozen Outpost',
-    'Archer Ridge',
-    'Storm Corridor',
-    'Warden Sanctum',
-    'Hollow Basin',
-    'Void Trench',
-    'Aurora Gate',
-    'Wraith Citadel',
-    'Overlord Abyss',
+  frostwell3d: [
+    'Embers of Frostwell',
+    'Gather Before the Storm',
+    'Span the Frozen Stream',
+    'A Cub in the Pines',
+    'Walk on Mirror Ice',
+    'Echoes of Crystal Hollow',
+    'Howling Pass Trial',
+    'Ruined Watchtower',
+    'The Frost Guardian',
+    'Light the Beacon',
   ],
   buggy3d: [
     'Coastal Warmup',
@@ -458,10 +483,10 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
   const baseScale = 1 + t * 1.15;
   const bossBump = isBoss ? 1.18 : 1;
 
-  const themeTintHex =
-    num === 10 ? '#f43f5e' : num === 5 ? '#f59e0b' : num >= 7 ? '#a855f7' : '#38bdf8';
-  const themeTintLabel =
-    num === 10 ? 'Crimson Apex' : num === 5 ? 'Amber Boss' : num >= 7 ? 'Aurora Dusk' : 'Glacier Dawn';
+  const bp = GAME_LEVEL_BLUEPRINTS[game][idx];
+  const theme = LEVEL_THEMES[bp.themeId];
+  const themeTintHex = theme.accentHex;
+  const themeTintLabel = theme.name;
 
   const rewardCoins = 40 + num * 18 + (isBoss ? 120 : 0);
   const reward = isBoss
@@ -495,8 +520,29 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
       kind,
       title,
       objective: isBoss
-        ? `Defeat ${boss!.name} over ${laps} laps (${checkpoints} CPs)`
+        ? `Defeat ${boss!.name} over ${laps} laps (${bp.mechanicLabel})`
+        : bp.objectiveType === 'time_attack'
+        ? `Time Attack · ${laps} laps (${checkpoints} CPs) · ${timeLimitSec}s`
+        : bp.objectiveType === 'elimination'
+        ? `Elimination · Last car out each lap (${laps} laps)`
+        : bp.objectiveType === 'collect'
+        ? `Collect ${5 + Math.floor(idx * 0.8)} coins & finish ${laps} laps`
         : `Clear ${laps} laps · ${checkpoints} checkpoints in ${timeLimitSec}s`,
+      objectiveType: bp.objectiveType,
+      signatureMechanic: bp.mechanic,
+      mechanicLabel: bp.mechanicLabel,
+      introTip: bp.introTip,
+      difficultyRating: bp.difficulty,
+      layoutId: bp.layoutId,
+      layoutSeed: bp.layoutSeed,
+      theme,
+      landmarks: bp.landmarks,
+      hazards: bp.hazards,
+      raceTrackKey: bp.raceTrackKey,
+      windStrength: bp.windStrength,
+      iceCoverage: bp.iceCoverage,
+      isReversedTrack: Boolean(bp.isReversedTrack),
+      isNightLevel: Boolean(theme.isNight),
       themeTintHex,
       themeTintLabel,
       enemyCount: 3 + (num >= 6 ? 1 : 0),
@@ -523,7 +569,7 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     };
   }
 
-  if (game === 'survival3d' || game === 'shooter3d') {
+  if (game === 'frostwell3d' || game === 'shooter3d') {
     const waveCount = 2 + Math.floor(idx / 2) + (isBoss ? 1 : 0);
     const enemyCount = Math.round((4 + idx * 1.4) * (isBoss ? 1.15 : 1));
     const timeLimitSec = Math.round(135 + idx * 10 + (isBoss ? 45 : 0));
@@ -536,7 +582,20 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
       title,
       objective: isBoss
         ? `Clear ${waveCount} waves & defeat ${boss!.name}`
-        : `Survive ${waveCount} waves · ${enemyCount} enemies`,
+        : `Survive ${waveCount} waves · ${enemyCount} enemies (${bp.mechanicLabel})`,
+      objectiveType: bp.objectiveType,
+      signatureMechanic: bp.mechanic,
+      mechanicLabel: bp.mechanicLabel,
+      introTip: bp.introTip,
+      difficultyRating: bp.difficulty,
+      layoutId: bp.layoutId,
+      layoutSeed: bp.layoutSeed,
+      theme,
+      landmarks: bp.landmarks,
+      hazards: bp.hazards,
+      windStrength: bp.windStrength,
+      iceCoverage: bp.iceCoverage,
+      isNightLevel: Boolean(theme.isNight),
       themeTintHex,
       themeTintLabel,
       enemyCount,
@@ -583,6 +642,19 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
       : game === 'glacierRun2d'
       ? `Sprint ${Math.round(stageLengthMult * 900)}m to the summit`
       : `Clear ${enemyCount} enemies & extract`,
+    objectiveType: bp.objectiveType,
+    signatureMechanic: bp.mechanic,
+    mechanicLabel: bp.mechanicLabel,
+    introTip: bp.introTip,
+    difficultyRating: bp.difficulty,
+    layoutId: bp.layoutId,
+    layoutSeed: bp.layoutSeed,
+    theme,
+    landmarks: bp.landmarks,
+    hazards: bp.hazards,
+    windStrength: bp.windStrength,
+    iceCoverage: bp.iceCoverage,
+    isNightLevel: Boolean(theme.isNight),
     themeTintHex,
     themeTintLabel,
     enemyCount,
@@ -599,7 +671,7 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     crumblingPlatforms: glacierTune?.crumblingPlatforms ?? 0,
     safeZoneLengthMult: glacierTune?.safeZoneLengthMult ?? 1,
     roomCount: roomTune?.roomCount,
-    mechanicIntroduced: roomTune?.mechanicIntroduced ?? glacierTune?.mechanicIntroduced,
+    mechanicIntroduced: roomTune?.mechanicIntroduced ?? glacierTune?.mechanicIntroduced ?? bp.mechanicLabel,
     practiceSection: roomTune?.practiceSection ?? glacierTune?.practiceSection ?? false,
     clueSteps,
     healthPickups,
@@ -702,13 +774,36 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
 }
 
 const STATIC_CONFIGS: Record<ProgressionGameKey, LevelConfig[]> = {
-  survival3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('survival3d', i + 1)), ...buildSpecialLevels('survival3d')],
+  frostwell3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('frostwell3d', i + 1)), ...buildSpecialLevels('frostwell3d')],
   buggy3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('buggy3d', i + 1)), ...buildSpecialLevels('buggy3d')],
   shooter3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('shooter3d', i + 1)), ...buildSpecialLevels('shooter3d')],
   beanRaid2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('beanRaid2d', i + 1)), ...buildSpecialLevels('beanRaid2d')],
   roomEscape2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('roomEscape2d', i + 1)), ...buildSpecialLevels('roomEscape2d')],
   glacierRun2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('glacierRun2d', i + 1)), ...buildSpecialLevels('glacierRun2d')],
 };
+
+/**
+ * At-a-glance level summary table showing theme, layout, objective, mechanic, and difficulty.
+ */
+export const LEVEL_SUMMARY_TABLE: LevelSummaryRow[] = PROGRESSION_GAME_KEYS.flatMap((game) =>
+  STATIC_CONFIGS[game]
+    .filter((lvl) => lvl.kind === 'regular' || lvl.kind === 'boss')
+    .map((lvl) => ({
+      game,
+      level: lvl.id,
+      title: lvl.title,
+      layoutId: lvl.layoutId ?? `${game}_${lvl.id}`,
+      theme: lvl.theme?.name ?? lvl.themeTintLabel,
+      objectiveType: lvl.objectiveType ?? 'survival',
+      mechanic: lvl.mechanicLabel ?? lvl.signatureMechanic ?? 'Classic',
+      difficulty: lvl.difficultyRating ?? lvl.order,
+      boss: lvl.boss?.name,
+    }))
+);
+
+export function getLevelSummaryTable(game?: ProgressionGameKey): LevelSummaryRow[] {
+  return game ? LEVEL_SUMMARY_TABLE.filter((row) => row.game === game) : LEVEL_SUMMARY_TABLE;
+}
 
 export function getDailyLevelConfig(
   game: ProgressionGameKey,
@@ -817,7 +912,7 @@ export function createDefaultPlayerProgress(walletAddress = 'guest'): PlayerProg
     unlockedCharacters: ['lofi_yeti'],
     coins: 100,
     progress: {
-      survival3d: createEmptyGameProgress(),
+      frostwell3d: createEmptyGameProgress(),
       buggy3d: createEmptyGameProgress(),
       shooter3d: createEmptyGameProgress(),
       beanRaid2d: createEmptyGameProgress(),
@@ -829,6 +924,36 @@ export function createDefaultPlayerProgress(walletAddress = 'guest'): PlayerProg
       lastDate: '',
       score: 0,
     },
+  };
+}
+
+/**
+ * Safely migrates any legacy saved PlayerProgressDoc (maps old 'survival3d' records
+ * into 'frostwell3d' so existing players never lose stars or crash on load).
+ */
+export function migrateProgressDoc(raw: Partial<PlayerProgressDoc> | null | undefined): PlayerProgressDoc {
+  const base = createDefaultPlayerProgress(raw?.walletAddress || 'guest');
+  if (!raw || typeof raw !== 'object') return base;
+  const rawProgress = (raw.progress || {}) as Record<string, GameProgress | undefined>;
+  const legacySurv = rawProgress['survival3d'];
+  const nextFrost = rawProgress['frostwell3d'] || legacySurv || createEmptyGameProgress();
+  return {
+    ...base,
+    ...raw,
+    progress: {
+      frostwell3d: {
+        highestLevel: Math.max(1, Math.min(10, Number(nextFrost.highestLevel) || 1)),
+        levels: nextFrost.levels && typeof nextFrost.levels === 'object' ? { ...nextFrost.levels } : {},
+      },
+      buggy3d: rawProgress['buggy3d'] || createEmptyGameProgress(),
+      shooter3d: rawProgress['shooter3d'] || createEmptyGameProgress(),
+      beanRaid2d: rawProgress['beanRaid2d'] || createEmptyGameProgress(),
+      roomEscape2d: rawProgress['roomEscape2d'] || createEmptyGameProgress(),
+      glacierRun2d: rawProgress['glacierRun2d'] || createEmptyGameProgress(),
+    },
+    achievements: Array.isArray(raw.achievements) ? [...raw.achievements] : [],
+    dailyChallenge: raw.dailyChallenge || base.dailyChallenge,
+    frostwellQuest: raw.frostwellQuest,
   };
 }
 

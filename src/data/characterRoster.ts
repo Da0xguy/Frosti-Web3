@@ -90,9 +90,9 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
     },
     unlockCondition: {
       type: 'progress',
-      label: 'Clear Survival 3D Level 5 or 350 coins',
-      game: 'survival3d',
-      level: 5,
+      label: 'Clear Frostwell Quest Ch. 4 or 350 coins',
+      game: 'frostwell3d',
+      level: 4,
       coinCost: 350,
     },
     nftRequired: {
@@ -464,6 +464,43 @@ export function getCharacterStatMultipliers(id?: CharacterId | string): {
     maxHpMult: 0.72 + (cfg.stats.health / 100) * 0.58, // 1.00..1.28
     powerMult: 0.76 + (cfg.stats.power / 100) * 0.54, // 1.02..1.29
     damageTakenMult: Math.max(0.62, 1.24 - (cfg.stats.defense / 100) * 0.62), // 0.65..0.97
+  };
+}
+
+export interface CharacterMotionProfile {
+  accelMult: number;      // How quickly velocity ramps up toward target speed
+  decelMult: number;      // Friction / stopping rate
+  airControlMult: number; // Horizontal steering responsiveness in air (2D)
+  turnRateMult: number;   // Damped rotation responsiveness (3D)
+  leanMult: number;       // Banking lean into turns
+  strideMult: number;     // Stride length modifier (heavier = slower deeper stride)
+  squashMult: number;     // Jump/landing squash & stretch weight
+  weightClass: 'light' | 'medium' | 'heavy';
+}
+
+/**
+ * Derives distinct acceleration, turning, air-control, and weight feel per character.
+ * Heavy tanks (e.g., Walrus) accelerate & turn slowly with heavier landings;
+ * agile heroes (e.g., Ika) accelerate, reverse, and turn rapidly.
+ */
+export function getCharacterMotionProfile(id?: CharacterId | string): CharacterMotionProfile {
+  const cfg = getRosterCharacter(id);
+  const spdNorm = Math.max(0, Math.min(1, (cfg.stats.speed - 40) / 60)); // 0 (Walrus ~46) .. 1 (Ika ~96)
+  const defNorm = Math.max(0, Math.min(1, (cfg.stats.defense - 35) / 65)); // heaviness proxy
+  const agility = Math.max(0, Math.min(1, spdNorm * 0.72 + (1 - defNorm) * 0.28));
+
+  const weightClass: 'light' | 'medium' | 'heavy' =
+    agility < 0.34 ? 'heavy' : agility > 0.72 ? 'light' : 'medium';
+
+  return {
+    accelMult: 0.66 + agility * 0.62,      // 0.66 (heavy) .. 1.28 (agile)
+    decelMult: 0.74 + agility * 0.50,      // 0.74 .. 1.24
+    airControlMult: 0.52 + agility * 0.42, // 0.52 .. 0.94
+    turnRateMult: 0.68 + agility * 0.62,   // 0.68 .. 1.30
+    leanMult: 0.75 + agility * 0.55,       // 0.75 .. 1.30
+    strideMult: 1.18 - agility * 0.28,     // heavier = longer weighted steps
+    squashMult: 1.25 - agility * 0.40,     // heavier = punchier landing squash
+    weightClass,
   };
 }
 

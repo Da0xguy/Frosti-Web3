@@ -77,7 +77,7 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
               ) : isWinner ? (
                 <span className="inline-flex items-center gap-1 text-amber-300">
                   <Trophy className="h-3.5 w-3.5" />
-                  {summary.gameMode === 'survival' ? 'Escaped Alive' : '#1 Victory'}
+                  {summary.gameMode === 'frostwell_quest' ? 'Quest Complete' : '#1 Victory'}
                 </span>
               ) : null}
               <span className="text-sky-300">
@@ -91,12 +91,12 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
               className="title-3d-game-sm text-3xl sm:text-4xl leading-none pt-0.5"
             >
               {lifeDepleted
-                ? summary.gameMode === 'survival'
+                ? summary.gameMode === 'frostwell_quest'
                   ? 'Quest Failed'
                   : 'Game Over'
                 : isWinner
-                ? summary.gameMode === 'survival'
-                  ? 'Quest Escaped!'
+                ? summary.gameMode === 'frostwell_quest'
+                  ? 'Quest Complete!'
                   : 'Victory!'
                 : 'Run Complete'}
             </h3>

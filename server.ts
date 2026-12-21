@@ -340,7 +340,7 @@ function spawnCrate(idPrefix: string): TunnelCrateSnapshot {
   };
 }
 
-function createTunnelRoom(roomId: string, mapId: MapId, mode: GameModeId = 'survival'): TunnelRoom {
+function createTunnelRoom(roomId: string, mapId: MapId, mode: GameModeId = 'frostwell_quest'): TunnelRoom {
   const duration = mode === 'car_racing' ? 180 : 150;
   const room: TunnelRoom = {
     roomId,
@@ -972,7 +972,7 @@ async function startServer() {
     const mapId: MapId = ['glacier_well', 'volcanic_springs', 'aurora_summit', 'orbital_rift'].includes(mapParam)
       ? mapParam
       : 'glacier_well';
-    const requestedMode = url.searchParams.get('mode') === 'car_racing' ? 'car_racing' : 'survival';
+    const requestedMode = url.searchParams.get('mode') === 'car_racing' ? 'car_racing' : 'shooting';
     const roomId = url.searchParams.get('room') || `${requestedMode === 'car_racing' ? 'tunnel-race' : 'tunnel'}-${mapId}`;
     const playerId = url.searchParams.get('playerId') || `p_${crypto.randomBytes(4).toString('hex')}`;
     const playerName = (url.searchParams.get('name') || 'Lofi Explorer').slice(0, 20);
@@ -1061,7 +1061,7 @@ async function startServer() {
             p.inputX = Math.max(-1, Math.min(1, Number(msg.steer ?? msg.dx) || 0));
             p.inputY = Math.max(-1, Math.min(1, Number(msg.throttle ?? -msg.dy) || 0));
           }
-        } else if (msg.type === 'melee' && room.mode === 'survival' && p.meleeCd <= 0 && !p.eliminated) {
+        } else if (msg.type === 'melee' && room.mode === 'shooting' && p.meleeCd <= 0 && !p.eliminated) {
           p.meleeCd = 0.55;
           const hitX = p.x + p.facingX * 78;
           const hitY = p.y + p.facingY * 78;
@@ -1458,18 +1458,19 @@ async function startServer() {
       mapId && ['glacier_well', 'volcanic_springs', 'aurora_summit', 'orbital_rift'].includes(mapId)
         ? mapId
         : 'glacier_well';
+    const normalizedGameMode = (gameMode as string) === 'survival' ? 'frostwell_quest' : gameMode;
     const validGameMode: GameModeId =
-      gameMode &&
+      normalizedGameMode &&
       [
-        'survival',
+        'frostwell_quest',
         'car_racing',
         'shooting',
         'stickman_brawl',
         'stickman_wrestling',
         'stickman_run',
-      ].includes(gameMode)
-        ? gameMode
-        : 'survival';
+      ].includes(normalizedGameMode)
+        ? (normalizedGameMode as GameModeId)
+        : 'frostwell_quest';
 
     const xpEarned = Math.round(cleanScore / 5) + 25 + cleanTasks * 20;
     const digest = txDigest || randomHex(32);

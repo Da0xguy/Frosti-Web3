@@ -30,6 +30,22 @@ export interface YetiRigParts {
   moveBlend: number;
   emoteBlend: number;
   emoteTime: number;
+  // Natural locomotion & secondary-motion state (initialized lazily in animateYetiWalk)
+  sprintBlend?: number;
+  attackBlend?: number;
+  airBlend?: number;
+  scarfAngleX?: number;
+  scarfVelX?: number;
+  scarfAngleZ?: number;
+  scarfVelZ?: number;
+  ribbonAngleX?: number;
+  ribbonVelX?: number;
+  squashY?: number;
+  squashVel?: number;
+  headYaw?: number;
+  headPitch?: number;
+  lastStepSign?: number;
+  prevSpeed?: number;
 }
 
 function getCosmeticHex(id: string, fallback: string): string {
@@ -1142,6 +1158,17 @@ export function animateYetiWalk(
     throwPulse?: number;
     lateralTurn?: number;
     emote?: YetiEmoteKind;
+    // Optional natural-motion upgrades
+    grounded?: boolean;
+    verticalVel?: number;
+    landingImpact?: number;
+    lookAtYaw?: number;
+    lookAtPitch?: number;
+    slopeTilt?: number;
+    strideLength?: number;
+    springStiffness?: number;
+    springDamping?: number;
+    onFootstep?: (side: -1 | 1, speedNorm: number) => void;
   }
 ): void {
   const {
@@ -1152,61 +1179,177 @@ export function animateYetiWalk(
     throwPulse = 0,
     lateralTurn = 0,
     emote = 'none',
+    grounded = true,
+    verticalVel = 0,
+    landingImpact = 0,
+    lookAtYaw = 0,
+    lookAtPitch = 0,
+    slopeTilt = 0,
+    strideLength = 118,
+    springStiffness = 92,
+    springDamping = 11.5,
+    onFootstep,
   } = opts;
 
-  const targetBlend = speed > 10 ? THREE.MathUtils.clamp(speed / 150, 0.25, dashing ? 1.35 : 1.1) : 0;
-  rig.moveBlend = THREE.MathUtils.damp(rig.moveBlend, targetBlend, 11, dt);
+  const safeDt = Math.min(dt, 0.05);
+  const crossfadeLambda = 1 / 0.19; // ~0.19s smooth crossfade
 
-  if (rig.moveBlend > 0.02) {
-    const freq = 5.4 + rig.moveBlend * 5.2;
-    rig.walkPhase += dt * freq;
+  // Blend weights across locomotion states (idle -> walk -> run -> sprint)
+  const targetBlend =
+    speed > 10 ? THREE.MathUtils.clamp(speed / 150, 0.22, dashing ? 1.38 : 1.15) : 0;
+  rig.moveBlend = THREE.MathUtils.damp(rig.moveBlend, targetBlend, crossfadeLambda, safeDt);
+
+  const targetSprint = dashing || speed > 245 ? THREE.MathUtils.clamp((speed - 200) / 140, dashing ? 1 : 0, 1) : 0;
+  rig.sprintBlend = THREE.MathUtils.damp(rig.sprintBlend ?? 0, targetSprint, crossfadeLambda, safeDt);
+
+  const targetAttack = throwPulse > 0 ? 1 : 0;
+  rig.attackBlend = THREE.MathUtils.damp(rig.attackBlend ?? 0, targetAttack, throwPulse > 0 ? 22 : 11, safeDt);
+
+  const targetAir = grounded ? 0 : 1;
+  rig.airBlend = THREE.MathUtils.damp(rig.airBlend ?? 0, targetAir, 14, safeDt);
+
+  // Stride-synced gait phase so feet match actual travel speed (no moonwalking/foot-sliding)
+  const prevPhase = rig.walkPhase;
+  if (grounded && rig.moveBlend > 0.02 && speed > 8) {
+    const safeStride = Math.max(40, strideLength);
+    const omega = (speed / safeStride) * Math.PI * 2;
+    rig.walkPhase += safeDt * omega;
+  } else if (rig.moveBlend > 0.08 && !grounded) {
+    rig.walkPhase += safeDt * 2.2;
   }
 
+  // Trigger footstep callback on sin(walkPhase) zero-crossings while grounded
+  if (grounded && speed > 26 && onFootstep) {
+    const curSin = Math.sin(rig.walkPhase);
+    const curSign = curSin >= 0 ? 1 : -1;
+    if (rig.lastStepSign !== undefined && rig.lastStepSign !== curSign && rig.walkPhase > prevPhase) {
+      onFootstep(curSign as -1 | 1, THREE.MathUtils.clamp(speed / 260, 0.25, 1.25));
+    }
+    rig.lastStepSign = curSign;
+  } else if (speed <= 18) {
+    rig.lastStepSign = undefined;
+  }
+
+  // Forward acceleration impulse drives secondary spring follow-through
+  const prevSpd = rig.prevSpeed ?? speed;
+  const fwdAccel = safeDt > 0.0001 ? THREE.MathUtils.clamp((speed - prevSpd) / safeDt, -1600, 1600) : 0;
+  rig.prevSpeed = speed;
+
+  // Landing/dash squash & stretch spring
+  let sqY = rig.squashY ?? 1;
+  let sqVel = rig.squashVel ?? 0;
+  if (landingImpact > 0.05) {
+    sqVel -= landingImpact * 3.8;
+  }
+  const targetSqY = dashing ? 0.93 : !grounded && verticalVel > 40 ? 1.07 : 1;
+  sqVel += (targetSqY - sqY) * 220 * safeDt;
+  sqVel *= Math.exp(-16 * safeDt);
+  sqY = THREE.MathUtils.clamp(sqY + sqVel * safeDt, 0.78, 1.18);
+  rig.squashY = sqY;
+  rig.squashVel = sqVel;
+
   const emoteActive = emote !== 'none' && !dashing && throwPulse <= 0;
-  rig.emoteBlend = THREE.MathUtils.damp(rig.emoteBlend, emoteActive ? 1 : 0, emoteActive ? 11 : 9, dt);
+  rig.emoteBlend = THREE.MathUtils.damp(rig.emoteBlend, emoteActive ? 1 : 0, emoteActive ? 11 : 9, safeDt);
   if (emoteActive) {
-    rig.emoteTime += dt;
+    rig.emoteTime += safeDt;
   } else if (rig.emoteBlend < 0.02) {
     rig.emoteTime = 0;
   }
 
   const m = rig.moveBlend;
+  const sp = rig.sprintBlend;
+  const ab = rig.attackBlend;
+  const air = rig.airBlend;
   const lp = rig.walkPhase;
   const rp = rig.walkPhase + Math.PI;
   const eb = rig.emoteBlend;
   const et = rig.emoteTime;
 
-  const hipSwing = 0.56 * m;
+  const hipSwing = (0.54 + sp * 0.2) * m;
   let lHipX = Math.sin(lp) * hipSwing;
   let rHipX = Math.sin(rp) * hipSwing;
-  let lKneeX = Math.max(0, Math.cos(lp)) * 0.82 * m;
-  let rKneeX = Math.max(0, Math.cos(rp)) * 0.82 * m;
+  let lKneeX = Math.max(0, Math.cos(lp)) * (0.78 + sp * 0.24) * m;
+  let rKneeX = Math.max(0, Math.cos(rp)) * (0.78 + sp * 0.24) * m;
 
-  const armSwing = 0.52 * m;
+  // Crossfade airborne leg tuck when off the ground
+  if (air > 0.01) {
+    const airHipL = verticalVel > 0 ? -0.45 : 0.22;
+    const airHipR = verticalVel > 0 ? 0.28 : -0.25;
+    lHipX = THREE.MathUtils.lerp(lHipX, airHipL, air);
+    rHipX = THREE.MathUtils.lerp(rHipX, airHipR, air);
+    lKneeX = THREE.MathUtils.lerp(lKneeX, 0.72, air);
+    rKneeX = THREE.MathUtils.lerp(rKneeX, 0.55, air);
+  }
+
+  const armSwing = (0.5 + sp * 0.26) * m;
   const idleSway = Math.sin(elapsedTime * 2.1) * 0.04 * (1 - Math.min(1, m));
   let lArmX = -Math.sin(lp) * armSwing + idleSway;
   let lArmZ = -0.07 - 0.04 * m;
-  let lElbowX = -0.18 - Math.max(0, -Math.sin(lp)) * 0.35 * m;
+  let lElbowX = -0.18 - Math.max(0, -Math.sin(lp)) * (0.35 + sp * 0.25) * m;
   let lElbowZ = 0;
 
-  let rArmX = throwPulse > 0 ? -1.65 : -Math.sin(rp) * armSwing - idleSway;
-  let rArmZ = throwPulse > 0 ? 0.14 : 0.07 + 0.04 * m;
-  let rElbowX = throwPulse > 0 ? -0.3 : -0.18 - Math.max(0, -Math.sin(rp)) * 0.35 * m;
+  let rArmX = -Math.sin(rp) * armSwing - idleSway;
+  let rArmZ = 0.07 + 0.04 * m;
+  let rElbowX = -0.18 - Math.max(0, -Math.sin(rp)) * (0.35 + sp * 0.25) * m;
   let rElbowZ = 0;
 
-  const walkBob = 0.055 * Math.abs(Math.sin(lp)) * m;
+  if (ab > 0.01) {
+    rArmX = THREE.MathUtils.lerp(rArmX, -1.65, ab);
+    rArmZ = THREE.MathUtils.lerp(rArmZ, 0.14, ab);
+    rElbowX = THREE.MathUtils.lerp(rElbowX, -0.3, ab);
+  }
+
+  const walkBob = (0.052 + sp * 0.025) * Math.abs(Math.sin(lp)) * m * (1 - air);
   const idleBreath = Math.sin(elapsedTime * 2.6) * 0.022 * (1 - Math.min(1, m));
-  let bodyY = walkBob + idleBreath;
-  let bodyRotY = Math.sin(lp) * 0.075 * m;
-  let bodyRotX = dashing ? 0.24 : 0.07 * m;
-  let bodyRotZ = THREE.MathUtils.clamp(Math.cos(lp) * 0.03 * m + lateralTurn, -0.16, 0.16);
+  let bodyY = walkBob + idleBreath - (1 - sqY) * 0.12;
+  let bodyRotY = Math.sin(lp) * (0.07 + sp * 0.04) * m;
+  let bodyRotX = dashing ? 0.25 : 0.06 * m + sp * 0.12 + ab * 0.08;
+  let bodyRotZ = THREE.MathUtils.clamp(Math.cos(lp) * 0.03 * m + lateralTurn, -0.2, 0.2);
 
-  let headRotY = -bodyRotY * 0.65;
-  let headRotX = dashing ? -0.14 : -0.03 * m;
-  let headRotZ = 0;
+  // Smooth damped head look-at toward target / POI
+  const targetHeadYaw = THREE.MathUtils.clamp(lookAtYaw - bodyRotY * 0.6, -0.58, 0.58);
+  const targetHeadPitch = THREE.MathUtils.clamp(lookAtPitch + (dashing ? -0.14 : -0.03 * m), -0.3, 0.28);
+  rig.headYaw = THREE.MathUtils.damp(rig.headYaw ?? 0, targetHeadYaw, 9.5, safeDt);
+  rig.headPitch = THREE.MathUtils.damp(rig.headPitch ?? 0, targetHeadPitch, 9.5, safeDt);
+  let headRotY = rig.headYaw;
+  let headRotX = rig.headPitch;
+  let headRotZ = -lateralTurn * 0.25;
 
-  let scarfX = 0.34 + 0.38 * m + Math.sin(elapsedTime * 10) * 0.12;
-  let scarfZ = -0.18;
+  // Critically damped spring follow-through for scarf & ribbon
+  const scarfTargetX =
+    THREE.MathUtils.clamp(
+      0.3 + 0.42 * m + sp * 0.24 + fwdAccel * 0.00028 + Math.sin(elapsedTime * (7 + m * 6)) * (0.08 + m * 0.06),
+      0.08,
+      1.35
+    );
+  const scarfTargetZ = THREE.MathUtils.clamp(-0.14 - lateralTurn * 1.65 + Math.cos(elapsedTime * 5.2) * 0.06, -0.7, 0.7);
+  let sAX = rig.scarfAngleX ?? scarfTargetX;
+  let sVX = rig.scarfVelX ?? 0;
+  sVX += (scarfTargetX - sAX) * springStiffness * safeDt;
+  sVX *= Math.exp(-springDamping * safeDt);
+  sAX += sVX * safeDt;
+  rig.scarfAngleX = sAX;
+  rig.scarfVelX = sVX;
+
+  let sAZ = rig.scarfAngleZ ?? scarfTargetZ;
+  let sVZ = rig.scarfVelZ ?? 0;
+  sVZ += (scarfTargetZ - sAZ) * (springStiffness * 0.85) * safeDt;
+  sVZ *= Math.exp(-(springDamping * 0.9) * safeDt);
+  sAZ += sVZ * safeDt;
+  rig.scarfAngleZ = sAZ;
+  rig.scarfVelZ = sVZ;
+
+  let scarfX = sAX;
+  let scarfZ = sAZ;
+
+  const ribbonTargetX = THREE.MathUtils.clamp(0.24 + m * 0.48 + sp * 0.22 + fwdAccel * 0.00024, 0.08, 1.28);
+  let rAX = rig.ribbonAngleX ?? ribbonTargetX;
+  let rVX = rig.ribbonVelX ?? 0;
+  rVX += (ribbonTargetX - rAX) * 76 * safeDt;
+  rVX *= Math.exp(-10 * safeDt);
+  rAX += rVX * safeDt;
+  rig.ribbonAngleX = rAX;
+  rig.ribbonVelX = rVX;
 
   if (eb > 0.005) {
     if (emote === 'wave') {
@@ -1266,8 +1409,9 @@ export function animateYetiWalk(
   rig.rightHipGroup.rotation.x = rHipX;
   rig.leftKneeGroup.rotation.x = lKneeX;
   rig.rightKneeGroup.rotation.x = rKneeX;
-  rig.leftFootGroup.rotation.x = -lHipX * 0.35 - lKneeX * 0.45;
-  rig.rightFootGroup.rotation.x = -rHipX * 0.35 - rKneeX * 0.45;
+  // Counter-rotate feet to stay level on ground and align with terrain slopes
+  rig.leftFootGroup.rotation.x = -lHipX * 0.38 - lKneeX * 0.45 + slopeTilt;
+  rig.rightFootGroup.rotation.x = -rHipX * 0.38 - rKneeX * 0.45 + slopeTilt;
 
   rig.leftArmGroup.rotation.x = lArmX;
   rig.leftArmGroup.rotation.z = lArmZ;
@@ -1279,6 +1423,8 @@ export function animateYetiWalk(
   rig.rightElbowGroup.rotation.x = rElbowX;
   rig.rightElbowGroup.rotation.z = rElbowZ;
 
+  const invSqXZ = 1 / Math.sqrt(Math.max(0.75, sqY));
+  rig.bodyPivot.scale.set(invSqXZ, sqY, invSqXZ);
   rig.bodyPivot.position.y = bodyY;
   rig.bodyPivot.rotation.y = bodyRotY;
   rig.bodyPivot.rotation.x = bodyRotX;
@@ -1297,8 +1443,8 @@ export function animateYetiWalk(
     rig.tailGroup.rotation.x = Math.cos(elapsedTime * 3.5) * 0.08 - m * 0.14;
   }
   if (rig.ribbonGroup) {
-    rig.ribbonGroup.rotation.x = 0.25 + m * 0.45 + Math.sin(elapsedTime * 11) * 0.14;
-    rig.ribbonGroup.rotation.z = Math.cos(elapsedTime * 7) * 0.16;
+    rig.ribbonGroup.rotation.x = rAX + Math.sin(elapsedTime * (9 + m * 4)) * 0.11;
+    rig.ribbonGroup.rotation.z = Math.cos(elapsedTime * 6.5) * 0.14 - lateralTurn * 1.1;
   }
   const customAnim = rig.root.userData?.animateCustom;
   if (typeof customAnim === 'function') {

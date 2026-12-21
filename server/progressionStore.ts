@@ -66,7 +66,7 @@ function seedInitialLeaderboards(): LevelLeaderboardEntry[] {
       walletAddress: '0x7a1b...f091',
       playerName: 'MysticetiKai',
       selectedYeti: 'lofi_yeti',
-      game: 'survival3d',
+      game: 'frostwell3d',
       level: '1',
       stars: 3,
       score: 1840,
@@ -102,7 +102,7 @@ function seedInitialLeaderboards(): LevelLeaderboardEntry[] {
       walletAddress: '0x7a1b...f091',
       playerName: 'MysticetiKai',
       selectedYeti: 'neon_yeti',
-      game: 'survival3d',
+      game: 'frostwell3d',
       level: 'daily',
       stars: 2,
       score: 3120,
@@ -156,8 +156,9 @@ function normalizePlayerDoc(wallet: string, raw?: Partial<PlayerProgressDoc>): P
   const base = createDefaultPlayerProgress(wallet);
   if (!raw) return base;
   const progress = { ...base.progress };
+  const rawProgress = (raw.progress || {}) as Record<string, GameProgress | undefined>;
   for (const key of PROGRESSION_GAME_KEYS) {
-    const src = raw.progress?.[key];
+    const src = rawProgress[key] || (key === 'frostwell3d' ? rawProgress['survival3d'] : undefined);
     progress[key] = src
       ? {
           highestLevel: Math.max(1, Math.min(10, Math.floor(Number(src.highestLevel) || 1))),
@@ -754,9 +755,37 @@ export function registerProgressionRoutes(app: express.Express): void {
     return res.json({ player, unlocked: cfg.id });
   });
 
+  // 6c. POST /progress/frostwell — authenticated Frostwell Quest checkpoint save
+  app.post('/progress/frostwell', requireWalletAuth, (req: AuthedRequest, res) => {
+    const addr = req.walletAddress!;
+    const body = (req.body || {}) as {
+      frostwellQuest?: Record<string, unknown>;
+      coinsDelta?: number;
+    };
+    const fq = body.frostwellQuest;
+    if (!fq || typeof fq !== 'object') {
+      return res.status(400).json({ error: 'Invalid frostwellQuest payload.' });
+    }
+    const player = getOrCreatePlayer(addr);
+    const clampedDelta = Math.max(0, Math.min(500, Math.round(Number(body.coinsDelta) || 0)));
+    player.coins = Math.max(0, player.coins + clampedDelta);
+    player.frostwellQuest = {
+      ...(fq as unknown as NonNullable<PlayerProgressDoc['frostwellQuest']>),
+      hp: Math.max(1, Math.min(100, Number(fq.hp) || 100)),
+      stamina: Math.max(0, Math.min(100, Number(fq.stamina) || 100)),
+      dayTime: Math.max(0, Math.min(1, Number(fq.dayTime) || 0.36)),
+      updatedAt: new Date().toISOString(),
+    };
+    player.lastLogin = new Date().toISOString();
+    playersDb.players[addr] = player;
+    savePlayersDb(playersDb);
+    return res.json({ player });
+  });
+
   // 7. GET /leaderboard?game=&level=&date= — public per-game / per-level leaderboard
   app.get('/leaderboard', (req, res) => {
-    const gameParam = typeof req.query.game === 'string' ? req.query.game : '';
+    const rawGameParam = typeof req.query.game === 'string' ? req.query.game : '';
+    const gameParam = rawGameParam === 'survival3d' ? 'frostwell3d' : rawGameParam;
     const levelParam = typeof req.query.level === 'string' ? req.query.level : '';
     const dateParam = typeof req.query.date === 'string' ? req.query.date : getTodayUtcDateString();
 
