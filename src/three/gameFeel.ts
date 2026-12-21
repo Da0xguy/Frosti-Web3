@@ -168,7 +168,20 @@ export const GAME_FEEL = {
     facingRate: 10,
   },
   characterMotion: {
+    // Shared locomotion & feel config (Frostwell Quest, 3D & 2D arenas)
+    walkSpeed: 7.4,
+    sprintMultiplier: 1.3,
+    acceleration: 9.5,
+    deceleration: 10.5,
+    iceAcceleration: 4.2,
+    iceDeceleration: 3.1,
+    turnSpeed: 10.5,
     crossfadeSeconds: 0.19,
+    blendSeconds: 0.19,
+    speedAnimScale: 22,
+    strideLengthWorld: 3.55, // world meters per full left+right gait cycle (stops foot sliding)
+    walkToRunSpeed: 4.8,
+    runToSprintSpeed: 8.6,
     strideLength3D: 118, // logical units per full gait cycle (prevents foot sliding)
     strideLength2D: 145, // px per full gait cycle in 2D side-scrollers
     leanScale: 0.14,
@@ -188,6 +201,11 @@ export const GAME_FEEL = {
     skidMinSpeedRatio: 0.42,
     apexVyThreshold: 115,
     airControlMult: 0.64,
+    cameraFollowStiffness: 7.0,
+    cameraLookStiffness: 6.2,
+    cameraHeightStiffness: 5.5,
+    cameraDeadZoneWorld: 0.28,
+    cameraLookAheadSeconds: 0.24,
     cameraDeadZone3D: 0.42,
     cameraLookAhead3D: 1.9,
     cameraDeadZone2D: 26,

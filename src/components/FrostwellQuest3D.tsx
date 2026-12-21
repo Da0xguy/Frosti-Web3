@@ -47,6 +47,7 @@ import {
 } from '../data/frostwellData';
 import { buildFrostwellWorld, isPointOverStream, sampleFrostwellHeight } from '../three/frostwellWorld';
 import { animateYetiWalk, buildYetiRig, type YetiRigParts } from '../three/yetiBuilder';
+import { GAME_FEEL } from '../three/gameFeel';
 import { getCharacterMotionProfile, getCharacterStatMultipliers, getRosterCharacter } from '../data/characterRoster';
 import { soundEngine } from '../lib/sound';
 import { npcDebugStore } from '../lib/npcManager';
@@ -168,6 +169,64 @@ function NpcPortraitSvg({ npc }: { npc: FrostwellNpcDef }) {
   );
 }
 
+function sanitizeFrostwellSave(raw?: Partial<FrostwellSaveState> | null): FrostwellSaveState {
+  const base = createDefaultFrostwellSave();
+  if (!raw || typeof raw !== 'object') return base;
+  const mergedQuests: FrostwellSaveState['quests'] = { ...base.quests };
+  if (raw.quests && typeof raw.quests === 'object') {
+    for (const [qid, entry] of Object.entries(raw.quests)) {
+      if (!entry || typeof entry !== 'object') continue;
+      mergedQuests[qid] = {
+        status:
+          entry.status === 'locked' ||
+          entry.status === 'available' ||
+          entry.status === 'active' ||
+          entry.status === 'ready' ||
+          entry.status === 'completed'
+            ? entry.status
+            : mergedQuests[qid]?.status || 'locked',
+        stepIndex: typeof entry.stepIndex === 'number' && Number.isFinite(entry.stepIndex) ? entry.stepIndex : 0,
+        counts: entry.counts && typeof entry.counts === 'object' ? { ...entry.counts } : {},
+        ...(entry.completedAt ? { completedAt: entry.completedAt } : {}),
+      };
+    }
+  }
+  const safeNum = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+  const safeStrArr = (v: unknown, fallback: string[]) =>
+    Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [...fallback];
+  return {
+    ...base,
+    ...raw,
+    version: 1,
+    spawnX: safeNum(raw.spawnX, base.spawnX),
+    spawnZ: safeNum(raw.spawnZ, base.spawnZ),
+    dayTime: ((safeNum(raw.dayTime, base.dayTime) % 1) + 1) % 1,
+    weather: raw.weather === 'clear' || raw.weather === 'snowfall' || raw.weather === 'blizzard' ? raw.weather : base.weather,
+    hp: Math.max(1, Math.min(100, safeNum(raw.hp, base.hp))),
+    stamina: Math.max(0, Math.min(100, safeNum(raw.stamina, base.stamina))),
+    coinsEarned: safeNum(raw.coinsEarned, 0),
+    discoveredAreas: safeStrArr(raw.discoveredAreas, base.discoveredAreas),
+    inventory: raw.inventory && typeof raw.inventory === 'object' ? { ...base.inventory, ...raw.inventory } : { ...base.inventory },
+    hotbar: safeStrArr(raw.hotbar, base.hotbar),
+    quests: mergedQuests,
+    npcMemory: raw.npcMemory && typeof raw.npcMemory === 'object' ? structuredClone(raw.npcMemory) : {},
+    litCampfires: safeStrArr(raw.litCampfires, base.litCampfires),
+    litBraziers: safeStrArr(raw.litBraziers, base.litBraziers),
+    openedChests: safeStrArr(raw.openedChests, base.openedChests),
+    brokenIceWalls: safeStrArr(raw.brokenIceWalls, base.brokenIceWalls),
+    solvedPuzzles: safeStrArr(raw.solvedPuzzles, base.solvedPuzzles),
+    collectedWorldItems: safeStrArr(raw.collectedWorldItems, base.collectedWorldItems),
+    defeatedBosses: safeStrArr(raw.defeatedBosses, base.defeatedBosses),
+    badges: safeStrArr(raw.badges, base.badges),
+    bridgeRepaired: Boolean(raw.bridgeRepaired),
+    caveGateOpen: Boolean(raw.caveGateOpen),
+    beaconLit: Boolean(raw.beaconLit),
+    torchLit: Boolean(raw.torchLit),
+    cubRescued: Boolean(raw.cubRescued),
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : base.updatedAt,
+  };
+}
+
 export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
   yeti,
   playerName,
@@ -191,9 +250,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
   const rosterCfg = useMemo(() => getRosterCharacter(activeCharId), [activeCharId]);
 
   // Persistent adventure state mirrored in ref for zero-allocation loop access
-  const saveRef = useRef<FrostwellSaveState>(
-    progressDoc.frostwellQuest ? structuredClone(progressDoc.frostwellQuest) : createDefaultFrostwellSave()
-  );
+  const saveRef = useRef<FrostwellSaveState>(sanitizeFrostwellSave(progressDoc.frostwellQuest));
   const [saveUiVersion, setSaveUiVersion] = useState(0);
   const bumpSaveUi = useCallback(() => setSaveUiVersion((v) => v + 1), []);
 
@@ -208,6 +265,30 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
   const [toast, setToast] = useState<{ title: string; detail?: string; tone: 'gold' | 'cyan' | 'green' | 'rose' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
+  // Sync debug overlay open state with shared npcDebugStore
+  useEffect(() => {
+    npcDebugStore.setOpen(showDebug);
+  }, [showDebug]);
+
+  // Global error & unhandledrejection capture for debug overlay
+  useEffect(() => {
+    const onErr = (e: ErrorEvent) => {
+      const msg = e.message || e.error?.message || 'Unknown error';
+      debugDiagRef.current.lastError = `${msg}${e.lineno ? ` (:${e.lineno})` : ''}`;
+    };
+    const onRej = (e: PromiseRejectionEvent) => {
+      const reason = e.reason;
+      debugDiagRef.current.lastError =
+        reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : 'Unhandled promise rejection';
+    };
+    window.addEventListener('error', onErr);
+    window.addEventListener('unhandledrejection', onRej);
+    return () => {
+      window.removeEventListener('error', onErr);
+      window.removeEventListener('unhandledrejection', onRej);
+    };
+  }, []);
+
   const pushToast = useCallback(
     (title: string, detail?: string, tone: 'gold' | 'cyan' | 'green' | 'rose' = 'cyan') => {
       setToast({ title, detail, tone });
@@ -220,6 +301,15 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
   // Branching Dialogue state + typewriter reveal
   const [activeDialogue, setActiveDialogue] = useState<FrostwellDialogueNode | null>(null);
   const [typedLen, setTypedLen] = useState(0);
+  const closeDialogue = useCallback(() => {
+    activeDialogueRef.current = null;
+    actionTriggerRef.current = null;
+    setActiveDialogue(null);
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    containerRef.current?.focus();
+  }, []);
   const dialogueText = useMemo(() => {
     if (!activeDialogue) return '';
     if (activeDialogue.memoryText && activeDialogue.speakerNpcId) {
@@ -288,7 +378,13 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
   qualityRef.current = quality;
   const trialTimerRef = useRef<number | null>(null);
   const trialCairnsHitRef = useRef<Set<string>>(new Set());
-  const pipFollowingRef = useRef<boolean>(false);
+  const pipFollowingRef = useRef<boolean>(
+    Boolean(
+      !saveRef.current.cubRescued &&
+        (saveRef.current.npcMemory.pip_cub?.includes('pip_following') ||
+          (saveRef.current.quests.mq_04_lost_cub?.counts?.find_pip || 0) >= 1)
+    )
+  );
   const decoyRef = useRef<{ x: number; z: number; expires: number } | null>(null);
   const wardUntilRef = useRef(0);
   const activePromptRef = useRef<PromptState | null>(null);
@@ -298,6 +394,36 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
   saveCbRef.current = onSaveFrostwell;
   const pushToastRef = useRef(pushToast);
   pushToastRef.current = pushToast;
+
+  // CRITICAL: Mirror all UI/overlay flags in refs so the RAF loop NEVER reads stale closures
+  const showIntroRef = useRef(showIntro);
+  showIntroRef.current = showIntro;
+  const activeDialogueRef = useRef<FrostwellDialogueNode | null>(activeDialogue);
+  activeDialogueRef.current = activeDialogue;
+  const uiModalOpenRef = useRef(false);
+  uiModalOpenRef.current = Boolean(showQuestLog || showInventory || showRestMenu);
+  const livePlayerPosRef = useRef<{ x: number; z: number; yaw: number }>({
+    x: saveRef.current.spawnX,
+    z: saveRef.current.spawnZ,
+    yaw: 0,
+  });
+  const debugDiagRef = useRef({
+    frameCount: 0,
+    lastTickMs: 0,
+    nanFixes: 0,
+    lastInputX: 0,
+    lastInputZ: 0,
+    heldKeys: '' as string,
+    vx: 0,
+    vz: 0,
+    speed: 0,
+    animState: 'idle' as string,
+    slopeTilt: 0,
+    onThinIce: false,
+    blockedReason: 'intro',
+    questDebug: 'mq_01_elder (available) 0/1',
+    lastError: '',
+  });
 
   useEffect(() => {
     onPlayingStateChange?.(!showIntro);
@@ -312,17 +438,69 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     [bumpSaveUi]
   );
 
+  // Sync collection-based quest progress against current inventory/world state so early pickups never soft-lock
+  const reconcileQuestCounts = useCallback((questId: string) => {
+    const sv = saveRef.current;
+    const qDef = getFrostwellQuestDef(questId);
+    const qEntry = sv.quests[questId];
+    if (!qDef || !qEntry || qEntry.status === 'completed') return;
+    if (questId === 'mq_01_elder' && sv.litCampfires.includes('cf_village_hearth')) {
+      qEntry.counts.light_hearth = 1;
+    }
+    if (questId === 'mq_02_firewood') {
+      qEntry.counts.firewood = Math.min(5, Math.max(qEntry.counts.firewood || 0, sv.inventory.firewood || 0));
+    }
+    if (questId === 'mq_03_bridge') {
+      if ((sv.inventory.repair_kit || 0) > 0 || sv.bridgeRepaired) qEntry.counts.repair_kit = 1;
+      if (sv.bridgeRepaired) qEntry.counts.fix_bridge = 1;
+    }
+    if (questId === 'mq_04_lost_cub' && sv.cubRescued) {
+      qEntry.counts.find_pip = 1;
+      qEntry.counts.return_pip = 1;
+    }
+    if (questId === 'mq_05_thin_ice') {
+      if (sv.discoveredAreas.includes('frozen_lake')) qEntry.counts.reach_lake = 1;
+      if (sv.discoveredAreas.includes('ice_cave')) qEntry.counts.reach_cave = 1;
+    }
+    if (questId === 'mq_06_ice_cave') {
+      qEntry.counts.braziers = Math.min(3, Math.max(qEntry.counts.braziers || 0, sv.litBraziers.length));
+      if (sv.solvedPuzzles.includes('cave_plate')) qEntry.counts.plate = 1;
+    }
+    if (questId === 'mq_07_guardian' && sv.defeatedBosses.includes('boss_frost_guardian')) {
+      qEntry.counts.defeat_boss = 1;
+    }
+    if (questId === 'mq_08_beacon' && sv.beaconLit) {
+      qEntry.counts.light_beacon = 1;
+    }
+    if (questId === 'sq_04_relic' && (sv.inventory.ancient_lantern || 0) > 0) {
+      qEntry.counts.lantern = 1;
+    }
+    if (questId === 'sq_05_herbs') {
+      qEntry.counts.frostbloom = Math.min(3, Math.max(qEntry.counts.frostbloom || 0, sv.inventory.frostbloom || 0));
+    }
+    if (qEntry.status !== 'locked') {
+      const allDone = qDef.objectives.every((o) => (qEntry.counts[o.key] || 0) >= o.target);
+      if (allDone) qEntry.status = 'ready';
+    }
+  }, []);
+
   // Quest progression helpers
   const completeObjectiveStep = useCallback(
     (questId: string, objKey: string, inc = 1) => {
       const sv = saveRef.current;
       const qDef = getFrostwellQuestDef(questId);
       const qEntry = sv.quests[questId];
-      if (!qDef || !qEntry || (qEntry.status !== 'active' && qEntry.status !== 'available')) return;
-      if (qEntry.status === 'available') qEntry.status = 'active';
+      if (!qDef || !qEntry || qEntry.status === 'completed') return;
       const obj = qDef.objectives.find((o) => o.key === objKey);
       if (!obj) return;
       qEntry.counts[objKey] = Math.min(obj.target, (qEntry.counts[objKey] || 0) + inc);
+      if (qEntry.status === 'locked') {
+        // Record progress silently so player never soft-locks if done early
+        persistSave(0);
+        return;
+      }
+      if (qEntry.status === 'available') qEntry.status = 'active';
+      reconcileQuestCounts(questId);
       const allDone = qDef.objectives.every((o) => (qEntry.counts[o.key] || 0) >= o.target);
       if (allDone) {
         qEntry.status = 'ready';
@@ -333,7 +511,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       }
       persistSave(0);
     },
-    [persistSave, pushToast]
+    [persistSave, pushToast, reconcileQuestCounts]
   );
 
   const turnInQuest = useCallback(
@@ -354,12 +532,15 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       }
       sv.coinsEarned += qDef.rewards.coins;
 
-      // Unlock dependent quests
+      // Unlock dependent quests and reconcile any early progress
       for (const nextDef of ALL_FROSTWELL_QUESTS) {
         const nextEntry = sv.quests[nextDef.id];
         if (nextEntry?.status === 'locked') {
           const prereqsMet = nextDef.prerequisites.every((pid) => sv.quests[pid]?.status === 'completed');
-          if (prereqsMet) nextEntry.status = 'available';
+          if (prereqsMet) {
+            nextEntry.status = 'available';
+            reconcileQuestCounts(nextDef.id);
+          }
         }
       }
 
@@ -367,7 +548,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       pushToast(`Quest Completed: ${qDef.title}`, `+${qDef.rewards.coins} coins`, 'gold');
       persistSave(qDef.rewards.coins);
     },
-    [persistSave, pushToast]
+    [persistSave, pushToast, reconcileQuestCounts]
   );
 
   const useInventoryItem = useCallback(
@@ -448,26 +629,69 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         const qe = sv.quests[choice.acceptQuestId];
         if (qe && qe.status !== 'completed') {
           qe.status = 'active';
+          reconcileQuestCounts(choice.acceptQuestId);
           pushToast(`New Quest: ${getFrostwellQuestDef(choice.acceptQuestId)?.title}`, undefined, 'cyan');
           soundEngine.playPickup('power');
         }
       }
       if (choice.nextNodeId && FROSTWELL_DIALOGUES[choice.nextNodeId]) {
-        setActiveDialogue(FROSTWELL_DIALOGUES[choice.nextNodeId]);
+        const nextNode = FROSTWELL_DIALOGUES[choice.nextNodeId];
+        activeDialogueRef.current = nextNode;
+        setActiveDialogue(nextNode);
         persistSave(0);
       } else {
-        setActiveDialogue(null);
+        closeDialogue();
         persistSave(0);
       }
     },
-    [activeDialogue, persistSave, pushToast, turnInQuest]
+    [activeDialogue, closeDialogue, persistSave, pushToast, reconcileQuestCounts, turnInQuest]
   );
 
-  // Determine which dialogue node an NPC should open right now
+  // Determine which dialogue node an NPC should open right now (covers ALL quest turn-ins!)
   const openNpcDialogue = useCallback((npcId: string) => {
     const sv = saveRef.current;
+    // Reconcile any early progress before checking dialogue branches
+    for (const q of ALL_FROSTWELL_QUESTS) {
+      if (q.turnInNpcId === npcId || q.giverNpcId === npcId) reconcileQuestCounts(q.id);
+    }
     if (npcId === 'elder_oren') {
       if (sv.quests.mq_08_beacon?.status === 'ready') return setActiveDialogue(FROSTWELL_DIALOGUES.elder_beacon_done);
+      if (sv.quests.mq_07_guardian?.status === 'ready') {
+        return setActiveDialogue({
+          id: 'elder_turnin_7',
+          speaker: 'Elder Oren',
+          speakerNpcId: 'elder_oren',
+          text: 'You bested the Frost Guardian itself! Take the Beacon Flint up to the Watchtower Summit and ignite the great Signal Beacon.',
+          choices: [{ label: 'Claim reward & light the beacon!', turnInQuestId: 'mq_07_guardian', acceptQuestId: 'mq_08_beacon', tone: 'bold' }],
+        });
+      }
+      if (sv.quests.mq_06_ice_cave?.status === 'ready') {
+        return setActiveDialogue({
+          id: 'elder_turnin_6',
+          speaker: 'Elder Oren',
+          speakerNpcId: 'elder_oren',
+          text: 'Crystal Hollow yields its secret! Now ascend Howling Pass to the Ruined Watchtower—the Frost Guardian blocks the summit Beacon.',
+          choices: [{ label: 'Claim reward & face the Guardian!', turnInQuestId: 'mq_06_ice_cave', acceptQuestId: 'mq_07_guardian', tone: 'bold' }],
+        });
+      }
+      if (sv.quests.mq_05_thin_ice?.status === 'ready') {
+        return setActiveDialogue({
+          id: 'elder_turnin_5',
+          speaker: 'Elder Oren',
+          speakerNpcId: 'elder_oren',
+          text: 'You crossed Mirror Lake and reached Crystal Hollow! Light the 3 ancient braziers in order (Cyan → Gold → Violet) and push the crate onto the plate.',
+          choices: [{ label: 'Claim reward & delve the Hollow!', turnInQuestId: 'mq_05_thin_ice', acceptQuestId: 'mq_06_ice_cave', tone: 'kind' }],
+        });
+      }
+      if (sv.quests.sq_04_relic?.status === 'ready') {
+        return setActiveDialogue({
+          id: 'elder_relic_done',
+          speaker: 'Elder Oren',
+          speakerNpcId: 'elder_oren',
+          text: 'By the aurora—the lost Buried Lantern from beneath the waterfall! Thank you for returning Frostwell’s heirloom.',
+          choices: [{ label: 'Glad to restore it!', turnInQuestId: 'sq_04_relic', tone: 'kind' }],
+        });
+      }
       if (sv.quests.mq_01_elder?.status === 'ready') return setActiveDialogue(FROSTWELL_DIALOGUES.elder_turnin_1);
       if (sv.quests.mq_01_elder?.status === 'available') return setActiveDialogue(FROSTWELL_DIALOGUES.elder_intro);
       if (sv.quests.sq_03_message?.status === 'available') return setActiveDialogue(FROSTWELL_DIALOGUES.elder_dispatch);
@@ -496,8 +720,15 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     }
     if (npcId === 'wright_borin') {
       if (sv.quests.mq_03_bridge?.status === 'ready') return setActiveDialogue(FROSTWELL_DIALOGUES.borin_turnin);
-      if (sv.quests.mq_03_bridge?.status === 'available' || sv.quests.mq_03_bridge?.status === 'locked') {
-        return setActiveDialogue(FROSTWELL_DIALOGUES.borin_bridge);
+      if (sv.quests.mq_03_bridge?.status === 'available') return setActiveDialogue(FROSTWELL_DIALOGUES.borin_bridge);
+      if (sv.quests.mq_03_bridge?.status === 'locked') {
+        return setActiveDialogue({
+          id: 'borin_wait',
+          speaker: 'Borin',
+          speakerNpcId: 'wright_borin',
+          text: 'Speak with Elder Oren and light the Village Hearth first—then come see me about fixing my east bridge.',
+          choices: [{ label: 'Will do, Borin.', tone: 'kind' }],
+        });
       }
       return setActiveDialogue({
         id: 'borin_chat',
@@ -511,14 +742,24 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     }
     if (npcId === 'fisher_taro') {
       if (sv.quests.sq_01_fish?.status === 'ready') return setActiveDialogue(FROSTWELL_DIALOGUES.taro_fish_done);
-      if (sv.quests.sq_01_fish?.status === 'available' || sv.quests.sq_01_fish?.status === 'locked') {
-        return setActiveDialogue(FROSTWELL_DIALOGUES.taro_fish_start);
+      if (sv.quests.sq_01_fish?.status === 'available') return setActiveDialogue(FROSTWELL_DIALOGUES.taro_fish_start);
+      if (sv.quests.sq_01_fish?.status === 'active') {
+        const caught = sv.quests.sq_01_fish.counts.fish || 0;
+        return setActiveDialogue({
+          id: 'taro_active',
+          speaker: 'Taro',
+          speakerNpcId: 'fisher_taro',
+          text: `Cast your line at the fishing hole just east of here! (${caught}/2 Frost Char caught so far.)`,
+          choices: [{ label: 'On my way!', tone: 'kind' }],
+        });
       }
       return setActiveDialogue({
         id: 'taro_chat',
         speaker: 'Taro',
         speakerNpcId: 'fisher_taro',
-        text: 'Try looking behind the village waterfall spray for an heirloom lantern!',
+        text: sv.bridgeRepaired
+          ? 'Try looking behind the village waterfall spray for an heirloom lantern!'
+          : 'Once the east bridge is fixed, come cast a line with me over on Mirror Lake!',
         choices: [{ label: 'Will do!', tone: 'curious' }],
       });
     }
@@ -545,7 +786,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       });
     }
     if (npcId === 'scout_bram') {
-      if (sv.quests.sq_03_message?.status === 'active') {
+      if (sv.quests.sq_03_message?.status === 'active' || sv.quests.sq_03_message?.status === 'ready') {
         completeObjectiveStep('sq_03_message', 'deliver', 1);
         return setActiveDialogue(FROSTWELL_DIALOGUES.bram_dispatch);
       }
@@ -559,29 +800,67 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         choices: [{ label: 'Thanks, Bram.', tone: 'bold' }],
       });
     }
-    if (npcId === 'pip_cub' && !sv.cubRescued) {
-      completeObjectiveStep('mq_04_lost_cub', 'find_pip', 1);
-      return setActiveDialogue(FROSTWELL_DIALOGUES.pip_found);
+    if (npcId === 'pip_cub') {
+      if (!sv.cubRescued) {
+        completeObjectiveStep('mq_04_lost_cub', 'find_pip', 1);
+        pipFollowingRef.current = true;
+        return setActiveDialogue(FROSTWELL_DIALOGUES.pip_found);
+      }
+      return setActiveDialogue({
+        id: 'pip_safe',
+        speaker: 'Pip',
+        speakerNpcId: 'pip_cub',
+        text: 'I’m staying right beside Mama Kora where it’s warm! Thank you for rescuing me!',
+        choices: [{ label: 'Stay safe, Pip!', tone: 'kind' }],
+      });
     }
-  }, [completeObjectiveStep]);
+  }, [completeObjectiveStep, reconcileQuestCounts]);
 
-  // Keyboard shortcuts & click-to-move setup
+  // Keep latest callbacks in refs so the Three.js loop never invokes stale closures
+  const openNpcDialogueRef = useRef(openNpcDialogue);
+  openNpcDialogueRef.current = openNpcDialogue;
+  const completeObjectiveStepRef = useRef(completeObjectiveStep);
+  completeObjectiveStepRef.current = completeObjectiveStep;
+  const turnInQuestRef = useRef(turnInQuest);
+  turnInQuestRef.current = turnInQuest;
+  const persistSaveRef = useRef(persistSave);
+  persistSaveRef.current = persistSave;
+  const useInventoryItemRef = useRef(useInventoryItem);
+  useInventoryItemRef.current = useInventoryItem;
+
+  // Keyboard shortcuts & blur/focus safety
   useEffect(() => {
+    const clearInputs = () => {
+      keysRef.current = {};
+      joystickRef.current = { dx: 0, dz: 0 };
+      touchPadOriginRef.current = null;
+    };
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)) {
+        return;
+      }
       const k = e.key.toLowerCase();
       keysRef.current[k] = true;
       if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
+      if (showIntroRef.current) {
+        if (k === 'enter' || k === ' ' || k === 'escape') {
+          showIntroRef.current = false;
+          setShowIntro(false);
+        }
+        return;
+      }
       if (k === 'e') actionTriggerRef.current = 'interact';
       else if (k === 'j') actionTriggerRef.current = 'attack';
       else if (k === ' ') actionTriggerRef.current = 'ability';
       else if (k === 't') actionTriggerRef.current = 'torch';
       else if (k === 'q') setShowQuestLog((v) => !v);
       else if (k === 'i' || k === 'b') setShowInventory((v) => !v);
-      else if (k === '1') useInventoryItem('torch');
-      else if (k === '2') useInventoryItem('broth');
-      else if (k === '3') useInventoryItem('berries');
+      else if (k === '1') useInventoryItemRef.current('torch');
+      else if (k === '2') useInventoryItemRef.current('broth');
+      else if (k === '3') useInventoryItemRef.current('berries');
       else if (k === 'escape') {
-        setActiveDialogue(null);
+        closeDialogue();
         setShowQuestLog(false);
         setShowInventory(false);
         setShowRestMenu(null);
@@ -590,13 +869,24 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     const onKeyUp = (e: KeyboardEvent) => {
       keysRef.current[e.key.toLowerCase()] = false;
     };
-    window.addEventListener('keydown', onKeyDown);
+    const onVisibility = () => {
+      if (document.hidden) clearInputs();
+    };
+    window.addEventListener('keydown', onKeyDown, { passive: false });
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', clearInputs);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', clearInputs);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, [useInventoryItem]);
+  }, [closeDialogue]);
+
+  const yetiHat = yeti?.equipped.hat || 'hat_none';
+  const yetiScarf = yeti?.equipped.scarf || 'scarf_none';
+  const yetiOutfit = yeti?.equipped.outfit || 'outfit_hoodie';
 
   // ---- Main Three.js World Loop ----
   useEffect(() => {
@@ -622,11 +912,20 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     const world = buildFrostwellWorld(qualityRef.current);
     scene.add(world.root);
 
-    // Sync initial saved visual toggles
+    // Sync initial saved visual toggles (full save/load state restoration)
     world.bridgeBrokenGroup.visible = !saveRef.current.bridgeRepaired;
     world.bridgeRepairedGroup.visible = saveRef.current.bridgeRepaired;
     world.caveGateMesh.visible = !saveRef.current.caveGateOpen;
     world.iceWallMesh.visible = !saveRef.current.brokenIceWalls.includes('ice_wall_cave');
+    world.beaconFlame.visible = saveRef.current.beaconLit;
+    if (saveRef.current.solvedPuzzles.includes('cave_plate')) {
+      world.crateMesh.position.set(56, 0.78, -52);
+    }
+    world.braziers.forEach((br) => {
+      const lit = saveRef.current.litBraziers.includes(br.id);
+      br.flame.visible = lit;
+      br.light.intensity = lit ? 10 : 0;
+    });
     world.campfires.forEach((cf) => {
       const lit = saveRef.current.litCampfires.includes(cf.id);
       cf.flame.visible = lit;
@@ -646,9 +945,9 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       characterId: activeCharId,
       colorwayId: selectedColorway,
       customColors,
-      hatId: yeti?.equipped.hat || 'hat_none',
-      scarfId: yeti?.equipped.scarf || 'scarf_none',
-      outfitId: yeti?.equipped.outfit || 'outfit_hoodie',
+      hatId: yetiHat,
+      scarfId: yetiScarf,
+      outfitId: yetiOutfit,
       isPlayer: true,
       weapon: 'sword',
     });
@@ -679,7 +978,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     slashRing.rotation.x = -Math.PI / 2;
     scene.add(slashRing);
 
-    // Build Village & Outer NPC Rigs
+    // Build Village & Outer NPC Rigs (spawn Pip in village if already rescued!)
     const npcRigs = new Map<string, { rig: YetiRigParts; x: number; z: number; def: FrostwellNpcDef }>();
     for (const def of FROSTWELL_NPCS) {
       const rig = buildYetiRig({
@@ -690,9 +989,11 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         outfitId: 'outfit_hoodie',
         isPlayer: false,
       });
-      rig.root.position.set(def.homeX, sampleFrostwellHeight(def.homeX, def.homeZ), def.homeZ);
+      const sx = def.id === 'pip_cub' && saveRef.current.cubRescued ? -9.5 : def.homeX;
+      const sz = def.id === 'pip_cub' && saveRef.current.cubRescued ? -1.5 : def.homeZ;
+      rig.root.position.set(sx, sampleFrostwellHeight(sx, sz), sz);
       scene.add(rig.root);
-      npcRigs.set(def.id, { rig, x: def.homeX, z: def.homeZ, def });
+      npcRigs.set(def.id, { rig, x: sx, z: sz, def });
     }
 
     // Build Enemy & Boss Meshes
@@ -769,14 +1070,19 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     const hitPoint = new THREE.Vector3();
     const onCanvasClick = (e: MouseEvent) => {
+      if (showIntroRef.current || activeDialogueRef.current || uiModalOpenRef.current) return;
       const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(pointerNdc, camera);
       groundPlane.constant = -sampleFrostwellHeight(px, pz);
       if (raycaster.ray.intersectPlane(groundPlane, hitPoint)) {
-        tapMoveTargetRef.current = { x: hitPoint.x, z: hitPoint.z };
-        moveRing.position.set(hitPoint.x, sampleFrostwellHeight(hitPoint.x, hitPoint.z) + 0.1, hitPoint.z);
+        if (!Number.isFinite(hitPoint.x) || !Number.isFinite(hitPoint.z)) return;
+        const clampedX = THREE.MathUtils.clamp(hitPoint.x, -68, 68);
+        const clampedZ = THREE.MathUtils.clamp(hitPoint.z, -112, 22);
+        tapMoveTargetRef.current = { x: clampedX, z: clampedZ };
+        moveRing.position.set(clampedX, sampleFrostwellHeight(clampedX, clampedZ) + 0.1, clampedZ);
         moveRing.visible = true;
       }
     };
@@ -788,20 +1094,28 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     renderer.domElement.addEventListener('wheel', onWheel, { passive: true });
 
     const onResize = () => {
-      const w = container.clientWidth || 960;
-      const h = container.clientHeight || 540;
+      const w = Math.max(1, container.clientWidth || 960);
+      const h = Math.max(1, container.clientHeight || 540);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
     };
     window.addEventListener('resize', onResize);
+    const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+    resizeObserver?.observe(container);
 
-    // Simulation state
-    let px = saveRef.current.spawnX;
-    let pz = saveRef.current.spawnZ;
+    // Simulation state (preserve position across hero/quality rebuilds)
+    const FIXED_STEP = 1 / 60;
+    let accumulator = 0;
+    let px = Number.isFinite(livePlayerPosRef.current.x) ? livePlayerPosRef.current.x : saveRef.current.spawnX;
+    let pz = Number.isFinite(livePlayerPosRef.current.z) ? livePlayerPosRef.current.z : saveRef.current.spawnZ;
+    let prevPx = px;
+    let prevPz = pz;
     let pvx = 0;
     let pvz = 0;
-    let pYaw = 0;
+    let pYaw = Number.isFinite(livePlayerPosRef.current.yaw) ? livePlayerPosRef.current.yaw : 0;
+    let prevYaw = pYaw;
+    let prevAngVel = 0;
     let abilityCd = 0;
     let dashTimer = 0;
     let attackTimer = 0;
@@ -810,16 +1124,24 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
     let hitInvuln = 0;
     let camLookX = px;
     let camLookZ = pz;
+    let camLookY = sampleFrostwellHeight(px, pz);
     let elapsed = 0;
     let hudTimer = 0;
     let fpsFrames = 0;
     let fpsAcc = 0;
     let curFps = 60;
+    let frameCount = 0;
+    let firstFrameLogged = false;
     let currentArea: FrostwellAreaId = 'village';
     let lastTime = performance.now();
     let rafId = 0;
     let weatherTimer = 42;
     const _projVec = new THREE.Vector3();
+
+    // Pre-position camera so frame 0 renders centered on player (no sweeping from 0,0,0)
+    const initY = sampleFrostwellHeight(px, pz);
+    camera.position.set(px + 0.8, initY + zoomDistRef.current * 0.84, pz + zoomDistRef.current * 0.72);
+    camera.lookAt(px, initY + 1.0, pz);
 
     const getAreaAt = (x: number, z: number) => {
       let best = FROSTWELL_AREAS[0];
@@ -883,13 +1205,15 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
             if (en.kind === 'boss_guardian') {
               saveRef.current.defeatedBosses.push(en.id);
               saveRef.current.inventory.beacon_flint = 1;
-              completeObjectiveStep('mq_07_guardian', 'defeat_boss', 1);
-              saveRef.current.quests.mq_08_beacon.status = 'active';
+              completeObjectiveStepRef.current('mq_07_guardian', 'defeat_boss', 1);
+              if (saveRef.current.quests.mq_08_beacon && saveRef.current.quests.mq_08_beacon.status !== 'completed') {
+                saveRef.current.quests.mq_08_beacon.status = 'active';
+              }
               pushToastRef.current('Frost Guardian Defeated!', 'Beacon Flint acquired—light the Watchtower Beacon!', 'gold');
-              persistSave(85);
+              persistSaveRef.current(85);
             } else {
               pushToastRef.current(`${en.name} Defeated!`, '+20 coins', 'gold');
-              persistSave(20);
+              persistSaveRef.current(20);
             }
           }
         }
@@ -900,7 +1224,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         world.iceWallMesh.visible = false;
         soundEngine.playSlam();
         pushToastRef.current('Ice Wall Shattered!', 'Crystal Hollow vault passage opened.', 'cyan');
-        persistSave(0);
+        persistSaveRef.current(0);
       }
     };
 
@@ -911,8 +1235,8 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       soundEngine.playBoost();
       if (fx === 'flurry_dash' || fx === 'tidal_leap' || fx === 'bubble_float' || fx === 'water_surge') {
         dashTimer = 0.42;
-        pvx = Math.sin(pYaw) * 19;
-        pvz = Math.cos(pYaw) * 19;
+        pvx = Math.sin(pYaw) * 16.5;
+        pvz = Math.cos(pYaw) * 16.5;
         if (fx === 'water_surge') saveRef.current.stamina = Math.min(100, saveRef.current.stamina + 30);
         pushToastRef.current(activeHeroAbility.name, 'Swift burst across thin ice!', 'cyan');
       } else if (fx === 'ice_smash') {
@@ -923,7 +1247,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           saveRef.current.brokenIceWalls.push('ice_wall_cave');
           world.iceWallMesh.visible = false;
           pushToastRef.current('Tusk Smash!', 'Ice wall shattered wide open!', 'gold');
-          persistSave(0);
+          persistSaveRef.current(0);
         }
         for (const en of enemies) {
           if (en.alive && Math.hypot(en.x - px, en.z - pz) < 6.0) {
@@ -955,7 +1279,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       if (!prompt) return;
       const sv = saveRef.current;
       if (prompt.kind === 'npc') {
-        openNpcDialogue(prompt.targetId);
+        openNpcDialogueRef.current(prompt.targetId);
       } else if (prompt.kind === 'campfire') {
         const cf = world.campfires.get(prompt.targetId);
         if (cf) {
@@ -965,14 +1289,14 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
             cf.flame.visible = true;
             cf.light.intensity = 12;
             soundEngine.playPickup('power');
-            if (cf.id === 'cf_village_hearth') completeObjectiveStep('mq_01_elder', 'light_hearth', 1);
+            if (cf.id === 'cf_village_hearth') completeObjectiveStepRef.current('mq_01_elder', 'light_hearth', 1);
           }
           sv.lastCampfireId = cf.id;
           sv.spawnX = cf.x;
           sv.spawnZ = cf.z + 2.6;
           sv.hp = 100;
           sv.stamina = 100;
-          persistSave(0);
+          persistSaveRef.current(0);
           setShowRestMenu(cf.id);
           pushToastRef.current(`Checkpoint Saved · ${cf.name}`, 'Rest to skip to morning & restore warmth.', 'gold');
         }
@@ -985,14 +1309,14 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           if (m) m.visible = false;
           soundEngine.playPickup('gem');
           pushToastRef.current(`Picked up ${wi.label}`, `x${wi.qty}`, 'gold');
-          if (wi.itemId === 'firewood') completeObjectiveStep('mq_02_firewood', 'firewood', wi.qty);
-          if (wi.itemId === 'frostbloom') completeObjectiveStep('sq_05_herbs', 'frostbloom', wi.qty);
+          if (wi.itemId === 'firewood') completeObjectiveStepRef.current('mq_02_firewood', 'firewood', wi.qty);
+          if (wi.itemId === 'frostbloom') completeObjectiveStepRef.current('sq_05_herbs', 'frostbloom', wi.qty);
           if (wi.itemId === 'ancient_lantern') {
-            completeObjectiveStep('sq_04_relic', 'lantern', 1);
+            completeObjectiveStepRef.current('sq_04_relic', 'lantern', 1);
             pushToastRef.current('Secret Discovered!', 'You found the Buried Lantern behind the waterfall!', 'gold');
-            persistSave(50);
+            persistSaveRef.current(50);
           } else {
-            persistSave(0);
+            persistSaveRef.current(0);
           }
         }
       } else if (prompt.kind === 'chest') {
@@ -1008,7 +1332,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           for (const l of ch.loot) sv.inventory[l.itemId] = (sv.inventory[l.itemId] || 0) + l.qty;
           soundEngine.playRoundEnd(true);
           pushToastRef.current(`Opened ${ch.label}`, `+${ch.coins} coins & loot!`, 'gold');
-          persistSave(ch.coins);
+          persistSaveRef.current(ch.coins);
         }
       } else if (prompt.kind === 'bridge') {
         if (!sv.bridgeRepaired) {
@@ -1018,9 +1342,9 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
             world.bridgeBrokenGroup.visible = false;
             world.bridgeRepairedGroup.visible = true;
             soundEngine.playRoundEnd(true);
-            completeObjectiveStep('mq_03_bridge', 'fix_bridge', 1);
+            completeObjectiveStepRef.current('mq_03_bridge', 'fix_bridge', 1);
             pushToastRef.current('East Bridge Repaired!', 'Mirror Lake & Crystal Hollow are now open!', 'gold');
-            persistSave(30);
+            persistSaveRef.current(30);
           } else {
             pushToastRef.current('Need Bridge Repair Kit', 'Craft it at the workbench (2 Timber + 1 Rope).', 'rose');
           }
@@ -1031,8 +1355,8 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         sv.inventory.frost_fish = (sv.inventory.frost_fish || 0) + 1;
         soundEngine.playPickup('drop');
         pushToastRef.current('Caught Frost Char!', '+1 Frost Char added to pack.', 'cyan');
-        completeObjectiveStep('sq_01_fish', 'fish', 1);
-        persistSave(0);
+        completeObjectiveStepRef.current('sq_01_fish', 'fish', 1);
+        persistSaveRef.current(0);
       } else if (prompt.kind === 'brazier') {
         const br = world.braziers.find((b) => b.id === prompt.targetId);
         if (!br || sv.litBraziers.includes(br.id)) return;
@@ -1042,17 +1366,18 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           br.flame.visible = true;
           br.light.intensity = 10;
           soundEngine.playPickup('power');
-          completeObjectiveStep('mq_06_ice_cave', 'braziers', 1);
+          completeObjectiveStepRef.current('mq_06_ice_cave', 'braziers', 1);
           pushToastRef.current(`Brazier ${br.orderIndex + 1} Lit!`, `${sv.litBraziers.length} / 3`, 'gold');
           if (sv.litBraziers.length === 3 && sv.solvedPuzzles.includes('cave_plate')) {
             sv.caveGateOpen = true;
             world.caveGateMesh.visible = false;
             pushToastRef.current('Crystal Vault Opened!', 'Claim your treasure beyond the gate!', 'gold');
           }
-          persistSave(0);
+          persistSaveRef.current(0);
         } else {
           // Wrong sequence resets all braziers
           sv.litBraziers = [];
+          if (sv.quests.mq_06_ice_cave) sv.quests.mq_06_ice_cave.counts.braziers = 0;
           world.braziers.forEach((b) => {
             b.flame.visible = false;
             b.light.intensity = 0;
@@ -1061,7 +1386,6 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           pushToastRef.current('Wrong Order!', 'Try Cyan (West) → Gold (South) → Violet (East).', 'rose');
         }
       } else if (prompt.kind === 'crate') {
-        // Push cave crate toward player facing direction onto pressure plate
         const pushX = Math.sin(pYaw) * 2.1;
         const pushZ = Math.cos(pYaw) * 2.1;
         world.crateMesh.position.x = THREE.MathUtils.clamp(world.crateMesh.position.x + pushX, 42, 60);
@@ -1071,14 +1395,14 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         if (distPlate < 2.2 && !sv.solvedPuzzles.includes('cave_plate')) {
           world.crateMesh.position.set(56, 0.78, -52);
           sv.solvedPuzzles.push('cave_plate');
-          completeObjectiveStep('mq_06_ice_cave', 'plate', 1);
+          completeObjectiveStepRef.current('mq_06_ice_cave', 'plate', 1);
           pushToastRef.current('Pressure Plate Activated!', 'An ancient mechanism rumbles inside the cave.', 'gold');
           if (sv.litBraziers.length === 3) {
             sv.caveGateOpen = true;
             world.caveGateMesh.visible = false;
             pushToastRef.current('Crystal Vault Opened!', undefined, 'gold');
           }
-          persistSave(0);
+          persistSaveRef.current(0);
         }
       } else if (prompt.kind === 'ice_wall') {
         performAttack();
@@ -1091,34 +1415,44 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         sv.weather = 'clear';
         world.beaconFlame.visible = true;
         soundEngine.playRoundEnd(true);
-        completeObjectiveStep('mq_08_beacon', 'light_beacon', 1);
-        turnInQuest('mq_08_beacon');
+        completeObjectiveStepRef.current('mq_08_beacon', 'light_beacon', 1);
+        turnInQuestRef.current('mq_08_beacon');
         pushToastRef.current('THE BEACON SHINES!', 'The eternal blizzard clears over Frostwell!', 'gold');
-        persistSave(250);
+        persistSaveRef.current(250);
       }
     };
 
-    const tick = (nowMs: number) => {
-      rafId = requestAnimationFrame(tick);
-      const rawDt = (nowMs - lastTime) * 0.001;
-      lastTime = nowMs;
-      const dt = Math.min(rawDt, 0.05);
-      elapsed += dt;
-      fpsFrames += 1;
-      fpsAcc += rawDt;
-      if (fpsAcc >= 0.5) {
-        curFps = Math.round(fpsFrames / fpsAcc);
-        fpsFrames = 0;
-        fpsAcc = 0;
-      }
+    const motionCfg = GAME_FEEL.characterMotion;
+    const motionProf = getCharacterMotionProfile(activeCharId);
+    const speedMult = getCharacterStatMultipliers(activeCharId).speedMult;
+    const baseMoveSpeed = motionCfg.walkSpeed * speedMult;
 
-      const aiStartMs = performance.now();
+    const npcVelMap = new Map<string, number>();
+
+    const stepSimulation = (stepDt: number) => {
+      prevPx = px;
+      prevPz = pz;
+      prevYaw = pYaw;
+      elapsed += stepDt;
+
+      // Read LIVE refs (never stale React closures!)
+      const introOpen = showIntroRef.current;
+      const dialogueOpen = Boolean(activeDialogueRef.current);
+      const modalOpen = uiModalOpenRef.current;
+      const inputBlocked = introOpen || dialogueOpen || modalOpen;
+      debugDiagRef.current.blockedReason = introOpen
+        ? 'intro'
+        : dialogueOpen
+        ? 'dialogue'
+        : modalOpen
+        ? 'menu'
+        : 'none';
 
       // Advance Day/Night gently (~4 min full cycle) & weather shift
-      if (!activeDialogue && !showIntro) {
-        saveRef.current.dayTime = (saveRef.current.dayTime + dt * 0.0042) % 1;
+      if (!introOpen && !dialogueOpen) {
+        saveRef.current.dayTime = (saveRef.current.dayTime + stepDt * 0.0042) % 1;
         if (!saveRef.current.beaconLit) {
-          weatherTimer -= dt;
+          weatherTimer -= stepDt;
           if (weatherTimer <= 0) {
             weatherTimer = 38 + Math.random() * 25;
             const seq: FrostwellWeather[] = ['clear', 'snowfall', 'blizzard'];
@@ -1128,15 +1462,15 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       }
 
       // Trial timer update (Blizzard Sprint side quest)
-      if (trialTimerRef.current !== null && !activeDialogue) {
-        trialTimerRef.current -= dt;
+      if (trialTimerRef.current !== null && !dialogueOpen && !introOpen) {
+        trialTimerRef.current -= stepDt;
         for (const cn of FROSTWELL_PASS_CAIRNS) {
           const fl = world.cairnFlames.get(cn.id);
           if (fl) fl.visible = !trialCairnsHitRef.current.has(cn.id);
           if (!trialCairnsHitRef.current.has(cn.id) && Math.hypot(px - cn.x, pz - cn.z) < 2.6) {
             trialCairnsHitRef.current.add(cn.id);
             soundEngine.playPickup('gem');
-            completeObjectiveStep('sq_06_trial', 'cairns', 1);
+            completeObjectiveStepRef.current('sq_06_trial', 'cairns', 1);
             if (trialCairnsHitRef.current.size >= FROSTWELL_PASS_CAIRNS.length) {
               trialTimerRef.current = null;
               pushToastRef.current('Blizzard Sprint Cleared!', 'Return to Scout Bram!', 'gold');
@@ -1151,18 +1485,14 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         }
       }
 
-      // Input handling (paused smoothly during dialogue)
-      abilityCd = Math.max(0, abilityCd - dt);
-      dashTimer = Math.max(0, dashTimer - dt);
-      attackTimer = Math.max(0, attackTimer - dt);
-      hitInvuln = Math.max(0, hitInvuln - dt);
-      slashAlpha = Math.max(0, slashAlpha - dt * 3.6);
+      abilityCd = Math.max(0, abilityCd - stepDt);
+      dashTimer = Math.max(0, dashTimer - stepDt);
+      attackTimer = Math.max(0, attackTimer - stepDt);
+      hitInvuln = Math.max(0, hitInvuln - stepDt);
+      slashAlpha = Math.max(0, slashAlpha - stepDt * 3.6);
       (slashRing.material as THREE.MeshBasicMaterial).opacity = slashAlpha;
 
-      const motionProf = getCharacterMotionProfile(activeCharId);
-      const speedMult = getCharacterStatMultipliers(activeCharId).speedMult;
-      const moveSpeed = 10.6 * speedMult;
-
+      // Read raw input vector
       let ix = joystickRef.current.dx;
       let iz = joystickRef.current.dz;
       const k = keysRef.current;
@@ -1170,45 +1500,72 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       if (k['s'] || k['arrowdown']) iz += 1;
       if (k['a'] || k['arrowleft']) ix -= 1;
       if (k['d'] || k['arrowright']) ix += 1;
+      const rawMag = Math.hypot(ix, iz);
+      if (rawMag > 1) {
+        ix /= rawMag;
+        iz /= rawMag;
+      }
 
       if (Math.hypot(ix, iz) > 0.08) {
         tapMoveTargetRef.current = null;
         moveRing.visible = false;
-      } else if (tapMoveTargetRef.current) {
+      } else if (tapMoveTargetRef.current && !inputBlocked) {
         const dx = tapMoveTargetRef.current.x - px;
         const dz = tapMoveTargetRef.current.z - pz;
         const dist = Math.hypot(dx, dz);
-        if (dist < 0.7) {
+        if (dist < 0.45) {
           tapMoveTargetRef.current = null;
           moveRing.visible = false;
         } else {
-          ix = dx / dist;
-          iz = dz / dist;
+          // Soft arrival slowdown prevents overshooting the click marker
+          const arriveScale = Math.min(1, dist / 2.2);
+          ix = (dx / dist) * arriveScale;
+          iz = (dz / dist) * arriveScale;
         }
       }
 
-      if (!activeDialogue && !showIntro) {
+      debugDiagRef.current.lastInputX = ix;
+      debugDiagRef.current.lastInputZ = iz;
+      debugDiagRef.current.heldKeys = Object.entries(k)
+        .filter(([, down]) => down)
+        .map(([key]) => (key === ' ' ? 'space' : key))
+        .join(',');
+
+      if (!inputBlocked) {
+        const onIce = currentArea === 'frozen_lake';
+        const accelRate = (onIce ? motionCfg.iceAcceleration : motionCfg.acceleration) * motionProf.accelMult;
+        const decelRate = (onIce ? motionCfg.iceDeceleration : motionCfg.deceleration) * motionProf.decelMult;
+        const sprintBoost = k['shift'] ? motionCfg.sprintMultiplier : 1.0;
+        const moveSpeed = baseMoveSpeed * sprintBoost;
+        const inMag = Math.hypot(ix, iz);
         if (dashTimer > 0) {
-          // retain burst momentum
-        } else if (Math.hypot(ix, iz) > 0.05) {
-          const mag = Math.hypot(ix, iz);
-          const tx = (ix / mag) * moveSpeed;
-          const tz = (iz / mag) * moveSpeed;
-          const a = 1 - Math.exp(-12 * motionProf.accelMult * dt);
+          // retain burst momentum with gentle drag
+          const drag = Math.exp(-1.4 * stepDt);
+          pvx *= drag;
+          pvz *= drag;
+        } else if (inMag > 0.05) {
+          const clampedMag = Math.min(1, inMag);
+          const tx = (ix / inMag) * moveSpeed * clampedMag;
+          const tz = (iz / inMag) * moveSpeed * clampedMag;
+          const a = 1 - Math.exp(-accelRate * stepDt);
           pvx += (tx - pvx) * a;
           pvz += (tz - pvz) * a;
-          const targetYaw = Math.atan2(tx, tz);
+          const targetYaw = Math.atan2(pvx, pvz);
           let diff = targetYaw - pYaw;
           while (diff > Math.PI) diff -= Math.PI * 2;
           while (diff < -Math.PI) diff += Math.PI * 2;
-          pYaw += diff * (1 - Math.exp(-11 * motionProf.turnRateMult * dt));
+          pYaw += diff * (1 - Math.exp(-motionCfg.turnSpeed * motionProf.turnRateMult * stepDt));
         } else {
-          const decel = Math.exp(-11 * motionProf.decelMult * dt);
+          const decel = Math.exp(-decelRate * stepDt);
           pvx *= decel;
           pvz *= decel;
+          if (Math.hypot(pvx, pvz) < 0.04) {
+            pvx = 0;
+            pvz = 0;
+          }
         }
 
-        const resolved = resolveCollisions(px + pvx * dt, pz + pvz * dt);
+        const resolved = resolveCollisions(px + pvx * stepDt, pz + pvz * stepDt);
         px = resolved.x;
         pz = resolved.z;
 
@@ -1219,9 +1576,40 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           if (act === 'interact') performInteract(activePromptRef.current);
           else if (act === 'attack') performAttack();
           else if (act === 'ability') performHeroAbility();
-          else if (act === 'torch') useInventoryItem('torch');
+          else if (act === 'torch') useInventoryItemRef.current('torch');
         }
+      } else {
+        // Softly stop player when menu/dialogue opens
+        const stopDamp = Math.exp(-14 * stepDt);
+        pvx *= stopDamp;
+        pvz *= stopDamp;
+        actionTriggerRef.current = null;
       }
+
+      // NaN guard so physics can never lock up permanently
+      if (!Number.isFinite(px) || !Number.isFinite(pz) || !Number.isFinite(pvx) || !Number.isFinite(pvz) || !Number.isFinite(pYaw)) {
+        debugDiagRef.current.nanFixes += 1;
+        console.warn('[FrostwellQuest] NaN detected in player physics; resetting to safe spawn.');
+        px = saveRef.current.spawnX;
+        pz = saveRef.current.spawnZ;
+        prevPx = px;
+        prevPz = pz;
+        pvx = 0;
+        pvz = 0;
+        pYaw = 0;
+        prevYaw = 0;
+      }
+
+      livePlayerPosRef.current.x = px;
+      livePlayerPosRef.current.z = pz;
+      livePlayerPosRef.current.yaw = pYaw;
+
+      // Angular velocity for smooth turn lean
+      let yawDelta = pYaw - prevYaw;
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      const curAngVel = yawDelta / stepDt;
+      prevAngVel = THREE.MathUtils.damp(prevAngVel, curAngVel, 10, stepDt);
 
       // Thin-ice check on Mirror Lake
       let onThinIce = false;
@@ -1233,20 +1621,23 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           break;
         }
       }
-      if (onThinIce && dashTimer <= 0 && activeHeroAbility.effect !== 'bubble_float') {
-        thinIceTimer += dt;
-        if (thinIceTimer > 0.72) {
+      debugDiagRef.current.onThinIce = onThinIce;
+      if (onThinIce && dashTimer <= 0 && activeHeroAbility.effect !== 'bubble_float' && !inputBlocked) {
+        thinIceTimer += stepDt;
+        if (thinIceTimer > 0.78) {
           thinIceTimer = 0;
           saveRef.current.hp = Math.max(10, saveRef.current.hp - 12);
           pushToastRef.current('Thin Ice Cracked!', 'Dash across with Space / Hero Ability!', 'rose');
           soundEngine.playLand(0.85, 'ice');
           px = 34;
           pz = -6;
+          prevPx = px;
+          prevPz = pz;
           pvx = 0;
           pvz = 0;
         }
       } else {
-        thinIceTimer = Math.max(0, thinIceTimer - dt * 2);
+        thinIceTimer = Math.max(0, thinIceTimer - stepDt * 2);
       }
 
       // Area discovery check & quest triggers
@@ -1256,37 +1647,11 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         if (!saveRef.current.discoveredAreas.includes(area.id)) {
           saveRef.current.discoveredAreas.push(area.id);
           pushToastRef.current(`Discovered: ${area.name}`, `${area.subtitle} (+${area.discoveryCoins} coins)`, 'cyan');
-          persistSave(area.discoveryCoins);
+          persistSaveRef.current(area.discoveryCoins);
         }
-        if (area.id === 'frozen_lake') completeObjectiveStep('mq_05_thin_ice', 'reach_lake', 1);
-        if (area.id === 'ice_cave') completeObjectiveStep('mq_05_thin_ice', 'reach_cave', 1);
+        if (area.id === 'frozen_lake') completeObjectiveStepRef.current('mq_05_thin_ice', 'reach_lake', 1);
+        if (area.id === 'ice_cave') completeObjectiveStepRef.current('mq_05_thin_ice', 'reach_cave', 1);
       }
-
-      // Update player rig & stride-synced footsteps
-      const py = sampleFrostwellHeight(px, pz);
-      playerRig.root.position.set(px, py, pz);
-      playerRig.root.rotation.y = pYaw;
-      const pSpeed = Math.hypot(pvx, pvz);
-      animateYetiWalk(playerRig, {
-        speed: pSpeed * 22,
-        dt,
-        elapsedTime: elapsed,
-        dashing: dashTimer > 0,
-        throwPulse: attackTimer > 0.15 ? 1 : 0,
-        strideLength: 118 * motionProf.strideMult,
-        onFootstep: (_side, sn) => {
-          soundEngine.playFootstep(currentArea === 'frozen_lake' ? 'ice' : currentArea === 'ice_cave' ? 'stone' : 'snow', sn * 0.7);
-        },
-      });
-      playerRig.shieldMesh.visible = elapsed < wardUntilRef.current;
-
-      // Update world lighting, weather & torch
-      const inDarkCave = currentArea === 'ice_cave' && Math.hypot(px - 50, pz + 48) < 17;
-      world.torchLight.position.set(px, py + 2.2, pz);
-      world.torchLight.intensity = saveRef.current.torchLit ? (inDarkCave ? 18 : 8) : inDarkCave ? 2.8 : 0;
-      fog.color.set(inDarkCave ? '#0a1428' : area.fogHex);
-      fog.density = inDarkCave ? 0.022 : saveRef.current.weather === 'blizzard' ? 0.022 : area.fogDensity;
-      world.update(dt, elapsed, saveRef.current.dayTime, saveRef.current.weather, px, pz, inDarkCave, saveRef.current.beaconLit);
 
       // Update Decoy visibility
       if (decoyRef.current && elapsed > decoyRef.current.expires) {
@@ -1294,27 +1659,45 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         decoyMesh.visible = false;
       }
 
-      // Update NPC daily schedules & Pip escort follow!
+      // Update NPC daily schedules & Pip escort follow! (track REAL speed for stride-synced anim!)
       const tod = saveRef.current.dayTime;
       const slot: 'morning' | 'noon' | 'evening' | 'night' =
         tod < 0.36 ? 'morning' : tod < 0.66 ? 'noon' : tod < 0.85 ? 'evening' : 'night';
-      const speechBubbles: HudSnapshot['speechBubbles'] = [];
-      const worldMarkers: HudSnapshot['worldMarkers'] = [];
 
       npcRigs.forEach((entry) => {
+        const oldX = entry.x;
+        const oldZ = entry.z;
         if (entry.def.id === 'pip_cub' && pipFollowingRef.current && !saveRef.current.cubRescued) {
           const dx = px - entry.x;
           const dz = pz - entry.z;
           const d = Math.hypot(dx, dz);
           if (d > 2.4) {
-            entry.x += (dx / d) * Math.min(d, 7.6 * dt);
-            entry.z += (dz / d) * Math.min(d, 7.6 * dt);
-            entry.rig.root.rotation.y = Math.atan2(dx, dz);
+            const stepMove = Math.min(d - 2.0, 6.2 * stepDt);
+            if (stepMove > 0) {
+              entry.x += (dx / d) * stepMove;
+              entry.z += (dz / d) * stepMove;
+              const targetNpcYaw = Math.atan2(dx, dz);
+              let nd = targetNpcYaw - entry.rig.root.rotation.y;
+              while (nd > Math.PI) nd -= Math.PI * 2;
+              while (nd < -Math.PI) nd += Math.PI * 2;
+              entry.rig.root.rotation.y += nd * (1 - Math.exp(-8 * stepDt));
+            }
           }
           if (Math.hypot(entry.x + 10.5, entry.z + 2.5) < 4.5) {
             pipFollowingRef.current = false;
             saveRef.current.cubRescued = true;
-            completeObjectiveStep('mq_04_lost_cub', 'return_pip', 1);
+            completeObjectiveStepRef.current('mq_04_lost_cub', 'return_pip', 1);
+          }
+        } else if (entry.def.id === 'pip_cub' && saveRef.current.cubRescued) {
+          const homeX = -9.5;
+          const homeZ = -1.5;
+          const dx = homeX - entry.x;
+          const dz = homeZ - entry.z;
+          const d = Math.hypot(dx, dz);
+          if (d > 0.35) {
+            const stepMove = Math.min(d, 2.2 * stepDt);
+            entry.x += (dx / d) * stepMove;
+            entry.z += (dz / d) * stepMove;
           }
         } else {
           const sched = entry.def.schedule[slot];
@@ -1322,20 +1705,236 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           const dz = sched.z - entry.z;
           const d = Math.hypot(dx, dz);
           if (d > 0.35) {
-            entry.x += (dx / d) * 2.1 * dt;
-            entry.z += (dz / d) * 2.1 * dt;
-            entry.rig.root.rotation.y = Math.atan2(dx, dz);
-          } else if (Math.hypot(px - entry.x, pz - entry.z) < 5.5) {
-            entry.rig.root.rotation.y = Math.atan2(px - entry.x, pz - entry.z);
+            const stepMove = Math.min(d, 2.2 * stepDt);
+            entry.x += (dx / d) * stepMove;
+            entry.z += (dz / d) * stepMove;
+            const targetNpcYaw = Math.atan2(dx, dz);
+            let nd = targetNpcYaw - entry.rig.root.rotation.y;
+            while (nd > Math.PI) nd -= Math.PI * 2;
+            while (nd < -Math.PI) nd += Math.PI * 2;
+            entry.rig.root.rotation.y += nd * (1 - Math.exp(-6 * stepDt));
+          } else if (Math.hypot(px - entry.x, pz - entry.z) < 6.0) {
+            const targetNpcYaw = Math.atan2(px - entry.x, pz - entry.z);
+            let nd = targetNpcYaw - entry.rig.root.rotation.y;
+            while (nd > Math.PI) nd -= Math.PI * 2;
+            while (nd < -Math.PI) nd += Math.PI * 2;
+            entry.rig.root.rotation.y += nd * (1 - Math.exp(-5 * stepDt));
           }
         }
+        const actualSpeed = Math.hypot(entry.x - oldX, entry.z - oldZ) / stepDt;
+        npcVelMap.set(entry.def.id, actualSpeed);
+      });
+
+      // Update Enemies & Multi-Phase Frost Guardian Boss
+      for (const en of enemies) {
+        if (!en.alive) continue;
+        const targetX = decoyRef.current ? decoyRef.current.x : px;
+        const targetZ = decoyRef.current ? decoyRef.current.z : pz;
+        const dPlayer = Math.hypot(targetX - en.x, targetZ - en.z);
+        en.attackCd = Math.max(0, en.attackCd - stepDt);
+        en.hitFlash = Math.max(0, en.hitFlash - stepDt);
+
+        if (en.kind === 'boss_guardian' && Math.hypot(px - en.x, pz - en.z) < 22) {
+          en.phase = en.hp / en.maxHp > 0.66 ? 1 : en.hp / en.maxHp > 0.33 ? 2 : 3;
+        }
+
+        if (inputBlocked) continue;
+
+        if (en.state === 'stunned') {
+          en.stateTimer -= stepDt;
+          if (en.stateTimer <= 0) en.state = 'chase';
+        } else if (dPlayer < (en.kind === 'boss_guardian' ? 18 : 11.5)) {
+          if (en.state === 'windup') {
+            en.stateTimer -= stepDt;
+            if (en.ringTelegraph) (en.ringTelegraph.material as THREE.MeshBasicMaterial).opacity = 0.68;
+            if (en.stateTimer <= 0) {
+              en.state = 'chase';
+              en.attackCd = en.kind === 'boss_guardian' ? Math.max(1.2, 2.5 - en.phase * 0.35) : 1.7;
+              if (en.ringTelegraph) (en.ringTelegraph.material as THREE.MeshBasicMaterial).opacity = 0;
+              const hitRad = en.kind === 'boss_guardian' ? 5.2 : 2.8;
+              if (hitInvuln <= 0 && !decoyRef.current && Math.hypot(px - en.x, pz - en.z) < hitRad) {
+                const taken = elapsed < wardUntilRef.current ? Math.round(en.damage * 0.35) : en.damage;
+                saveRef.current.hp = Math.max(0, saveRef.current.hp - taken);
+                hitInvuln = 0.85;
+                soundEngine.playHit();
+                if (saveRef.current.hp <= 0) {
+                  saveRef.current.hp = 100;
+                  px = saveRef.current.spawnX;
+                  pz = saveRef.current.spawnZ;
+                  prevPx = px;
+                  prevPz = pz;
+                  pvx = 0;
+                  pvz = 0;
+                  pushToastRef.current('Restored at Campfire', 'Recovered safely at your last checkpoint.', 'cyan');
+                }
+              }
+            }
+          } else if (dPlayer < (en.kind === 'boss_guardian' ? 4.8 : 2.4) && en.attackCd <= 0) {
+            en.state = 'windup';
+            en.stateTimer = en.kind === 'boss_guardian' ? 0.65 : 0.45;
+          } else {
+            const spd = en.kind === 'wolf' ? 4.6 : en.kind === 'boss_guardian' ? 3.2 + en.phase * 0.5 : 3.0;
+            en.x += ((targetX - en.x) / (dPlayer || 1)) * spd * stepDt;
+            en.z += ((targetZ - en.z) / (dPlayer || 1)) * spd * stepDt;
+            en.mesh.rotation.y = Math.atan2(targetX - en.x, targetZ - en.z);
+          }
+        } else {
+          const tpx = Math.sin(elapsed * 0.45 + en.homeX) > 0 ? en.patrolX : en.homeX;
+          const tpz = Math.sin(elapsed * 0.45 + en.homeX) > 0 ? en.patrolZ : en.homeZ;
+          const pd = Math.hypot(tpx - en.x, tpz - en.z);
+          if (pd > 0.4) {
+            en.x += ((tpx - en.x) / pd) * 1.8 * stepDt;
+            en.z += ((tpz - en.z) / pd) * 1.8 * stepDt;
+            en.mesh.rotation.y = Math.atan2(tpx - en.x, tpz - en.z);
+          }
+        }
+        en.mesh.position.set(en.x, sampleFrostwellHeight(en.x, en.z), en.z);
+      }
+    };
+
+    const tick = (nowMs: number) => {
+      rafId = requestAnimationFrame(tick);
+      frameCount += 1;
+      debugDiagRef.current.frameCount = frameCount;
+      debugDiagRef.current.lastTickMs = nowMs;
+      if (!firstFrameLogged) {
+        firstFrameLogged = true;
+        console.info('[FrostwellQuest] first frame rendered', { px, pz, w: container.clientWidth, h: container.clientHeight });
+      }
+
+      const rawDt = (nowMs - lastTime) * 0.001;
+      lastTime = nowMs;
+      const safeRawDt = Number.isFinite(rawDt) && rawDt > 0 ? Math.min(rawDt, 0.1) : FIXED_STEP;
+      const dt = Math.min(safeRawDt, 0.05);
+
+      fpsFrames += 1;
+      fpsAcc += safeRawDt;
+      if (fpsAcc >= 0.5) {
+        curFps = Math.round(fpsFrames / fpsAcc);
+        fpsFrames = 0;
+        fpsAcc = 0;
+      }
+
+      // Fixed-timestep physics accumulator
+      accumulator = Math.min(accumulator + safeRawDt, 0.15);
+      while (accumulator >= FIXED_STEP) {
+        stepSimulation(FIXED_STEP);
+        accumulator -= FIXED_STEP;
+      }
+      const alpha = accumulator / FIXED_STEP;
+      const renderX = THREE.MathUtils.lerp(prevPx, px, alpha);
+      const renderZ = THREE.MathUtils.lerp(prevPz, pz, alpha);
+      let yawLerpDiff = pYaw - prevYaw;
+      while (yawLerpDiff > Math.PI) yawLerpDiff -= Math.PI * 2;
+      while (yawLerpDiff < -Math.PI) yawLerpDiff += Math.PI * 2;
+      const renderYaw = prevYaw + yawLerpDiff * alpha;
+
+      const aiStartMs = performance.now();
+      const area = getAreaAt(renderX, renderZ);
+
+      // Update player rig with stride-synced feet, slope tilt, turn lean & head look-at
+      const py = sampleFrostwellHeight(renderX, renderZ);
+      const aheadY = sampleFrostwellHeight(renderX + Math.sin(renderYaw) * 0.8, renderZ + Math.cos(renderYaw) * 0.8);
+      const slopeTilt = THREE.MathUtils.clamp(-Math.atan2(aheadY - py, 0.8) * 0.55, -0.26, 0.26);
+      const pSpeed = Math.hypot(pvx, pvz);
+      const turnLean = THREE.MathUtils.clamp(-prevAngVel * 0.025 * Math.min(1, pSpeed / 4.5) * motionProf.leanMult, -0.18, 0.18);
+      debugDiagRef.current.vx = pvx;
+      debugDiagRef.current.vz = pvz;
+      debugDiagRef.current.speed = pSpeed;
+      debugDiagRef.current.slopeTilt = slopeTilt;
+      debugDiagRef.current.animState =
+        attackTimer > 0.15
+          ? 'attack'
+          : dashTimer > 0
+          ? 'dash'
+          : pSpeed > motionCfg.runToSprintSpeed
+          ? 'sprint'
+          : pSpeed > motionCfg.walkToRunSpeed
+          ? 'run'
+          : pSpeed > 0.25
+          ? 'walk'
+          : 'idle';
+
+      playerRig.root.position.set(renderX, py, renderZ);
+      playerRig.root.rotation.y = renderYaw;
+
+      // Subtle look-at toward closest NPC if standing near one
+      let lookAtYaw = 0;
+      let nearestNpcDist = 6.5;
+      npcRigs.forEach((entry) => {
+        const d = Math.hypot(entry.x - renderX, entry.z - renderZ);
+        if (d < nearestNpcDist) {
+          nearestNpcDist = d;
+          let ang = Math.atan2(entry.x - renderX, entry.z - renderZ) - renderYaw;
+          while (ang > Math.PI) ang -= Math.PI * 2;
+          while (ang < -Math.PI) ang += Math.PI * 2;
+          lookAtYaw = THREE.MathUtils.clamp(ang, -0.55, 0.55);
+        }
+      });
+
+      animateYetiWalk(playerRig, {
+        speed: pSpeed * motionCfg.speedAnimScale,
+        dt,
+        elapsedTime: elapsed,
+        dashing: dashTimer > 0,
+        throwPulse: attackTimer > 0.15 ? 1 : 0,
+        lateralTurn: turnLean,
+        grounded: true,
+        slopeTilt,
+        lookAtYaw,
+        crossfadeSeconds: motionCfg.crossfadeSeconds,
+        walkToRunSpeed: motionCfg.walkToRunSpeed * motionCfg.speedAnimScale,
+        runToSprintSpeed: motionCfg.runToSprintSpeed * motionCfg.speedAnimScale,
+        strideLength: motionCfg.strideLengthWorld * motionCfg.speedAnimScale * motionProf.strideMult,
+        springStiffness: motionCfg.scarfSpringStiffness,
+        springDamping: motionCfg.scarfSpringDamping,
+        onFootstep: (_side, sn) => {
+          soundEngine.playFootstep(currentArea === 'frozen_lake' ? 'ice' : currentArea === 'ice_cave' ? 'stone' : 'snow', sn * 0.7);
+        },
+      });
+      playerRig.shieldMesh.visible = elapsed < wardUntilRef.current;
+
+      // Update world lighting, weather & torch
+      const inDarkCave = currentArea === 'ice_cave' && Math.hypot(renderX - 50, renderZ + 48) < 17;
+      world.torchLight.position.set(renderX, py + 2.2, renderZ);
+      world.torchLight.intensity = saveRef.current.torchLit ? (inDarkCave ? 18 : 8) : inDarkCave ? 2.8 : 0;
+      fog.color.set(inDarkCave ? '#0a1428' : area.fogHex);
+      fog.density = inDarkCave ? 0.022 : saveRef.current.weather === 'blizzard' ? 0.022 : area.fogDensity;
+      world.update(dt, elapsed, saveRef.current.dayTime, saveRef.current.weather, renderX, renderZ, inDarkCave, saveRef.current.beaconLit);
+
+      // Update NPC rigs using REAL movement speed (zero moonwalking!)
+      const tod = saveRef.current.dayTime;
+      const slot: 'morning' | 'noon' | 'evening' | 'night' =
+        tod < 0.36 ? 'morning' : tod < 0.66 ? 'noon' : tod < 0.85 ? 'evening' : 'night';
+      const speechBubbles: HudSnapshot['speechBubbles'] = [];
+      const worldMarkers: HudSnapshot['worldMarkers'] = [];
+
+      npcRigs.forEach((entry) => {
         const ny = sampleFrostwellHeight(entry.x, entry.z);
         entry.rig.root.position.set(entry.x, ny, entry.z);
-        animateYetiWalk(entry.rig, { speed: Math.hypot(px - entry.x, pz - entry.z) < 5 ? 0 : 12, dt, elapsedTime: elapsed + entry.x });
+        const npcSpd = npcVelMap.get(entry.def.id) || 0;
+        const distP = Math.hypot(renderX - entry.x, renderZ - entry.z);
+        let npcLookYaw = 0;
+        if (distP < 6.5 && npcSpd < 0.5) {
+          let ang = Math.atan2(renderX - entry.x, renderZ - entry.z) - entry.rig.root.rotation.y;
+          while (ang > Math.PI) ang -= Math.PI * 2;
+          while (ang < -Math.PI) ang += Math.PI * 2;
+          npcLookYaw = THREE.MathUtils.clamp(ang, -0.5, 0.5);
+        }
+        animateYetiWalk(entry.rig, {
+          speed: npcSpd * motionCfg.speedAnimScale,
+          dt,
+          elapsedTime: elapsed + entry.x,
+          lookAtYaw: npcLookYaw,
+          crossfadeSeconds: motionCfg.crossfadeSeconds,
+          walkToRunSpeed: motionCfg.walkToRunSpeed * motionCfg.speedAnimScale,
+          runToSprintSpeed: motionCfg.runToSprintSpeed * motionCfg.speedAnimScale,
+          strideLength: motionCfg.strideLengthWorld * motionCfg.speedAnimScale,
+          springStiffness: motionCfg.scarfSpringStiffness,
+          springDamping: motionCfg.scarfSpringDamping,
+        });
 
-        // Project nearby speech bubble
-        const distP = Math.hypot(px - entry.x, pz - entry.z);
-        if (distP < 8.5 && !activeDialogue) {
+        if (distP < 8.5 && !activeDialogueRef.current && !showIntroRef.current) {
           _projVec.set(entry.x, ny + 3.0, entry.z).project(camera);
           if (_projVec.z < 1) {
             speechBubbles.push({
@@ -1347,7 +1946,6 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           }
         }
 
-        // World Quest Giver Marker (! or ?)
         let glyph: '!' | '?' | null = null;
         for (const q of ALL_FROSTWELL_QUESTS) {
           const st = saveRef.current.quests[q.id]?.status;
@@ -1368,109 +1966,35 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
         }
       });
 
-      // Update Enemies & Multi-Phase Frost Guardian Boss
+      // Gather boss HUD info
       let bossHpPct: number | null = null;
       let bossPhase = 1;
       let bossName = 'Frost Guardian';
       let activeAiCount = 0;
-
       for (const en of enemies) {
         if (!en.alive) continue;
-        const targetX = decoyRef.current ? decoyRef.current.x : px;
-        const targetZ = decoyRef.current ? decoyRef.current.z : pz;
-        const dPlayer = Math.hypot(targetX - en.x, targetZ - en.z);
-        en.attackCd = Math.max(0, en.attackCd - dt);
-        en.hitFlash = Math.max(0, en.hitFlash - dt);
-
-        if (en.kind === 'boss_guardian' && Math.hypot(px - en.x, pz - en.z) < 22) {
+        const dPlayer = Math.hypot(renderX - en.x, renderZ - en.z);
+        if (dPlayer < (en.kind === 'boss_guardian' ? 18 : 11.5)) activeAiCount += 1;
+        if (en.kind === 'boss_guardian' && dPlayer < 22) {
           bossHpPct = Math.max(0, Math.round((en.hp / en.maxHp) * 100));
-          en.phase = en.hp / en.maxHp > 0.66 ? 1 : en.hp / en.maxHp > 0.33 ? 2 : 3;
           bossPhase = en.phase;
           bossName = en.name;
         }
-
-        if (en.state === 'stunned') {
-          en.stateTimer -= dt;
-          if (en.stateTimer <= 0) en.state = 'chase';
-        } else if (dPlayer < (en.kind === 'boss_guardian' ? 18 : 11.5)) {
-          activeAiCount += 1;
-          if (en.state === 'windup') {
-            en.stateTimer -= dt;
-            if (en.ringTelegraph) (en.ringTelegraph.material as THREE.MeshBasicMaterial).opacity = 0.68;
-            if (en.stateTimer <= 0) {
-              en.state = 'chase';
-              en.attackCd = en.kind === 'boss_guardian' ? Math.max(1.2, 2.5 - en.phase * 0.35) : 1.7;
-              if (en.ringTelegraph) (en.ringTelegraph.material as THREE.MeshBasicMaterial).opacity = 0;
-              const hitRad = en.kind === 'boss_guardian' ? 5.2 : 2.8;
-              if (hitInvuln <= 0 && !decoyRef.current && Math.hypot(px - en.x, pz - en.z) < hitRad) {
-                const taken = elapsed < wardUntilRef.current ? Math.round(en.damage * 0.35) : en.damage;
-                saveRef.current.hp = Math.max(0, saveRef.current.hp - taken);
-                hitInvuln = 0.85;
-                soundEngine.playHit();
-                if (saveRef.current.hp <= 0) {
-                  // Respawn at last saved campfire
-                  saveRef.current.hp = 100;
-                  px = saveRef.current.spawnX;
-                  pz = saveRef.current.spawnZ;
-                  pvx = 0;
-                  pvz = 0;
-                  pushToastRef.current('Restored at Campfire', 'Recovered safely at your last checkpoint.', 'cyan');
-                }
-              }
-            }
-          } else if (dPlayer < (en.kind === 'boss_guardian' ? 4.8 : 2.4) && en.attackCd <= 0) {
-            en.state = 'windup';
-            en.stateTimer = en.kind === 'boss_guardian' ? 0.65 : 0.45;
-          } else {
-            const spd = en.kind === 'wolf' ? 5.1 : en.kind === 'boss_guardian' ? 3.4 + en.phase * 0.55 : 3.2;
-            en.x += ((targetX - en.x) / (dPlayer || 1)) * spd * dt;
-            en.z += ((targetZ - en.z) / (dPlayer || 1)) * spd * dt;
-            en.mesh.rotation.y = Math.atan2(targetX - en.x, targetZ - en.z);
-          }
-        } else {
-          // Gentle patrol
-          const tpx = Math.sin(elapsed * 0.45 + en.homeX) > 0 ? en.patrolX : en.homeX;
-          const tpz = Math.sin(elapsed * 0.45 + en.homeX) > 0 ? en.patrolZ : en.homeZ;
-          const pd = Math.hypot(tpx - en.x, tpz - en.z);
-          if (pd > 0.4) {
-            en.x += ((tpx - en.x) / pd) * 1.8 * dt;
-            en.z += ((tpz - en.z) / pd) * 1.8 * dt;
-            en.mesh.rotation.y = Math.atan2(tpx - en.x, tpz - en.z);
-          }
-        }
-        en.mesh.position.set(en.x, sampleFrostwellHeight(en.x, en.z), en.z);
       }
-
-      // Report telemetry to shared NPC debug store
-      npcDebugStore.publish({
-        scene: 'Frostwell Quest',
-        total: activeAiCount + npcRigs.size,
-        active: activeAiCount,
-        pooled: 0,
-        crowdCount: 0,
-        ambientCount: npcRigs.size,
-        nearCount: activeAiCount + npcRigs.size,
-        midCount: 0,
-        farCount: 0,
-        updateMs: performance.now() - aiStartMs,
-        states: {
-          enemies: activeAiCount,
-          villagers: npcRigs.size,
-        },
-      });
+      const aiUpdateMs = performance.now() - aiStartMs;
 
       // Determine nearest contextual interaction prompt
       let bestPrompt: PromptState | null = null;
       let bestDist = 4.2;
       npcRigs.forEach((entry) => {
-        const d = Math.hypot(px - entry.x, pz - entry.z);
+        const d = Math.hypot(renderX - entry.x, renderZ - entry.z);
         if (d < bestDist) {
           bestDist = d;
           bestPrompt = { label: `Talk to ${entry.def.name}`, keyLabel: 'E', kind: 'npc', targetId: entry.def.id };
         }
       });
       world.campfires.forEach((cf) => {
-        const d = Math.hypot(px - cf.x, pz - cf.z);
+        const d = Math.hypot(renderX - cf.x, renderZ - cf.z);
         if (d < bestDist) {
           bestDist = d;
           const lit = saveRef.current.litCampfires.includes(cf.id);
@@ -1479,7 +2003,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       });
       for (const wi of FROSTWELL_WORLD_ITEMS) {
         if (saveRef.current.collectedWorldItems.includes(wi.id)) continue;
-        const d = Math.hypot(px - wi.x, pz - wi.z);
+        const d = Math.hypot(renderX - wi.x, renderZ - wi.z);
         if (d < bestDist) {
           bestDist = d;
           bestPrompt = { label: `Pick up ${wi.label}`, keyLabel: 'E', kind: 'item', targetId: wi.id };
@@ -1487,66 +2011,136 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
       }
       for (const ch of FROSTWELL_CHESTS) {
         if (saveRef.current.openedChests.includes(ch.id)) continue;
-        const d = Math.hypot(px - ch.x, pz - ch.z);
+        const d = Math.hypot(renderX - ch.x, renderZ - ch.z);
         if (d < bestDist) {
           bestDist = d;
           bestPrompt = { label: `Open ${ch.label}`, keyLabel: 'E', kind: 'chest', targetId: ch.id };
         }
       }
-      if (!saveRef.current.bridgeRepaired && Math.hypot(px - 20.5, pz + 4) < 5.0) {
-        bestPrompt = { label: 'Repair East Bridge', keyLabel: 'E', kind: 'bridge', targetId: 'bridge' };
+      const considerPrompt = (dist: number, maxRange: number, p: PromptState) => {
+        if (dist < maxRange && dist < bestDist) {
+          bestDist = dist;
+          bestPrompt = p;
+        }
+      };
+      if (!saveRef.current.bridgeRepaired) {
+        considerPrompt(Math.hypot(renderX - 20.5, renderZ + 4), 5.2, {
+          label: 'Repair East Bridge',
+          keyLabel: 'E',
+          kind: 'bridge',
+          targetId: 'bridge',
+        });
       }
-      if (Math.hypot(px - 10.5, pz + 1.5) < 3.5) {
-        bestPrompt = { label: 'Crafting Workbench', keyLabel: 'E', kind: 'bench', targetId: 'bench' };
-      }
-      if (Math.hypot(px + 4.2, pz - 1.5) < 3.2) {
-        bestPrompt = { label: 'Cook Stew at Kettle', keyLabel: 'E', kind: 'kettle', targetId: 'kettle' };
-      }
-      if (Math.hypot(px - 40, pz + 10) < 3.5) {
-        bestPrompt = { label: 'Fish Frost Char', keyLabel: 'E', kind: 'fish', targetId: 'fish' };
-      }
+      considerPrompt(Math.hypot(renderX - 10.5, renderZ + 1.5), 3.6, {
+        label: 'Crafting Workbench',
+        keyLabel: 'E',
+        kind: 'bench',
+        targetId: 'bench',
+      });
+      considerPrompt(Math.hypot(renderX + 4.2, renderZ - 1.5), 3.3, {
+        label: 'Cook Stew at Kettle',
+        keyLabel: 'E',
+        kind: 'kettle',
+        targetId: 'kettle',
+      });
+      considerPrompt(Math.hypot(renderX - 40, renderZ + 10), 3.8, {
+        label: 'Fish Frost Char',
+        keyLabel: 'E',
+        kind: 'fish',
+        targetId: 'fish',
+      });
       for (const br of world.braziers) {
-        if (!saveRef.current.litBraziers.includes(br.id) && Math.hypot(px - br.x, pz - br.z) < 3.5) {
-          bestPrompt = { label: `Light Brazier #${br.orderIndex + 1}`, keyLabel: 'E', kind: 'brazier', targetId: br.id };
+        if (!saveRef.current.litBraziers.includes(br.id)) {
+          considerPrompt(Math.hypot(renderX - br.x, renderZ - br.z), 3.6, {
+            label: `Light Brazier #${br.orderIndex + 1}`,
+            keyLabel: 'E',
+            kind: 'brazier',
+            targetId: br.id,
+          });
         }
       }
-      if (Math.hypot(px - world.crateMesh.position.x, pz - world.crateMesh.position.z) < 3.2 && !saveRef.current.solvedPuzzles.includes('cave_plate')) {
-        bestPrompt = { label: 'Push Cave Crate', keyLabel: 'E', kind: 'crate', targetId: 'crate' };
+      if (!saveRef.current.solvedPuzzles.includes('cave_plate')) {
+        considerPrompt(Math.hypot(renderX - world.crateMesh.position.x, renderZ - world.crateMesh.position.z), 3.4, {
+          label: 'Push Cave Crate',
+          keyLabel: 'E',
+          kind: 'crate',
+          targetId: 'crate',
+        });
       }
-      if (!saveRef.current.brokenIceWalls.includes('ice_wall_cave') && Math.hypot(px - 50, pz + 36.5) < 4.5) {
-        bestPrompt = { label: 'Break Cracked Ice Wall', keyLabel: 'E', kind: 'ice_wall', targetId: 'ice_wall' };
+      if (!saveRef.current.brokenIceWalls.includes('ice_wall_cave')) {
+        considerPrompt(Math.hypot(renderX - 50, renderZ + 36.5), 4.6, {
+          label: 'Break Cracked Ice Wall',
+          keyLabel: 'E',
+          kind: 'ice_wall',
+          targetId: 'ice_wall',
+        });
       }
-      if (!saveRef.current.beaconLit && Math.hypot(px, pz + 102) < 5.5) {
-        bestPrompt = { label: 'Ignite Signal Beacon', keyLabel: 'E', kind: 'beacon', targetId: 'beacon' };
+      if (!saveRef.current.beaconLit) {
+        considerPrompt(Math.hypot(renderX, renderZ + 102), 5.6, {
+          label: 'Ignite Signal Beacon',
+          keyLabel: 'E',
+          kind: 'beacon',
+          targetId: 'beacon',
+        });
       }
       activePromptRef.current = bestPrompt;
 
-      // Smooth angled isometric third-person camera (~50° tilt) with velocity look-ahead
+      // Smooth angled isometric third-person camera (~50° tilt) updated AFTER interpolated movement
       const zoom = zoomDistRef.current;
-      camLookX = THREE.MathUtils.damp(camLookX, px + pvx * 0.25, 6.8, dt);
-      camLookZ = THREE.MathUtils.damp(camLookZ, pz + pvz * 0.25, 6.8, dt);
-      const targetCamY = py + zoom * 0.84;
-      const targetCamZ = camLookZ + zoom * 0.72;
-      camera.position.x = THREE.MathUtils.damp(camera.position.x, camLookX + 0.8, 7.2, dt);
-      camera.position.y = THREE.MathUtils.damp(camera.position.y, targetCamY, 7.2, dt);
-      camera.position.z = THREE.MathUtils.damp(camera.position.z, targetCamZ, 7.2, dt);
-      camera.lookAt(camLookX, py + 1.0, camLookZ);
+      const desiredLookX = renderX + (pSpeed > 1.2 ? pvx * motionCfg.cameraLookAheadSeconds : 0);
+      const desiredLookZ = renderZ + (pSpeed > 1.2 ? pvz * motionCfg.cameraLookAheadSeconds : 0);
+      const dxCam = desiredLookX - camLookX;
+      const dzCam = desiredLookZ - camLookZ;
+      if (Math.hypot(dxCam, dzCam) > motionCfg.cameraDeadZoneWorld) {
+        camLookX = THREE.MathUtils.damp(camLookX, desiredLookX, motionCfg.cameraLookStiffness, dt);
+        camLookZ = THREE.MathUtils.damp(camLookZ, desiredLookZ, motionCfg.cameraLookStiffness, dt);
+      }
+      camLookY = THREE.MathUtils.damp(camLookY, py, motionCfg.cameraHeightStiffness, dt);
+      camera.position.x = THREE.MathUtils.damp(camera.position.x, camLookX + 0.8, motionCfg.cameraFollowStiffness, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, camLookY + zoom * 0.84, motionCfg.cameraFollowStiffness, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, camLookZ + zoom * 0.72, motionCfg.cameraFollowStiffness, dt);
+      camera.lookAt(camLookX, camLookY + 1.0, camLookZ);
 
       renderer.render(scene, camera);
 
-      // Throttled HUD & Minimap update (~12Hz)
+      // Throttled HUD, NPC Debug Store & Minimap update (~10Hz)
       hudTimer += dt;
-      if (hudTimer >= 0.085) {
+      if (hudTimer >= 0.095) {
         hudTimer = 0;
+
+        npcDebugStore.publish({
+          scene: 'Frostwell Quest',
+          total: activeAiCount + npcRigs.size,
+          active: activeAiCount,
+          pooled: 0,
+          crowdCount: 0,
+          ambientCount: npcRigs.size,
+          nearCount: activeAiCount + npcRigs.size,
+          midCount: 0,
+          farCount: 0,
+          updateMs: aiUpdateMs,
+          states: {
+            enemies: activeAiCount,
+            villagers: npcRigs.size,
+          },
+        });
+
         const activeQ =
           ALL_FROSTWELL_QUESTS.find((q) => saveRef.current.quests[q.id]?.status === 'active') ||
           ALL_FROSTWELL_QUESTS.find((q) => saveRef.current.quests[q.id]?.status === 'ready') ||
           ALL_FROSTWELL_QUESTS.find((q) => saveRef.current.quests[q.id]?.status === 'available');
+        const activeQEntry = activeQ ? saveRef.current.quests[activeQ.id] : undefined;
+        const activeObj = activeQ
+          ? activeQ.objectives.find((o) => (activeQEntry?.counts[o.key] || 0) < o.target) || activeQ.objectives[0]
+          : undefined;
         const objText = activeQ
-          ? saveRef.current.quests[activeQ.id]?.status === 'ready'
+          ? activeQEntry?.status === 'ready'
             ? `Return to ${FROSTWELL_NPCS.find((n) => n.id === activeQ.turnInNpcId)?.name || 'Elder Oren'}`
-            : activeQ.objectives[0].label
+            : activeObj?.label || activeQ.title
           : 'Explore Frostwell & enjoy the aurora!';
+        debugDiagRef.current.questDebug = activeQ
+          ? `${activeQ.id} (${activeQEntry?.status}) ${activeObj ? `${activeQEntry?.counts[activeObj.key] || 0}/${activeObj.target}` : ''}`
+          : 'all complete';
 
         setHud({
           hp: Math.round(saveRef.current.hp),
@@ -1570,9 +2164,9 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           trialTimeLeft: trialTimerRef.current,
           fps: curFps,
           activeNpcs: npcRigs.size + enemies.filter((e) => e.alive).length,
-          playerX: px,
-          playerZ: pz,
-          playerYaw: pYaw,
+          playerX: renderX,
+          playerZ: renderZ,
+          playerYaw: renderYaw,
           speechBubbles,
           worldMarkers,
         });
@@ -1592,8 +2186,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
             ctx.fillStyle = '#0c1d34';
             ctx.fillRect(0, 0, w, w);
             const scale = 1.05;
-            const toMm = (wx: number, wz: number) => [r + (wx - px) * scale, r + (wz - pz) * scale] as const;
-            // Regions
+            const toMm = (wx: number, wz: number) => [r + (wx - renderX) * scale, r + (wz - renderZ) * scale] as const;
             for (const a of FROSTWELL_AREAS) {
               const [mx, my] = toMm(a.centerX, a.centerZ);
               ctx.fillStyle = a.colorHex + '26';
@@ -1601,7 +2194,6 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
               ctx.arc(mx, my, a.radius * scale, 0, Math.PI * 2);
               ctx.fill();
             }
-            // Campfires
             for (const cf of FROSTWELL_CAMPFIRES) {
               const [mx, my] = toMm(cf.x, cf.z);
               ctx.fillStyle = saveRef.current.litCampfires.includes(cf.id) ? '#fb923c' : '#64748b';
@@ -1609,11 +2201,12 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
               ctx.arc(mx, my, 3, 0, Math.PI * 2);
               ctx.fill();
             }
-            // Active objective marker
-            if (activeQ) {
-              const obj = activeQ.objectives[0];
-              const [qx, qy] = toMm(obj.markerX, obj.markerZ);
-              ctx.fillStyle = '#facc15';
+            if (activeQ && activeObj) {
+              const turnInNpc = activeQEntry?.status === 'ready'
+                ? FROSTWELL_NPCS.find((n) => n.id === activeQ.turnInNpcId)
+                : undefined;
+              const [qx, qy] = toMm(turnInNpc ? turnInNpc.homeX : activeObj.markerX, turnInNpc ? turnInNpc.homeZ : activeObj.markerZ);
+              ctx.fillStyle = activeQEntry?.status === 'ready' ? '#34d399' : '#facc15';
               ctx.beginPath();
               ctx.arc(qx, qy, 4.5, 0, Math.PI * 2);
               ctx.fill();
@@ -1621,10 +2214,9 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
               ctx.lineWidth = 1.5;
               ctx.stroke();
             }
-            // Player chevron
             ctx.save();
             ctx.translate(r, r);
-            ctx.rotate(-pYaw + Math.PI);
+            ctx.rotate(-renderYaw + Math.PI);
             ctx.fillStyle = '#ffffff';
             ctx.beginPath();
             ctx.moveTo(0, -6);
@@ -1643,13 +2235,14 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
 
     return () => {
       cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       renderer.domElement.removeEventListener('click', onCanvasClick);
       renderer.domElement.removeEventListener('wheel', onWheel);
       window.removeEventListener('resize', onResize);
       world.dispose();
       renderer.dispose();
     };
-  }, [activeCharId, selectedColorway, customColors, yeti, quality, isMobileDevice]);
+  }, [activeCharId, selectedColorway, customColors, yetiHat, yetiScarf, yetiOutfit, quality, isMobileDevice, activeHeroAbility]);
 
   const timeLabel = hud.dayTime < 0.36 ? 'Morning' : hud.dayTime < 0.66 ? 'Day' : hud.dayTime < 0.85 ? 'Dusk' : 'Night';
   const hpSegments = 10;
@@ -1662,7 +2255,10 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
   const completedQuests = ALL_FROSTWELL_QUESTS.filter((q) => saveRef.current.quests[q.id]?.status === 'completed');
 
   return (
-    <div className="relative h-[calc(100dvh-6.2rem)] min-h-[480px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-[#071324] shadow-2xl select-none">
+    <div
+      tabIndex={-1}
+      className="relative h-[calc(100dvh-6.2rem)] min-h-[480px] w-full overflow-hidden rounded-2xl border border-slate-700/80 bg-[#071324] shadow-2xl select-none outline-none"
+    >
       {/* 3D WebGL Mount */}
       <div ref={containerRef} className="h-full w-full" />
 
@@ -1804,19 +2400,88 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           <button
             type="button"
             onClick={() => setShowDebug((v) => !v)}
-            className="inline-flex h-8 items-center rounded-lg border border-slate-700 bg-[#08172b]/80 px-2 text-[10px] font-bold text-slate-300 hover:border-sky-400 cursor-pointer"
+            className={`inline-flex h-8 items-center rounded-lg border px-2 text-[10px] font-bold cursor-pointer ${
+              showDebug
+                ? 'border-cyan-400 bg-cyan-500/20 text-cyan-200'
+                : 'border-slate-700 bg-[#08172b]/80 text-slate-300 hover:border-sky-400'
+            }`}
           >
-            {hud.fps} FPS
+            Debug · {hud.fps} FPS
           </button>
         </div>
       </div>
 
       {/* Debug / Quality Overlay */}
       {showDebug && (
-        <div className="absolute right-3 top-48 z-30 w-56 space-y-2 rounded-xl border border-slate-600 bg-[#071527]/95 p-3 text-[11px] text-slate-200 shadow-2xl">
-          <div className="font-bold text-sky-300">Frostwell Diagnostics</div>
-          <div className="flex justify-between"><span>FPS / NPCs</span><span>{hud.fps} / {hud.activeNpcs}</span></div>
-          <div className="flex justify-between"><span>Coords</span><span>{hud.playerX.toFixed(0)}, {hud.playerZ.toFixed(0)}</span></div>
+        <div className="absolute right-3 top-48 z-30 w-64 space-y-1.5 rounded-xl border border-cyan-500/50 bg-[#071527]/95 p-3 text-[11px] text-slate-200 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-sky-300">Frostwell Diagnostics</span>
+            <button type="button" onClick={() => setShowDebug(false)} className="text-slate-400 hover:text-white cursor-pointer">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <div className="flex justify-between">
+            <span>FPS / NPCs</span>
+            <span className="font-mono">{hud.fps} / {hud.activeNpcs}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>Loop Running</span>
+            <span className={`font-mono font-bold ${performance.now() - debugDiagRef.current.lastTickMs < 1500 ? 'text-emerald-300' : 'text-rose-400'}`}>
+              {performance.now() - debugDiagRef.current.lastTickMs < 1500 ? 'YES' : 'NO'} (#{debugDiagRef.current.frameCount})
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Dialogue Open</span>
+            <span className={`font-mono font-bold ${activeDialogue ? 'text-amber-300' : 'text-emerald-300'}`}>
+              {activeDialogue ? 'YES' : 'NO'} ({debugDiagRef.current.blockedReason})
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Input</span>
+            <span className="font-mono text-right truncate max-w-[140px]">
+              {debugDiagRef.current.lastInputX.toFixed(1)},{debugDiagRef.current.lastInputZ.toFixed(1)}{debugDiagRef.current.heldKeys ? ` [${debugDiagRef.current.heldKeys}]` : ''}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Pos / Vel</span>
+            <span className="font-mono">
+              {hud.playerX.toFixed(1)},{hud.playerZ.toFixed(1)} · {debugDiagRef.current.vx.toFixed(1)},{debugDiagRef.current.vz.toFixed(1)}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span>Anim / Spd</span>
+            <span className="font-mono">{debugDiagRef.current.animState} ({debugDiagRef.current.speed.toFixed(1)})</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="shrink-0">Quest</span>
+            <span className="font-mono text-[10px] text-amber-200 text-right truncate">{debugDiagRef.current.questDebug}</span>
+          </div>
+          <div className="flex justify-between">
+            <span>NaN Fixes</span>
+            <span className="font-mono">{debugDiagRef.current.nanFixes}</span>
+          </div>
+          <div className="flex justify-between gap-2">
+            <span className="shrink-0">Last Error</span>
+            {debugDiagRef.current.lastError ? (
+              <button
+                type="button"
+                onClick={() => {
+                  debugDiagRef.current.lastError = '';
+                  bumpSaveUi();
+                }}
+                className="text-[10px] font-bold text-rose-300 hover:text-white cursor-pointer"
+              >
+                Clear
+              </button>
+            ) : (
+              <span className="font-mono text-emerald-300">None</span>
+            )}
+          </div>
+          {debugDiagRef.current.lastError && (
+            <div className="rounded border border-rose-500/60 bg-rose-950/60 p-1.5 text-[10px] text-rose-200 break-words">
+              {debugDiagRef.current.lastError}
+            </div>
+          )}
           <div className="flex items-center justify-between gap-1 pt-1">
             {(['low', 'medium', 'high'] as const).map((q) => (
               <button
@@ -1847,7 +2512,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
           </button>
         </div>
       )}
-      {showDebug && <NpcDebugOverlay />}
+      {showDebug && <NpcDebugOverlay className="absolute left-3 top-36 z-30" />}
 
       {/* Contextual Interaction Prompt */}
       {!activeDialogue && !showIntro && hud.prompt && (
@@ -2008,7 +2673,7 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
             <div className="flex-1 space-y-2">
               <div className="flex items-center justify-between">
                 <div className="text-sm font-black text-amber-300">{activeDialogue.speaker}</div>
-                <button type="button" onClick={() => setActiveDialogue(null)} className="text-slate-400 hover:text-white cursor-pointer">
+                <button type="button" onClick={closeDialogue} className="text-slate-400 hover:text-white cursor-pointer" aria-label="Close dialogue">
                   <X className="h-4 w-4" />
                 </button>
               </div>
@@ -2181,7 +2846,11 @@ export const FrostwellQuest3D: React.FC<FrostwellQuest3DProps> = ({
             <div className="flex justify-center gap-2">
               <button
                 type="button"
-                onClick={() => setShowIntro(false)}
+                onClick={() => {
+                  showIntroRef.current = false;
+                  setShowIntro(false);
+                  containerRef.current?.focus();
+                }}
                 className="rounded-xl bg-amber-400 px-6 py-2.5 text-sm font-black text-slate-950 shadow-[0_0_24px_rgba(251,191,36,0.35)] hover:bg-amber-300 cursor-pointer"
               >
                 {progressDoc.frostwellQuest ? 'Continue Quest' : 'Begin Quest'}

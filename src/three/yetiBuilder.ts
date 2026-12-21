@@ -1166,6 +1166,9 @@ export function animateYetiWalk(
     lookAtPitch?: number;
     slopeTilt?: number;
     strideLength?: number;
+    crossfadeSeconds?: number;
+    walkToRunSpeed?: number;
+    runToSprintSpeed?: number;
     springStiffness?: number;
     springDamping?: number;
     onFootstep?: (side: -1 | 1, speedNorm: number) => void;
@@ -1186,20 +1189,26 @@ export function animateYetiWalk(
     lookAtPitch = 0,
     slopeTilt = 0,
     strideLength = 118,
+    crossfadeSeconds = 0.19,
+    walkToRunSpeed = 150,
+    runToSprintSpeed = 200,
     springStiffness = 92,
     springDamping = 11.5,
     onFootstep,
   } = opts;
 
-  const safeDt = Math.min(dt, 0.05);
-  const crossfadeLambda = 1 / 0.19; // ~0.19s smooth crossfade
+  const safeDt = Math.min(Math.max(0, dt), 0.05);
+  const crossfadeLambda = 1 / Math.max(0.06, crossfadeSeconds);
 
-  // Blend weights across locomotion states (idle -> walk -> run -> sprint)
+  // Continuous blend tree weights across idle -> walk -> run -> sprint (no pop at low speed)
   const targetBlend =
-    speed > 10 ? THREE.MathUtils.clamp(speed / 150, 0.22, dashing ? 1.38 : 1.15) : 0;
+    speed > 3 ? THREE.MathUtils.clamp((speed - 3) / Math.max(40, walkToRunSpeed), 0, dashing ? 1.38 : 1.15) : 0;
   rig.moveBlend = THREE.MathUtils.damp(rig.moveBlend, targetBlend, crossfadeLambda, safeDt);
 
-  const targetSprint = dashing || speed > 245 ? THREE.MathUtils.clamp((speed - 200) / 140, dashing ? 1 : 0, 1) : 0;
+  const targetSprint =
+    dashing || speed > runToSprintSpeed
+      ? THREE.MathUtils.clamp((speed - runToSprintSpeed) / 140, dashing ? 1 : 0, 1)
+      : 0;
   rig.sprintBlend = THREE.MathUtils.damp(rig.sprintBlend ?? 0, targetSprint, crossfadeLambda, safeDt);
 
   const targetAttack = throwPulse > 0 ? 1 : 0;
@@ -1208,10 +1217,10 @@ export function animateYetiWalk(
   const targetAir = grounded ? 0 : 1;
   rig.airBlend = THREE.MathUtils.damp(rig.airBlend ?? 0, targetAir, 14, safeDt);
 
-  // Stride-synced gait phase so feet match actual travel speed (no moonwalking/foot-sliding)
+  // Stride-synced gait phase so feet match actual ground speed (no moonwalking/foot-sliding)
   const prevPhase = rig.walkPhase;
-  if (grounded && rig.moveBlend > 0.02 && speed > 8) {
-    const safeStride = Math.max(40, strideLength);
+  if (grounded && rig.moveBlend > 0.01 && speed > 3) {
+    const safeStride = Math.max(24, strideLength);
     const omega = (speed / safeStride) * Math.PI * 2;
     rig.walkPhase += safeDt * omega;
   } else if (rig.moveBlend > 0.08 && !grounded) {
