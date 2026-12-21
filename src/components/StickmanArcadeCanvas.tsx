@@ -53,6 +53,16 @@ import {
 } from '../data/gameCatalog';
 import { soundEngine } from '../lib/sound';
 import {
+  ARCHETYPE_PROFILES,
+  NPC_CONFIG,
+  computeBossPhase,
+  npcDebugStore,
+  pickArchetypeForLevel,
+  type EnemyAiState,
+  type EnemyArchetype,
+} from '../lib/npcManager';
+import { NpcDebugOverlay } from './NpcDebugOverlay';
+import {
   drawArcticOutpostParallax,
   drawExtractionBunker,
   drawPowerUpIcon,
@@ -457,6 +467,15 @@ interface FighterEntity {
   patrolTargetY?: number;
   alertedUntil?: number;
   ventCooldown?: number;
+  archetype?: EnemyArchetype;
+  aiState?: EnemyAiState;
+  noticeTimer?: number;
+  alerted?: boolean;
+  windupTimer?: number;
+  windupKind?: 'shot' | 'volley' | 'leap' | 'dash' | 'support';
+  supportCd?: number;
+  bossPhase?: 1 | 2 | 3;
+  knockResist?: number;
 }
 
 interface RaidPlatform {
@@ -2350,18 +2369,21 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const dealt = Math.round(dmg * mult);
       e.hp = Math.max(0, e.hp - dealt);
       e.flashTimer = 0.16;
+      const kr = 1 - (e.knockResist ?? (e.isBoss ? 0.72 : 0.1));
       if (st.mode === 'stickman_brawl') {
-        e.knockVx = knockX;
-        e.vy = Math.min(e.vy, -110);
+        e.knockVx = knockX * kr;
+        e.vy = Math.min(e.vy, -110 * kr);
         e.alertedUntil = now + 4500;
       } else {
-        e.vx = knockX;
+        e.vx = knockX * kr;
         if (knockY < -50) {
-          e.vy = knockY;
+          e.vy = knockY * Math.max(0.35, kr);
           e.grounded = false;
         }
       }
       e.pose = e.hp <= 0 ? 'down' : 'hurt';
+      e.aiState = e.hp <= 0 ? 'dead' : 'stunned';
+      e.windupTimer = 0;
       e.actionTimer = 0.24;
       e.actionDuration = 0.24;
 
@@ -2889,8 +2911,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
         }
 
-        // Enemy Syndicate AI & Tough Multi-Phase Gate Boss (slowed by slowMoUntil!)
+        // Enemy Syndicate AI & Tough Multi-Phase Gate Boss (archetypes, state machine, telegraphs, separation, cap)
         const eDt = dt * slowFactor;
+        const raidAiStart = performance.now();
+        const raidLvlOrder = activeLevelRef.current?.order ?? st.waveOrBout;
+        const raidBucket = Math.floor(st.elapsed * 60);
+        let activeRaidAi = 0;
         for (let i = st.enemies.length - 1; i >= 0; i--) {
           const e = st.enemies[i];
           e.flashTimer = Math.max(0, e.flashTimer - dt);
@@ -2898,7 +2924,20 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           e.aiCooldown = Math.max(0, (e.aiCooldown || 0) - eDt);
           e.bossPhaseCd = Math.max(0, (e.bossPhaseCd ?? 2.4) - eDt);
 
+          if (!e.archetype) {
+            const assigned = pickArchetypeForLevel(i, raidLvlOrder, Boolean(e.isBoss));
+            e.archetype = assigned;
+            const ap = ARCHETYPE_PROFILES[assigned];
+            e.knockResist = ap.knockbackResist;
+            e.noticeTimer = ap.reactionDelaySec;
+            e.supportCd = 3.6;
+            if (!e.isBoss && e.speed) e.speed = Math.round(e.speed * ap.speedMult);
+          }
+          const arch = e.archetype;
+          const prof = ARCHETYPE_PROFILES[arch];
+
           if (e.hp <= 0) {
+            e.aiState = 'dead';
             st.knockouts += 1;
             st.drops += e.isBoss ? 8 : 2;
             st.gems += e.isBoss ? 4 : 1;
@@ -2924,12 +2963,21 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           const dx = p.x - e.x;
           const dist = Math.abs(dx);
+          const isFar = dist > NPC_CONFIG.lodFarDist2d;
+          const underCap = activeRaidAi < NPC_CONFIG.maxActiveAi2d || Boolean(e.isBoss);
+          const runFullTick =
+            underCap && (!isFar || (i + raidBucket) % NPC_CONFIG.staggerBuckets === 0);
+          if (runFullTick) activeRaidAi += 1;
 
-          if (e.isBoss && e.hp <= e.maxHp * 0.5 && !e.summonedHalf) {
+          const bossPhase = e.isBoss ? computeBossPhase(e.hp, e.maxHp) : 1;
+          e.bossPhase = bossPhase;
+
+          if (e.isBoss && bossPhase >= 2 && !e.summonedHalf) {
             e.summonedHalf = true;
-            showBanner('BOSS ENRAGED!', 'Reinforcements & Cryo Mines Deployed!', '#f43f5e', 1700);
+            showBanner('BOSS PHASE 2!', 'Reinforcements & Cryo Mines Deployed!', '#f43f5e', 1700);
             for (let si = 0; si < 2; si++) {
               const sx = Math.max(st.levelEndX - 650, Math.min(st.levelEndX - 130, e.x + (si === 0 ? -150 : 120)));
+              const addArch: EnemyArchetype = si === 0 ? 'flanker' : 'support';
               st.enemies.push({
                 x: sx,
                 y: RAID_FLOOR,
@@ -2960,12 +3008,17 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 ropeBoostUntil: 0,
                 hasHitCurrentSwing: false,
                 id: `boss_add_${Math.random().toString(36).slice(2, 7)}`,
-                name: 'Syndicate Enforcer',
-                stroke: '#fb7185',
+                name: addArch === 'support' ? 'Syndicate Medic' : 'Syndicate Flanker',
+                stroke: ARCHETYPE_PROFILES[addArch].accentHex,
                 accent: '#fde047',
-                speed: 205,
+                speed: addArch === 'flanker' ? 235 : 185,
                 aggro: 1,
                 aiCooldown: 0.9,
+                archetype: addArch,
+                aiState: 'chase',
+                alerted: true,
+                knockResist: ARCHETYPE_PROFILES[addArch].knockbackResist,
+                supportCd: 3.0,
               });
               st.raidObstacles.push({
                 id: `bm_${Math.random().toString(36).slice(2, 7)}`,
@@ -2983,93 +3036,173 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
           }
 
-          if (dist < 780) {
+          if (e.pose === 'hurt' && e.actionTimer > 0) {
+            e.aiState = 'stunned';
+          } else if (dist < 780) {
+            if (!e.alerted) {
+              const sees = dist <= prof.sightRange * 1.45 || dist <= prof.hearingRange * 1.15;
+              if (sees) {
+                e.aiState = 'notice';
+                e.noticeTimer = (e.noticeTimer ?? prof.reactionDelaySec) - eDt;
+                if (e.noticeTimer <= 0) {
+                  e.alerted = true;
+                  e.aiState = 'chase';
+                }
+              } else {
+                e.aiState = 'idle';
+              }
+            }
             e.facing = dx >= 0 ? 1 : -1;
 
-            // Tough Boss Phase Attacks
-            if (e.isBoss && (e.bossPhaseCd || 0) <= 0 && e.actionTimer <= 0) {
-              e.bossPhaseCd = Math.max(1.75, 3.1 - st.waveOrBout * 0.35);
-              const roll = Math.random();
-              if (roll < 0.38) {
-                // Jump-Slam + Cryo Mine Drop
-                e.bossState = 'leap';
-                e.vy = -560;
-                e.vx = e.facing * 350;
-                e.grounded = false;
-                e.pose = 'jump';
-                e.actionTimer = 0.55;
-                e.actionDuration = 0.55;
-                st.raidObstacles.push({
-                  id: `bm_${Math.random().toString(36).slice(2, 7)}`,
-                  x: Math.max(200, Math.min(st.levelEndX - 110, p.x + e.facing * 45)),
-                  y: -35,
-                  targetY: RAID_FLOOR,
-                  vy: 90,
-                  w: 34,
-                  h: 22,
-                  kind: 'cryo_mine',
-                  hp: 18,
-                  maxHp: 18,
-                  falling: true,
-                });
-              } else if (roll < 0.72) {
-                // 3-Round Crimson Fan Burst
-                e.bossState = 'idle';
-                e.pose = 'jab';
-                e.actionTimer = 0.32;
-                e.actionDuration = 0.32;
-                for (const vySpread of [-135, 0, 135]) {
-                  st.projectiles.push({
-                    x: e.x + e.facing * 26,
-                    y: e.y - 56,
-                    vx: e.facing * 590,
-                    vy: vySpread,
-                    owner: 'enemy',
-                    color: '#f43f5e',
-                    radius: 8,
-                    damage: 14,
+            // Resolve pending attack wind-up telegraph
+            if ((e.windupTimer ?? 0) > 0) {
+              e.aiState = 'attack';
+              e.vx *= Math.pow(0.08, eDt);
+              e.windupTimer = (e.windupTimer ?? 0) - eDt;
+              if (e.windupTimer <= 0) {
+                if (e.windupKind === 'leap') {
+                  e.bossState = 'leap';
+                  e.vy = -560;
+                  e.vx = e.facing * (bossPhase === 3 ? 410 : 350);
+                  e.grounded = false;
+                  e.pose = 'jump';
+                  e.actionTimer = 0.55;
+                  e.actionDuration = 0.55;
+                  st.raidObstacles.push({
+                    id: `bm_${Math.random().toString(36).slice(2, 7)}`,
+                    x: Math.max(200, Math.min(st.levelEndX - 110, p.x + e.facing * 45)),
+                    y: -35,
+                    targetY: RAID_FLOOR,
+                    vy: 90,
+                    w: 34,
+                    h: 22,
+                    kind: 'cryo_mine',
+                    hp: 18,
+                    maxHp: 18,
+                    falling: true,
                   });
+                } else if (e.windupKind === 'volley') {
+                  e.bossState = 'idle';
+                  e.pose = 'jab';
+                  e.actionTimer = 0.32;
+                  e.actionDuration = 0.32;
+                  const spreads = bossPhase === 3 ? [-185, -90, 0, 90, 185] : [-135, 0, 135];
+                  for (const vySpread of spreads) {
+                    st.projectiles.push({
+                      x: e.x + e.facing * 26,
+                      y: e.y - 56,
+                      vx: e.facing * (bossPhase === 3 ? 650 : 590),
+                      vy: vySpread,
+                      owner: 'enemy',
+                      color: '#f43f5e',
+                      radius: 8,
+                      damage: 14,
+                    });
+                  }
+                  soundEngine.playThrow();
+                } else if (e.windupKind === 'shot') {
+                  e.pose = 'jab';
+                  e.actionTimer = 0.24;
+                  e.actionDuration = 0.24;
+                  e.aiCooldown = e.isBoss ? (bossPhase === 3 ? 0.62 : 0.78) : 1.35;
+                  st.projectiles.push({
+                    x: e.x + e.facing * 24,
+                    y: e.y - 54,
+                    vx: e.facing * (e.isBoss ? 580 : 475),
+                    vy: 0,
+                    owner: 'enemy',
+                    color: prof.accentHex,
+                    radius: 7,
+                    damage: e.isBoss ? 15 : 10,
+                  });
+                  soundEngine.playThrow();
                 }
-                soundEngine.playThrow();
+              }
+            } else if (e.isBoss && e.alerted && (e.bossPhaseCd || 0) <= 0 && e.actionTimer <= 0) {
+              e.bossPhaseCd = Math.max(1.5, 3.0 - bossPhase * 0.35 - st.waveOrBout * 0.2);
+              const roll = Math.random();
+              if (roll < 0.4) {
+                e.windupTimer = 0.48;
+                e.windupKind = 'leap';
+                e.aiState = 'attack';
+              } else if (roll < 0.78) {
+                e.windupTimer = 0.44;
+                e.windupKind = 'volley';
+                e.aiState = 'attack';
               } else {
-                // Tactical Guard Stance (50% bullet resistance for 1.3s)
                 e.bossState = 'guard';
                 e.pose = 'slide';
-                e.actionTimer = 1.25;
-                e.actionDuration = 1.25;
+                e.actionTimer = 1.2;
+                e.actionDuration = 1.2;
                 e.vx = 0;
               }
-            } else if (e.actionTimer <= 0) {
+            } else if (e.alerted && e.actionTimer <= 0) {
               if (e.bossState === 'guard') e.bossState = 'idle';
-              if (dist > 320) {
-                e.vx = e.facing * (e.speed || 185);
+              const hpRatio = e.maxHp > 0 ? e.hp / e.maxHp : 1;
+              const wantsRetreat = prof.retreatHpRatio > 0 && hpRatio <= prof.retreatHpRatio && dist < 320;
+              const desiredMin = arch === 'rusher' ? 68 : arch === 'flanker' ? 110 : arch === 'support' ? 270 : 155;
+              const desiredMax = arch === 'rusher' ? 120 : arch === 'flanker' ? 210 : arch === 'support' ? 420 : 320;
+
+              let desiredVx = 0;
+              if (wantsRetreat) {
+                e.aiState = 'retreat';
+                desiredVx = -e.facing * (e.speed || 170) * 0.92;
                 e.pose = 'run';
-              } else if (dist < 125) {
-                e.vx = -e.facing * (e.speed || 165) * 0.72;
+              } else if (dist > desiredMax) {
+                e.aiState = 'chase';
+                desiredVx = e.facing * (e.speed || 185);
+                e.pose = 'run';
+              } else if (dist < desiredMin) {
+                e.aiState = 'chase';
+                desiredVx = -e.facing * (e.speed || 165) * 0.72;
                 e.pose = 'run';
               } else {
-                e.vx *= Math.pow(0.05, eDt);
+                e.aiState = 'chase';
+                desiredVx = 0;
                 e.pose = 'idle';
               }
+
+              // Horizontal group spacing so enemies spread out instead of stacking
+              if (runFullTick) {
+                let sepX = 0;
+                for (let j = 0; j < st.enemies.length; j++) {
+                  if (j === i) continue;
+                  const o = st.enemies[j];
+                  const dOx = e.x - o.x;
+                  if (Math.abs(dOx) < 58 && Math.abs(e.y - o.y) < 40) {
+                    sepX += (dOx >= 0 ? 1 : -1) * (58 - Math.abs(dOx)) * 2.1;
+                  }
+                }
+                desiredVx += sepX;
+              }
+              e.vx = e.vx * 0.72 + desiredVx * 0.28;
+
+              // Support medic heals nearby wounded allies
+              if (arch === 'support') {
+                e.supportCd = (e.supportCd ?? 3.6) - eDt;
+                if (e.supportCd <= 0) {
+                  const wounded = st.enemies.find(
+                    (other) => other !== e && other.hp > 0 && other.hp < other.maxHp && Math.abs(other.x - e.x) < 320
+                  );
+                  if (wounded) {
+                    e.supportCd = 4.5;
+                    wounded.hp = Math.min(wounded.maxHp, wounded.hp + Math.round(wounded.maxHp * 0.2));
+                    spawnParticles(wounded.x, wounded.y - 44, '#34d399', 8, 130);
+                  } else {
+                    e.supportCd = 0.8;
+                  }
+                }
+              }
+
               if ((e.aiCooldown || 0) <= 0 && dist < 660 && Math.abs(p.y - e.y) < 170) {
-                e.pose = 'jab';
-                e.actionTimer = 0.24;
-                e.actionDuration = 0.24;
-                e.aiCooldown = e.isBoss ? 0.78 : 1.3;
-                st.projectiles.push({
-                  x: e.x + e.facing * 24,
-                  y: e.y - 54,
-                  vx: e.facing * (e.isBoss ? 580 : 475),
-                  vy: 0,
-                  owner: 'enemy',
-                  color: '#fb7185',
-                  radius: 7,
-                  damage: e.isBoss ? 15 : 10,
-                });
-                soundEngine.playThrow();
+                e.windupTimer = e.isBoss ? 0.34 : Math.min(0.4, prof.windupSec * 0.72);
+                e.windupKind = 'shot';
+                e.aiState = 'attack';
+                e.aiCooldown = e.isBoss ? 1.15 : 1.75;
               }
             }
           } else {
+            e.aiState = 'idle';
             e.vx *= Math.pow(0.1, eDt);
             e.pose = 'idle';
           }
@@ -3092,6 +3225,30 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 if (now >= p.shieldUntil) p.slowUntil = now + 1100;
               }
             }
+          }
+          if (raidBucket % 10 === 0 && i === 0) {
+            const states: Record<string, number> = {};
+            let near = 0;
+            let far = 0;
+            for (const en of st.enemies) {
+              const sKey = en.aiState ?? 'idle';
+              states[sKey] = (states[sKey] ?? 0) + 1;
+              if (Math.abs(p.x - en.x) < 420) near += 1;
+              else far += 1;
+            }
+            npcDebugStore.publish({
+              scene: 'Bean Raid 2D',
+              total: st.enemies.length,
+              active: activeRaidAi,
+              pooled: 0,
+              crowdCount: 0,
+              ambientCount: 0,
+              nearCount: near,
+              midCount: 0,
+              farCount: far,
+              updateMs: performance.now() - raidAiStart,
+              states,
+            });
           }
           for (const pl of st.raidPlatforms) {
             if (e.vy >= 0 && e.x >= pl.x && e.x <= pl.x + pl.w && e.y >= pl.y && e.y - e.vy * eDt <= pl.y + 18) {
@@ -3840,8 +3997,36 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             continue;
           }
 
-          if (b.bossState === 'dash') {
-            b.x -= 640 * dt;
+          const bPhase = computeBossPhase(b.hp, b.maxHp);
+          b.bossPhase = bPhase;
+          b.archetype = 'boss';
+          b.knockResist = ARCHETYPE_PROFILES.boss.knockbackResist;
+
+          if ((b.windupTimer ?? 0) > 0) {
+            b.aiState = 'attack';
+            b.windupTimer = (b.windupTimer ?? 0) - dt;
+            if (b.windupTimer <= 0 && b.windupKind === 'dash') {
+              b.bossState = 'dash';
+            } else if (b.windupTimer <= 0 && b.windupKind === 'volley') {
+              const aimVy = Math.max(-220, Math.min(220, ((p.y - 45) - (b.y - 48)) * 0.65));
+              const fan = bPhase === 3 ? [-110, 0, 110] : bPhase === 2 ? [-65, 65] : [0];
+              for (const fv of fan) {
+                st.projectiles.push({
+                  x: b.x - 28,
+                  y: b.y - 48,
+                  vx: -(540 + (bPhase - 1) * 45),
+                  vy: aimVy + fv,
+                  owner: 'enemy',
+                  color: bPhase === 3 ? '#facc15' : '#f43f5e',
+                  radius: 9,
+                  damage: 14,
+                });
+              }
+              soundEngine.playThrow();
+            }
+          } else if (b.bossState === 'dash') {
+            b.aiState = 'attack';
+            b.x -= (640 + (bPhase - 1) * 70) * dt;
             b.pose = 'heavy';
             if (Math.abs(b.x - p.x) < 42 && Math.abs(b.y - p.y) < 76) {
               if (now < p.shieldUntil) {
@@ -3854,37 +4039,31 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
             if (b.x < 170) b.bossState = 'idle';
           } else {
+            b.aiState = 'chase';
             const targetX = CANVAS_W - 185;
             b.x += (targetX - b.x) * Math.min(1, dt * 3.5);
-            b.y = 355 + Math.sin(st.elapsed * 2.1) * 95;
+            b.y = 355 + Math.sin(st.elapsed * (2.1 + (bPhase - 1) * 0.45)) * 95;
             b.facing = -1;
             if (b.actionTimer <= 0) b.pose = 'jump';
           }
 
-          if ((b.aiCooldown || 0) <= 0 && b.x < CANVAS_W - 40) {
-            b.aiCooldown = Math.max(0.85, 1.45 - st.waveOrBout * 0.18);
+          if ((b.aiCooldown || 0) <= 0 && b.x < CANVAS_W - 40 && (b.windupTimer ?? 0) <= 0 && b.bossState !== 'dash') {
+            b.aiCooldown = Math.max(0.75, 1.45 - st.waveOrBout * 0.14 - (bPhase - 1) * 0.15);
             b.pose = 'jab';
             b.actionTimer = 0.22;
             b.actionDuration = 0.22;
-            const aimVy = Math.max(-220, Math.min(220, ((p.y - 45) - (b.y - 48)) * 0.65));
-            st.projectiles.push({
-              x: b.x - 28,
-              y: b.y - 48,
-              vx: -540,
-              vy: aimVy,
-              owner: 'enemy',
-              color: '#f43f5e',
-              radius: 9,
-              damage: 14,
-            });
-            soundEngine.playThrow();
+            b.windupTimer = bPhase === 3 ? 0.28 : 0.36;
+            b.windupKind = 'volley';
+            b.aiState = 'attack';
           }
 
-          if ((b.bossPhaseCd || 0) <= 0 && b.x < CANVAS_W - 40) {
-            b.bossPhaseCd = Math.max(2.3, 3.6 - st.waveOrBout * 0.3);
-            if (Math.random() < 0.34) {
-              b.bossState = 'dash';
-              showBanner('BOSS SURGE DASH! JUMP OVER!', undefined, '#fb923c', 850);
+          if ((b.bossPhaseCd || 0) <= 0 && b.x < CANVAS_W - 40 && (b.windupTimer ?? 0) <= 0) {
+            b.bossPhaseCd = Math.max(2.0, 3.6 - st.waveOrBout * 0.24 - (bPhase - 1) * 0.3);
+            if (Math.random() < (bPhase >= 2 ? 0.48 : 0.34)) {
+              b.windupTimer = 0.52;
+              b.windupKind = 'dash';
+              b.aiState = 'attack';
+              showBanner(`PHASE ${bPhase} SURGE DASH! JUMP OVER!`, undefined, '#fb923c', 850);
             } else {
               // Boss drops boulder or sludge onto track ahead of player
               const dropPlat = st.runnerPlatforms.find((pl) => pl.x + pl.w > 460) || st.runnerPlatforms[0];
@@ -5015,6 +5194,25 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
 
             for (const e of st.enemies) {
+              // Attack wind-up telegraph ring & notice indicator
+              if ((e.windupTimer ?? 0) > 0) {
+                const pulseR = 28 + Math.sin(nowMs * 0.025) * 6;
+                ctx.save();
+                ctx.strokeStyle = e.isBoss ? '#facc15' : e.stroke || '#fb7185';
+                ctx.lineWidth = e.isBoss ? 3.5 : 2.5;
+                ctx.globalAlpha = 0.85;
+                ctx.beginPath();
+                ctx.arc(e.x, e.y - 44, pulseR, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
+              } else if (e.aiState === 'notice') {
+                ctx.save();
+                ctx.font = 'bold 18px system-ui, sans-serif';
+                ctx.fillStyle = '#fbbf24';
+                ctx.textAlign = 'center';
+                ctx.fillText('!', e.x, e.y - 98);
+                ctx.restore();
+              }
               drawStickmanCharacter(ctx, {
                 x: e.x,
                 y: e.y,
@@ -5661,6 +5859,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               >
                 {phase === 'PAUSED' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
               </button>
+              <NpcDebugOverlay compact />
               <button
                 type="button"
                 onClick={() => {

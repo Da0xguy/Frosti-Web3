@@ -53,6 +53,10 @@ export interface TrackZoneMarker {
   hasGrandstand?: boolean;
 }
 
+export type DriveSurface = 'packed' | 'loose' | 'ice' | 'offroad' | 'bridge';
+
+export type AiPersonality = 'aggressive' | 'cautious' | 'drifter' | 'balanced';
+
 export interface RacerState {
   id: string;
   name: string;
@@ -65,11 +69,20 @@ export interface RacerState {
   lateral: number; // offset from centerline (-halfW..+halfW)
   yOffset: number; // jump height above surface
   vy: number; // vertical jump velocity
-  speed: number; // forward speed (units/sec)
-  latVel: number; // lateral drift slide velocity
+  vx: number; // world X velocity (m/s)
+  vz: number; // world Z velocity (m/s)
+  speed: number; // forward speed in car heading frame (m/s)
+  latVel: number; // lateral velocity in car heading frame (m/s)
   heading: number; // yaw angle in world space
-  driftAngle: number; // visual slip angle during drift
+  yawRate: number; // rad/s
+  forwardAccel: number; // longitudinal accel (m/s^2) for squat/dive
+  latAccel: number; // lateral accel (m/s^2) for body roll
+  driftAngle: number; // slip angle during drift
   drifting: boolean;
+  airborne: boolean;
+  prevGroundY: number;
+  bounceVel: number;
+  surface: DriveSurface;
   steerInput: number;
   pitch: number; // weight transfer pitch
   roll: number; // weight transfer / banking roll
@@ -91,9 +104,19 @@ export interface RacerState {
   magnetTimer: number;
   hitFlash: number;
   // AI params
+  aiPersonality: AiPersonality;
   aiBaseSkill: number;
   aiPreferredLine: number;
   aiAggression: number;
+  aiCornerDiscipline: number;
+  aiOvertakeBias: number;
+  aiErrorRate: number;
+  aiErrorTimer: number;
+  aiErrorSteer: number;
+  aiErrorThrottle: number;
+  aiPassSide: number;
+  aiPassTimer: number;
+  aiFinishEmote: 'cheer' | 'frustrated' | null;
   // World position cached for camera/minimap/crowd
   wx: number;
   wy: number;
@@ -124,6 +147,7 @@ export interface RaceHudSnapshot {
   drifting: boolean;
   onIce: boolean;
   inTunnel: boolean;
+  surface: DriveSurface;
   shieldSec: number;
   boostActive: boolean;
   raceTime: number;

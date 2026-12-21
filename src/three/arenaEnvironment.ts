@@ -11,6 +11,13 @@ import {
   getRunnerRouteWaypoints,
   getShooterGalleryLayout,
 } from '../data/gameCatalog';
+import {
+  buildConfettiPool,
+  buildInstancedCrowd,
+  type CrowdAnchor,
+  type CrowdEventKind,
+  type CrowdSystem,
+} from '../racing/crowdAndVfx';
 
 function createMapFloorTexture(mapId: MapId, maxAnisotropy: number): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -444,6 +451,15 @@ export interface ArenaEnvironmentHandles {
   waterDisc: THREE.Mesh;
   depositRing: THREE.Mesh;
   skyColorHex: string;
+  triggerCrowdEvent: (
+    kind: CrowdEventKind,
+    origin: THREE.Vector3,
+    radius?: number,
+    intensity?: number
+  ) => void;
+  emitConfettiBurst: (origin: THREE.Vector3, count?: number) => void;
+  getCrowdTelemetry: () => { proximity: number; excitement: number; pan: number; total: number };
+  disposeCrowd: () => void;
   update: (
     time: number,
     dt: number,
@@ -451,7 +467,10 @@ export interface ArenaEnvironmentHandles {
     bankReady?: boolean,
     blessingActive?: boolean,
     raceNextCheckpoint?: number,
-    smashedRaceObsIds?: Set<string>
+    smashedRaceObsIds?: Set<string>,
+    crowdFocusPos?: THREE.Vector3,
+    crowdCamPos?: THREE.Vector3,
+    crowdCelebrate?: boolean
   ) => void;
 }
 
@@ -2280,6 +2299,118 @@ export function buildArcticEnvironment(
     shaderMaterialsToTick.push(gustMat);
   }
 
+  // 8. Perimeter Spectator Grandstands & Instanced Crowd NPCs (for arena modes)
+  let arenaCrowd: CrowdSystem | null = null;
+  let arenaConfetti: ReturnType<typeof buildConfettiPool> | null = null;
+  if (!isRacing) {
+    const isMobileEnv =
+      typeof window !== 'undefined' &&
+      (window.innerWidth <= 820 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent));
+    const standDeckMat = new THREE.MeshStandardMaterial({
+      color:
+        mapId === 'volcanic_springs'
+          ? '#3b2420'
+          : mapId === 'orbital_rift'
+          ? '#1e293b'
+          : mapId === 'aurora_summit'
+          ? '#1e3a5f'
+          : '#5c3a21',
+      roughness: mapId === 'orbital_rift' ? 0.38 : 0.85,
+      metalness: mapId === 'orbital_rift' ? 0.55 : 0.08,
+    });
+    const standRailMat = new THREE.MeshStandardMaterial({
+      color:
+        mapId === 'volcanic_springs'
+          ? '#f97316'
+          : mapId === 'orbital_rift'
+          ? '#818cf8'
+          : mapId === 'aurora_summit'
+          ? '#2dd4bf'
+          : '#38bdf8',
+      roughness: 0.42,
+      metalness: 0.35,
+    });
+    const arenaCrowdAnchors: CrowdAnchor[] = [];
+    const standAngles = [Math.PI * 0.22, Math.PI * 0.78, Math.PI * 1.22, Math.PI * 1.78];
+    const centerZero = new THREE.Vector3(0, 1.0, 0);
+
+    standAngles.forEach((baseAngle, sIdx) => {
+      const standGroup = new THREE.Group();
+      const standRadius = 29.8;
+      standGroup.position.set(
+        Math.cos(baseAngle) * standRadius,
+        0,
+        Math.sin(baseAngle) * standRadius
+      );
+      standGroup.lookAt(0, 0, 0);
+
+      for (let tier = 0; tier < 3; tier++) {
+        const bench = new THREE.Mesh(
+          new THREE.BoxGeometry(15.5, 0.72, 1.8),
+          standDeckMat
+        );
+        bench.position.set(0, tier * 1.05 + 0.36, -tier * 1.5);
+        bench.receiveShadow = true;
+        standGroup.add(bench);
+
+        for (let seat = -6.4; seat <= 6.4; seat += 1.45) {
+          const local = new THREE.Vector3(seat, tier * 1.05 + 0.72, -tier * 1.5);
+          standGroup.localToWorld(local);
+          const seed = Math.abs(Math.round(seat * 3 + tier * 11 + sIdx * 17));
+          const isTorch = mapId === 'volcanic_springs' && seed % 7 === 0;
+          const isFlag = !isTorch && seed % 5 === 0;
+          arenaCrowdAnchors.push({
+            position: local,
+            lookAt: centerZero.clone(),
+            animState: (isFlag ? 5 : seed % 5) as CrowdAnchor['animState'],
+            phase: Math.random() * Math.PI * 2,
+            speed: 0.8 + Math.random() * 0.48,
+            scale: 0.92 + Math.random() * 0.22,
+            colorIndex: (seed + sIdx * 4) % 15,
+            prop: isTorch ? 'torch' : isFlag ? 'flag' : 'none',
+            nearFire: mapId === 'volcanic_springs',
+          });
+        }
+      }
+      // Front safety railing facing the arena
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(15.8, 0.16, 0.16), standRailMat);
+      rail.position.set(0, 1.25, 0.86);
+      standGroup.add(rail);
+      for (const rx of [-7.4, -2.5, 2.5, 7.4]) {
+        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.12, 1.3, 6), standRailMat);
+        post.position.set(rx, 0.65, 0.86);
+        standGroup.add(post);
+      }
+      // Subtle glowing torch brazier flanking each stand
+      if (mapId === 'volcanic_springs' || mapId === 'glacier_well') {
+        const flameCol = mapId === 'volcanic_springs' ? '#fb923c' : '#38bdf8';
+        for (const bx of [-8.2, 8.2]) {
+          const brazier = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.3, 2.4, 7), standDeckMat);
+          brazier.position.set(bx, 1.2, 0.5);
+          standGroup.add(brazier);
+          const orb = new THREE.Mesh(
+            new THREE.SphereGeometry(0.32, 7, 7),
+            new THREE.MeshBasicMaterial({ color: flameCol })
+          );
+          orb.position.set(bx, 2.55, 0.5);
+          standGroup.add(orb);
+        }
+      }
+      group.add(standGroup);
+    });
+
+    const maxArenaCrowd = isMobileEnv ? 56 : isSoftwareGl ? 72 : 120;
+    arenaCrowd = buildInstancedCrowd(arenaCrowdAnchors, maxArenaCrowd, {
+      scale: 1.38,
+      isMobile: isMobileEnv,
+      castShadows: false,
+    });
+    group.add(arenaCrowd.group);
+
+    arenaConfetti = buildConfettiPool(isMobileEnv ? 80 : 160);
+    group.add(arenaConfetti.mesh);
+  }
+
   let blessingStrength = 0;
 
   return {
@@ -2289,6 +2420,25 @@ export function buildArcticEnvironment(
     waterDisc,
     depositRing,
     skyColorHex,
+    triggerCrowdEvent(kind, origin, radius = 58, intensity = 1) {
+      arenaCrowd?.triggerEvent(kind, origin, radius, intensity);
+    },
+    emitConfettiBurst(origin, count = 48) {
+      arenaConfetti?.emitBurst(origin, count, 11, 12);
+    },
+    getCrowdTelemetry() {
+      const tel = arenaCrowd?.getTelemetry();
+      const total = arenaCrowd?.count ?? 0;
+      return tel
+        ? { proximity: tel.proximity, excitement: tel.excitement, pan: tel.pan, total }
+        : { proximity: 0, excitement: 0, pan: 0, total };
+    },
+    disposeCrowd() {
+      arenaCrowd?.dispose();
+      arenaCrowd = null;
+      arenaConfetti?.dispose();
+      arenaConfetti = null;
+    },
     update(
       time,
       dt,
@@ -2296,7 +2446,10 @@ export function buildArcticEnvironment(
       bankReady,
       blessingActive = false,
       raceNextCheckpoint = 1,
-      smashedRaceObsIds
+      smashedRaceObsIds,
+      crowdFocusPos,
+      crowdCamPos,
+      crowdCelebrate = false
     ) {
       ringWall.visible = gameMode === 'survival';
       ringFloor.visible = gameMode === 'survival';
@@ -2383,6 +2536,19 @@ export function buildArcticEnvironment(
       for (const sm of shaderMaterialsToTick) {
         sm.uniforms.uTime.value = time;
       }
+
+      if (arenaCrowd) {
+        arenaCrowd.update(
+          time,
+          crowdFocusPos ?? _arenaZeroVec,
+          crowdCelebrate,
+          crowdCelebrate ? 20 : 12,
+          crowdCamPos ? { cameraPos: crowdCamPos } : undefined
+        );
+      }
+      arenaConfetti?.update(dt);
     },
   };
 }
+
+const _arenaZeroVec = new THREE.Vector3(0, 0, 0);

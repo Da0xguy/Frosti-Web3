@@ -21,9 +21,11 @@ interface ArenaGameOverOverlayProps {
   lifeDepleted: boolean;
   claimStatus: 'idle' | 'claiming' | 'claimed';
   levelLabel?: string;
+  checkpointLabel?: string | null;
   saveStatus?: SaveSyncStatus;
   onRetrySync?: () => void;
   onLevelSelect?: () => void;
+  onRespawnCheckpoint?: () => void;
   onClaimSummary: () => void;
   onRestart: () => void;
   onReturnToMenu: () => void;
@@ -36,9 +38,11 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
   lifeDepleted,
   claimStatus,
   levelLabel,
+  checkpointLabel,
   saveStatus,
   onRetrySync,
   onLevelSelect,
+  onRespawnCheckpoint,
   onClaimSummary,
   onRestart,
   onReturnToMenu,
@@ -155,10 +159,25 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
 
         {/* Primary Action Buttons */}
         <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          {onRespawnCheckpoint && checkpointLabel && (
+            <button
+              type="button"
+              onClick={onRespawnCheckpoint}
+              className="arcade-btn-primary inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RotateCcw className="h-4 w-4" />
+              {checkpointLabel}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onRestart}
-            className="arcade-btn-primary inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer"
+            className={`${
+              onRespawnCheckpoint && checkpointLabel
+                ? 'inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-amber-400/50 bg-amber-500/15 px-4 py-2 text-sm font-bold text-amber-200 hover:bg-amber-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer'
+                : 'arcade-btn-primary inline-flex min-h-[44px] items-center gap-2 rounded-lg px-4 py-2 text-sm font-bold whitespace-nowrap shrink-0 cursor-pointer'
+            }`}
           >
             <RotateCcw className="h-4 w-4" />
             {levelLabel ? 'Retry' : 'Play Again'}

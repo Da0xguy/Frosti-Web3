@@ -12,6 +12,8 @@ export interface RallyBuggyRig {
   nitroFlames: THREE.Mesh[];
   shieldBubble: THREE.Mesh;
   driverRoot: THREE.Object3D;
+  emoteSprite: THREE.Sprite | null;
+  setFinishEmote: (emote: 'cheer' | 'frustrated' | null) => void;
   dispose: () => void;
 }
 
@@ -81,6 +83,8 @@ export function buildRallyBuggyRig(options: {
   colorway: YetiColorId;
   accentHex: string;
   isPlayer: boolean;
+  displayName?: string;
+  personalityLabel?: string;
   enableVolumetrics: boolean;
   furMap?: THREE.Texture;
 }): RallyBuggyRig {
@@ -124,18 +128,30 @@ export function buildRallyBuggyRig(options: {
     roughness: 0.4,
   });
 
-  // Grounded contact shadow quad
+  // Soft radial contact shadow quad (never a sharp black rectangle)
+  const shadowCanvas = document.createElement('canvas');
+  shadowCanvas.width = 64;
+  shadowCanvas.height = 64;
+  const sCtx = shadowCanvas.getContext('2d')!;
+  const sGrad = sCtx.createRadialGradient(32, 32, 4, 32, 32, 32);
+  sGrad.addColorStop(0, 'rgba(2, 6, 23, 0.68)');
+  sGrad.addColorStop(0.55, 'rgba(2, 6, 23, 0.34)');
+  sGrad.addColorStop(1, 'rgba(2, 6, 23, 0)');
+  sCtx.fillStyle = sGrad;
+  sCtx.fillRect(0, 0, 64, 64);
+  const contactShadowTex = new THREE.CanvasTexture(shadowCanvas);
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(2.8, 4.4),
+    new THREE.PlaneGeometry(3.1, 4.7),
     new THREE.MeshBasicMaterial({
-      color: '#020617',
+      map: contactShadowTex,
       transparent: true,
-      opacity: 0.52,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
     })
   );
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.04;
+  shadow.position.y = 0.06;
   root.add(shadow);
 
   // Sculpted chassis tub
@@ -249,14 +265,42 @@ export function buildRallyBuggyRig(options: {
   lightbarGlow.position.set(0, 2.12, 0.43);
   bodyGroup.add(lightbarGlow);
 
-  // Headlights use real spot illumination with a very faint additive beam.
+  // Headlights: two warm-white SpotLights + soft Fresnel/axial volumetric beam + lamp glow sprites
   const headlightCones: THREE.Mesh[] = [];
   const headlightTexture = makeHeadlightGlowTexture();
-  const coneMat = new THREE.MeshBasicMaterial({
-    map: headlightTexture,
-    color: '#fff3d6',
+  const coneMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color('#fff2d1') },
+      uOpacity: { value: options.isPlayer ? 0.15 : 0.06 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        vUv = uv;
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec2 vUv;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        // Axial fade from bright lamp tip (vUv.y = 1) down to zero at far rim (vUv.y = 0)
+        float axial = smoothstep(0.0, 0.85, vUv.y) * pow(vUv.y, 1.15);
+        // Fresnel edge fade so cone silhouette never shows hard polygon borders
+        float fresnel = pow(abs(dot(normalize(vNormalView), normalize(vViewDir))), 2.1);
+        float alpha = axial * fresnel * uOpacity;
+        gl_FragColor = vec4(uColor, alpha);
+      }
+    `,
     transparent: true,
-    opacity: options.isPlayer ? 0.055 : 0.025,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
     side: THREE.DoubleSide,
@@ -265,7 +309,7 @@ export function buildRallyBuggyRig(options: {
     map: headlightTexture,
     color: '#fff3d6',
     transparent: true,
-    opacity: options.isPlayer ? 0.7 : 0.38,
+    opacity: options.isPlayer ? 0.72 : 0.42,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
@@ -280,15 +324,15 @@ export function buildRallyBuggyRig(options: {
 
     if (options.isPlayer) {
       const target = new THREE.Object3D();
-      target.position.set(side * 0.58, 0.42, 22);
+      target.position.set(side * 0.58, 0.35, 24);
       bodyGroup.add(target);
       const spot = new THREE.SpotLight(
-        '#fff3d6',
-        2.4,
-        42,
-        Math.PI / 7,
-        0.55,
-        1.2
+        '#fff2d1',
+        2.8,
+        48,
+        Math.PI / 6.5,
+        0.6,
+        1.15
       );
       spot.position.copy(lamp.position);
       spot.target = target;
@@ -298,13 +342,13 @@ export function buildRallyBuggyRig(options: {
 
     const glow = new THREE.Sprite(glowMat);
     glow.position.copy(lamp.position);
-    glow.scale.set(0.7, 0.7, 1);
+    glow.scale.set(0.75, 0.75, 1);
     bodyGroup.add(glow);
 
     if (options.enableVolumetrics && options.isPlayer) {
-      const cone = new THREE.Mesh(new THREE.ConeGeometry(2.8, 12.5, 14, 1, true), coneMat);
-      cone.rotation.x = -Math.PI / 2 - 0.06;
-      cone.position.set(side * 0.58, 0.48, 7.9);
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(2.35, 11.5, 18, 1, true), coneMat);
+      cone.rotation.x = -Math.PI / 2 - 0.05;
+      cone.position.set(side * 0.58, 0.56, 7.55);
       bodyGroup.add(cone);
       headlightCones.push(cone);
     }
@@ -388,6 +432,111 @@ export function buildRallyBuggyRig(options: {
   shieldBubble.visible = false;
   root.add(shieldBubble);
 
+  // Floating light-text rival nameplate + finish-line cheer/frustration emote sprite
+  const extraTextures: THREE.Texture[] = [];
+  let emoteSprite: THREE.Sprite | null = null;
+  let cheerEmoteTex: THREE.CanvasTexture | null = null;
+  let frustratedEmoteTex: THREE.CanvasTexture | null = null;
+  let currentEmote: 'cheer' | 'frustrated' | null = null;
+
+  if (!options.isPlayer && options.displayName) {
+    const labelCanvas = document.createElement('canvas');
+    labelCanvas.width = 320;
+    labelCanvas.height = 72;
+    const lctx = labelCanvas.getContext('2d');
+    if (lctx) {
+      lctx.clearRect(0, 0, 320, 72);
+      // Translucent dark slate pill for crisp light-text contrast on snow and night skies
+      lctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      lctx.strokeStyle = options.accentHex;
+      lctx.lineWidth = 3;
+      lctx.beginPath();
+      lctx.roundRect(12, 10, 296, 52, 14);
+      lctx.fill();
+      lctx.stroke();
+
+      lctx.fillStyle = '#f8fafc';
+      lctx.font = 'bold 26px system-ui, -apple-system, sans-serif';
+      lctx.textAlign = 'center';
+      lctx.textBaseline = 'middle';
+      const title = options.displayName.length > 16
+        ? options.displayName.slice(0, 15) + '…'
+        : options.displayName;
+      lctx.fillText(title, 160, options.personalityLabel ? 30 : 37);
+      if (options.personalityLabel) {
+        lctx.fillStyle = '#cbd5e1';
+        lctx.font = 'bold 14px system-ui, -apple-system, sans-serif';
+        lctx.fillText(options.personalityLabel.toUpperCase(), 160, 50);
+      }
+    }
+    const labelTex = new THREE.CanvasTexture(labelCanvas);
+    labelTex.colorSpace = THREE.SRGBColorSpace;
+    extraTextures.push(labelTex);
+    const labelSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: labelTex,
+        transparent: true,
+        depthWrite: false,
+        sizeAttenuation: true,
+      })
+    );
+    labelSprite.position.set(0, 3.25, 0);
+    labelSprite.scale.set(4.1, 0.92, 1);
+    root.add(labelSprite);
+
+    const makeEmoteTex = (kind: 'cheer' | 'frustrated') => {
+      const ec = document.createElement('canvas');
+      ec.width = 160;
+      ec.height = 160;
+      const ectx = ec.getContext('2d');
+      if (ectx) {
+        ectx.clearRect(0, 0, 160, 160);
+        ectx.fillStyle = kind === 'cheer' ? 'rgba(250, 204, 21, 0.95)' : 'rgba(239, 68, 68, 0.92)';
+        ectx.beginPath();
+        ectx.arc(80, 80, 62, 0, Math.PI * 2);
+        ectx.fill();
+        ectx.strokeStyle = '#0f172a';
+        ectx.lineWidth = 7;
+        ectx.stroke();
+        ectx.fillStyle = '#0f172a';
+        ectx.font = 'bold 74px system-ui, sans-serif';
+        ectx.textAlign = 'center';
+        ectx.textBaseline = 'middle';
+        ectx.fillText(kind === 'cheer' ? '★' : '!', 80, 84);
+      }
+      const tex = new THREE.CanvasTexture(ec);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      extraTextures.push(tex);
+      return tex;
+    };
+    cheerEmoteTex = makeEmoteTex('cheer');
+    frustratedEmoteTex = makeEmoteTex('frustrated');
+    emoteSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: cheerEmoteTex,
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    emoteSprite.position.set(0, 4.4, 0);
+    emoteSprite.scale.set(1.5, 1.5, 1);
+    emoteSprite.visible = false;
+    root.add(emoteSprite);
+  }
+
+  const setFinishEmote = (emote: 'cheer' | 'frustrated' | null) => {
+    if (!emoteSprite || currentEmote === emote) return;
+    currentEmote = emote;
+    if (!emote) {
+      emoteSprite.visible = false;
+      return;
+    }
+    const mat = emoteSprite.material as THREE.SpriteMaterial;
+    mat.map = emote === 'cheer' ? cheerEmoteTex : frustratedEmoteTex;
+    mat.needsUpdate = true;
+    emoteSprite.visible = true;
+  };
+
   return {
     root,
     bodyGroup,
@@ -398,6 +547,8 @@ export function buildRallyBuggyRig(options: {
     nitroFlames,
     shieldBubble,
     driverRoot: driverRig.root,
+    emoteSprite,
+    setFinishEmote,
     dispose() {
       root.traverse((obj) => {
         const m = obj as THREE.Mesh;
@@ -407,6 +558,8 @@ export function buildRallyBuggyRig(options: {
         else if (mat) mat.dispose();
       });
       headlightTexture.dispose();
+      contactShadowTex.dispose();
+      extraTextures.forEach((tex) => tex.dispose());
     },
   };
 }

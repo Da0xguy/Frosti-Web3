@@ -184,6 +184,73 @@ function getTrackControlPoints(trackId: RaceTrackId): THREE.Vector3[] {
   ];
 }
 
+function makeRoadSurfaceTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 512;
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext('2d')!;
+
+  // Base packed-slate snow road strip (distinct from untouched bright terrain)
+  const grad = ctx.createLinearGradient(0, 0, w, 0);
+  grad.addColorStop(0.0, '#dce8f6');  // outer snowbank edge
+  grad.addColorStop(0.11, '#f0f6ff'); // raised snowbank crest
+  grad.addColorStop(0.20, '#c8d6e8'); // soft loose shoulder left
+  grad.addColorStop(0.29, '#8fa1b7'); // packed road shoulder
+  grad.addColorStop(0.36, '#58697e'); // dark tire rut left
+  grad.addColorStop(0.42, '#6b7e94'); // rut inner edge
+  grad.addColorStop(0.50, '#9fb0c5'); // packed snow center crown
+  grad.addColorStop(0.58, '#6b7e94'); // rut inner edge
+  grad.addColorStop(0.64, '#58697e'); // dark tire rut right
+  grad.addColorStop(0.71, '#8fa1b7'); // packed road shoulder
+  grad.addColorStop(0.80, '#c8d6e8'); // soft loose shoulder right
+  grad.addColorStop(0.89, '#f0f6ff'); // raised snowbank crest
+  grad.addColorStop(1.0, '#dce8f6');  // outer snowbank edge
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle longitudinal tire tracks & grit streaks for strong forward speed cues
+  for (let i = 0; i < 420; i++) {
+    const x = Math.random() * w;
+    const y = Math.random() * h;
+    const len = 14 + Math.random() * 64;
+    const inRut = Math.abs(x - w * 0.36) < 34 || Math.abs(x - w * 0.64) < 34;
+    ctx.fillStyle = inRut
+      ? `rgba(30, 41, 59, ${0.12 + Math.random() * 0.16})`
+      : `rgba(226, 232, 240, ${0.08 + Math.random() * 0.14})`;
+    ctx.fillRect(x, y, inRut ? 3 + Math.random() * 4 : 2 + Math.random() * 5, len);
+  }
+
+  // Subtle packed center-line tire scuffs & chevron dashed guide on shoulders
+  ctx.strokeStyle = 'rgba(203, 213, 225, 0.38)';
+  ctx.lineWidth = 4;
+  ctx.setLineDash([28, 36]);
+  for (const fx of [0.22, 0.78]) {
+    ctx.beginPath();
+    ctx.moveTo(w * fx, 0);
+    ctx.lineTo(w * fx, h);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+
+  // Fine snow/gravel grain
+  for (let i = 0; i < 1800; i++) {
+    const x = Math.random() * w;
+    const y = Math.random() * h;
+    ctx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.12)';
+    ctx.fillRect(x, y, 2, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 32);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function makeCheckeredCanvasTexture(): THREE.CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 256;
@@ -379,23 +446,22 @@ export function buildRaceTrackWorld(
     normalScale: new THREE.Vector2(0.75, 0.75),
     roughnessMap: assets.snowRoughness,
     color: theme.snowTint,
-    roughness: 0.78,
-    metalness: 0.05,
+    roughness: 0.82,
+    metalness: 0.03,
   });
 
-  const roadMapClone = assets.snowMap.clone();
-  roadMapClone.repeat.set(1, 24);
-  roadMapClone.needsUpdate = true;
-  const roadNormClone = assets.snowNormal.clone();
-  roadNormClone.repeat.set(1, 24);
+  const roadMapClone = makeRoadSurfaceTexture();
+  roadMapClone.anisotropy = assets.roadMap.anisotropy || 4;
+  const roadNormClone = assets.roadNormal.clone();
+  roadNormClone.repeat.set(1, 32);
   roadNormClone.needsUpdate = true;
   const roadMat = new THREE.MeshStandardMaterial({
     map: roadMapClone,
     normalMap: roadNormClone,
-    normalScale: new THREE.Vector2(0.85, 0.85),
+    normalScale: new THREE.Vector2(0.9, 0.9),
     vertexColors: true,
-    roughness: 0.62,
-    metalness: 0.08,
+    roughness: 0.68,
+    metalness: 0.06,
   });
 
   const iceMat = new THREE.MeshPhysicalMaterial({
@@ -408,13 +474,18 @@ export function buildRaceTrackWorld(
     clearcoat: 1.0,
     clearcoatRoughness: 0.08,
     reflectivity: 0.9,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
 
   const rockMat = new THREE.MeshStandardMaterial({
     map: assets.rockMap,
-    color: '#d8e0e8',
-    roughness: 0.94,
-    metalness: 0.02,
+    normalMap: assets.rockNormal,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    color: '#b8c5d6',
+    roughness: 0.86,
+    metalness: 0.04,
   });
 
   const woodMat = new THREE.MeshStandardMaterial({
@@ -425,53 +496,62 @@ export function buildRaceTrackWorld(
   });
 
   const foliageMat = new THREE.MeshStandardMaterial({
-    color: '#16302b',
+    color: '#1b3d35',
     roughness: 0.88,
     metalness: 0.02,
   });
   const snowCapMat = new THREE.MeshStandardMaterial({
-    color: '#dbeafe',
-    roughness: 0.72,
-    metalness: 0.04,
+    color: '#e6f0ff',
+    roughness: 0.74,
+    metalness: 0.03,
   });
   const barkMat = new THREE.MeshStandardMaterial({
-    color: '#3b281c',
-    roughness: 0.95,
+    color: '#4a3223',
+    roughness: 0.94,
   });
 
-  // 1) Custom Ribbon Road Mesh with packed snow center, darker ruts, loose edges & snow banks
+  // 1) Custom Sculpted Ribbon Road Mesh (CCW outward normals pointing UP!)
+  // Cross-section: outer berm -> bank crest -> loose shoulder -> tire rut -> packed crown -> rut -> shoulder -> crest -> berm
   const roadPositions: number[] = [];
   const roadUvs: number[] = [];
   const roadColors: number[] = [];
   const roadIndices: number[] = [];
-  const cols = 7; // -bank, -edge, -rut, center, +rut, +edge, +bank
-  const colFracs = [-1.24, -1.02, -0.42, 0, 0.42, 1.02, 1.24];
-  const colHeights = [1.35, 0.22, -0.06, 0.02, -0.06, 0.22, 1.35];
-  const cBank = new THREE.Color('#dbeafe');
-  const cPacked = new THREE.Color('#f1f5f9');
-  const cRut = new THREE.Color('#475569');
-  const cIceTint = new THREE.Color(theme.iceColor).lerp(new THREE.Color('#cbd5e1'), 0.35);
-  const cWoodTint = new THREE.Color('#a08469');
+  const colFracs = [-1.42, -1.24, -1.08, -0.96, -0.68, -0.36, 0, 0.36, 0.68, 0.96, 1.08, 1.24, 1.42];
+  const colHeights = [-0.55, 1.55, 0.95, 0.16, 0.04, -0.09, 0.04, -0.09, 0.04, 0.16, 0.95, 1.55, -0.55];
+  const cols = colFracs.length;
+  const cOuter = new THREE.Color('#d2e2f4');
+  const cBank = new THREE.Color('#eef5ff');
+  const cLoose = new THREE.Color('#d4dfed');
+  const cPacked = new THREE.Color('#cbd5e1');
+  const cRut = new THREE.Color('#64748b');
+  const cIceTint = new THREE.Color(theme.iceColor).lerp(new THREE.Color('#cbd5e1'), 0.25);
+  const cWoodTint = new THREE.Color('#b08d6c');
 
   for (let i = 0; i <= SAMPLE_COUNT; i++) {
     const sp = samples[i % SAMPLE_COUNT];
     const vCoord = i / SAMPLE_COUNT;
     for (let j = 0; j < cols; j++) {
       const f = colFracs[j];
+      const bridgeLip = sp.isBridge && Math.abs(f) > 1.0 && Math.abs(f) < 1.3 ? 0.25 : 0;
       const pt = sp.pos
         .clone()
         .addScaledVector(sp.right, f * sp.halfWidth)
-        .addScaledVector(sp.up, colHeights[j] + (sp.isBridge && Math.abs(f) > 1.05 ? 0.45 : 0));
+        .addScaledVector(sp.up, colHeights[j] + bridgeLip);
       roadPositions.push(pt.x, pt.y, pt.z);
-      roadUvs.push((f + 1.24) / 2.48, vCoord);
+      roadUvs.push((f + 1.42) / 2.84, vCoord);
 
-      const c = sp.isBridge
+      const af = Math.abs(f);
+      const c = sp.isBridge && af < 1.05
         ? cWoodTint
-        : sp.isIce && Math.abs(f) < 0.9
+        : sp.isIce && af < 0.88
         ? cIceTint
-        : Math.abs(f) > 1.0
+        : af >= 1.32
+        ? cOuter
+        : af >= 1.04
         ? cBank
-        : Math.abs(f) === 0.42
+        : af >= 0.68
+        ? cLoose
+        : Math.abs(af - 0.36) < 0.05
         ? cRut
         : cPacked;
       roadColors.push(c.r, c.g, c.b);
@@ -480,8 +560,9 @@ export function buildRaceTrackWorld(
       const rowA = i * cols;
       const rowB = (i + 1) * cols;
       for (let j = 0; j < cols - 1; j++) {
-        roadIndices.push(rowA + j, rowB + j, rowA + j + 1);
-        roadIndices.push(rowA + j + 1, rowB + j, rowB + j + 1);
+        // Check winding: (rowA+j, rowA+j+1, rowB+j) -> normal points along +up!
+        roadIndices.push(rowA + j, rowA + j + 1, rowB + j);
+        roadIndices.push(rowA + j + 1, rowB + j + 1, rowB + j);
       }
     }
   }
@@ -491,19 +572,38 @@ export function buildRaceTrackWorld(
   roadGeo.setAttribute('color', new THREE.Float32BufferAttribute(roadColors, 3));
   roadGeo.setIndex(roadIndices);
   roadGeo.computeVertexNormals();
+  // Verify outward normals point upward; flip indices automatically if a reversed spline ever inverted them
+  const nAttr = roadGeo.getAttribute('normal') as THREE.BufferAttribute;
+  let nySum = 0;
+  for (let i = 0; i < nAttr.count; i++) nySum += nAttr.getY(i);
+  if (nySum < 0) {
+    const idxArr = roadGeo.getIndex()!.array as Uint16Array | Uint32Array;
+    for (let i = 0; i < idxArr.length; i += 3) {
+      const tmp = idxArr[i + 1];
+      idxArr[i + 1] = idxArr[i + 2];
+      idxArr[i + 2] = tmp;
+    }
+    roadGeo.getIndex()!.needsUpdate = true;
+    roadGeo.computeVertexNormals();
+  }
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
+  roadMesh.castShadow = false;
   group.add(roadMesh);
 
-  // Glossy ice overlay sheet over slippery ice patch segments
+  // Glossy ice overlay sheet flush over slippery ice patch segments
+  const iceBasis = new THREE.Matrix4();
   for (let i = 0; i < SAMPLE_COUNT; i += 2) {
     const sp = samples[i];
     if (!sp.isIce) continue;
     const sp2 = samples[(i + 2) % SAMPLE_COUNT];
-    const len = sp.pos.distanceTo(sp2.pos) + 0.6;
+    const len = sp.pos.distanceTo(sp2.pos) + 0.65;
     const slab = new THREE.Mesh(new THREE.PlaneGeometry(sp.halfWidth * 1.72, len), iceMat);
-    slab.position.copy(sp.pos).lerp(sp2.pos, 0.5).addScaledVector(sp.up, 0.08);
-    slab.lookAt(sp2.pos.clone().addScaledVector(sp2.up, 0.08));
+    const midPos = sp.pos.clone().lerp(sp2.pos, 0.5).addScaledVector(sp.up, 0.08);
+    slab.position.copy(midPos);
+    const localX = new THREE.Vector3().crossVectors(sp.up, sp.tangent).normalize();
+    iceBasis.makeBasis(localX, sp.up, sp.tangent);
+    slab.quaternion.setFromRotationMatrix(iceBasis);
     slab.rotateX(-Math.PI / 2);
     slab.receiveShadow = true;
     group.add(slab);
@@ -661,13 +761,21 @@ export function buildRaceTrackWorld(
   beam.castShadow = true;
   gantry.add(beam);
 
-  const checkerMat = new THREE.MeshBasicMaterial({ map: makeCheckeredCanvasTexture(), side: THREE.DoubleSide });
+  const checkerTex = makeCheckeredCanvasTexture();
+  const checkerMat = new THREE.MeshBasicMaterial({ map: checkerTex, side: THREE.DoubleSide });
+  const checkerLineMat = new THREE.MeshBasicMaterial({
+    map: checkerTex,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   const banner = new THREE.Mesh(new THREE.PlaneGeometry(startSp.halfWidth * 1.9, 1.9), checkerMat);
   banner.position.set(0, 10.6, 0.85);
   gantry.add(banner);
-  const finishLine = new THREE.Mesh(new THREE.PlaneGeometry(startSp.halfWidth * 2.0, 4.2), checkerMat);
+  const finishLine = new THREE.Mesh(new THREE.PlaneGeometry(startSp.halfWidth * 1.95, 4.2), checkerLineMat);
   finishLine.rotation.x = -Math.PI / 2;
-  finishLine.position.set(0, 0.1, 0);
+  finishLine.position.set(0, 0.14, 0);
   gantry.add(finishLine);
 
   const gantryLights: THREE.Mesh[] = [];
@@ -687,36 +795,47 @@ export function buildRaceTrackWorld(
   );
   const checkpointGates: THREE.Group[] = [];
   const checkpointMaterial = new THREE.MeshStandardMaterial({
-    color: '#b8d7e8',
-    emissive: '#0ea5e9',
-    emissiveIntensity: 0.48,
-    metalness: 0.42,
-    roughness: 0.38,
+    color: '#cbd5e1',
+    metalness: 0.55,
+    roughness: 0.34,
   });
   const checkpointAccent = new THREE.MeshStandardMaterial({
     color: '#f8fafc',
-    emissive: '#38bdf8',
-    emissiveIntensity: 0.9,
-    metalness: 0.22,
+    emissive: '#0284c7',
+    emissiveIntensity: 0.65,
+    metalness: 0.25,
     roughness: 0.3,
   });
+  const beaconMat = new THREE.MeshBasicMaterial({ color: '#fbbf24' });
   checkpointS.forEach((s) => {
     const sp = sampleAtS(s);
     const gate = new THREE.Group();
     gate.position.copy(sp.pos);
     gate.lookAt(sp.pos.clone().add(sp.tangent));
-    const postGeometry = new THREE.CylinderGeometry(0.18, 0.24, GAME_FEEL.race.checkpointGateHeight, 8);
-    const beamGeometry = new THREE.BoxGeometry(sp.halfWidth * 2 + 1.4, 0.28, 0.34);
+    const postGeometry = new THREE.CylinderGeometry(0.28, 0.36, GAME_FEEL.race.checkpointGateHeight + 1.2, 10);
+    const beamGeometry = new THREE.BoxGeometry(sp.halfWidth * 2 + 2.4, 0.72, 0.52);
     for (const side of [-1, 1]) {
       const post = new THREE.Mesh(postGeometry, checkpointMaterial);
-      post.position.set(side * (sp.halfWidth + 0.35), GAME_FEEL.race.checkpointGateHeight / 2, 0);
+      post.position.set(side * (sp.halfWidth + 1.15), (GAME_FEEL.race.checkpointGateHeight + 1.2) / 2, 0);
       post.castShadow = true;
       gate.add(post);
     }
     const beam = new THREE.Mesh(beamGeometry, checkpointAccent);
-    beam.position.y = GAME_FEEL.race.checkpointGateHeight;
+    beam.position.y = GAME_FEEL.race.checkpointGateHeight + 0.9;
     beam.castShadow = true;
     gate.add(beam);
+    const cpBanner = new THREE.Mesh(new THREE.PlaneGeometry(sp.halfWidth * 1.95, 0.95), checkerMat);
+    cpBanner.position.set(0, GAME_FEEL.race.checkpointGateHeight + 0.9, 0.28);
+    gate.add(cpBanner);
+    const cpBannerBack = cpBanner.clone();
+    cpBannerBack.position.z = -0.28;
+    cpBannerBack.rotation.y = Math.PI;
+    gate.add(cpBannerBack);
+    for (const side of [-1, 1]) {
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 10), beaconMat);
+      beacon.position.set(side * (sp.halfWidth + 1.15), GAME_FEEL.race.checkpointGateHeight + 1.5, 0);
+      gate.add(beacon);
+    }
     group.add(gate);
     checkpointGates.push(gate);
   });
@@ -746,32 +865,64 @@ export function buildRaceTrackWorld(
     }
   });
 
-  // Grandstands flanking the Start/Finish straight
+  // Grandstands tucked right beside the Start/Finish barriers with roof canopies & banners
+  const canopyMat = new THREE.MeshStandardMaterial({
+    color: theme.isNightVariant ? '#1e3a8a' : '#0284c7',
+    roughness: 0.72,
+    metalness: 0.12,
+  });
   for (const side of [-1, 1]) {
     const stand = new THREE.Group();
     const standCrowdStart = crowdAnchors.length;
-    const deckPos = startSp.pos.clone().addScaledVector(startSp.right, side * (startSp.halfWidth + 5.8)).addScaledVector(startSp.tangent, 12);
+    const deckPos = startSp.pos
+      .clone()
+      .addScaledVector(startSp.right, side * (startSp.halfWidth + 4.2))
+      .addScaledVector(startSp.tangent, 12);
     stand.position.copy(deckPos);
     stand.lookAt(startSp.pos.clone().addScaledVector(startSp.tangent, 12));
-    for (let tier = 0; tier < 3; tier++) {
-      const step = new THREE.Mesh(new THREE.BoxGeometry(24, 0.9, 2.8), woodMat);
-      step.position.set(0, tier * 1.35 + 0.5, -tier * 2.1);
+    for (let tier = 0; tier < 4; tier++) {
+      const step = new THREE.Mesh(new THREE.BoxGeometry(28, 0.92, 2.5), woodMat);
+      step.position.set(0, tier * 1.38 + 0.5, -tier * 1.95);
       step.castShadow = true;
       step.receiveShadow = true;
       stand.add(step);
-      // Place seated/standing cheering spectators across each grandstand tier!
-      for (let seat = -10; seat <= 10; seat += 1.65) {
-        const local = new THREE.Vector3(seat, tier * 1.35 + 0.95, -tier * 2.1);
+      // Cheering spectators packed across each grandstand tier (varied poses/props)
+      for (let seat = -12.4; seat <= 12.4; seat += 1.65) {
+        const local = new THREE.Vector3(seat + (Math.random() - 0.5) * 0.3, tier * 1.38 + 0.96, -tier * 1.95);
         stand.localToWorld(local);
+        const hSeed = Math.abs(Math.round(seat * 3 + tier * 7 + (side > 0 ? 13 : 0)));
+        const isFlag = hSeed % 6 === 0;
         crowdAnchors.push({
           position: local,
           lookAt: startSp.pos.clone().addScaledVector(startSp.tangent, 12),
-          animState: ((seat + tier) % 5 === 0 ? 3 : 1) as CrowdAnchor['animState'],
+          animState: (isFlag ? 5 : hSeed % 5) as CrowdAnchor['animState'],
           phase: Math.random() * Math.PI * 2,
-          colorIndex: Math.floor(Math.random() * 10),
+          speed: 0.8 + Math.random() * 0.45,
+          scale: 0.9 + Math.random() * 0.22,
+          colorIndex: (hSeed + Math.floor(Math.random() * 15)) % 15,
+          prop: isFlag ? 'flag' : 'none',
         });
       }
     }
+    // Roof canopy poles + awning overhead
+    for (const px of [-13.2, 0, 13.2]) {
+      const pillar = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 7.6, 8), woodMat);
+      pillar.position.set(px, 4.1, -6.2);
+      stand.add(pillar);
+    }
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(29.2, 0.48, 8.2), canopyMat);
+    roof.position.set(0, 7.9, -2.9);
+    roof.rotation.x = 0.14;
+    roof.castShadow = true;
+    stand.add(roof);
+    const fascia = new THREE.Mesh(new THREE.BoxGeometry(29.4, 0.72, 0.28), checkerMat);
+    fascia.position.set(0, 7.25, 1.1);
+    stand.add(fascia);
+    // Safety front rail keeping spectators behind barrier visually
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(28.4, 0.18, 0.18), checkpointMaterial);
+    rail.position.set(0, 1.65, 1.15);
+    stand.add(rail);
+
     group.add(stand);
     const standYBeforeGrounding = stand.position.y;
     anchorToGround(stand);
@@ -781,72 +932,91 @@ export function buildRaceTrackWorld(
     }
   }
 
-  // Roaring village bonfire near start/finish
-  const bonfirePos = startSp.pos.clone().addScaledVector(startSp.right, -19).addScaledVector(startSp.tangent, -8);
+  // Roaring village bonfire near start/finish with fire-lit circle of spectators & torches
+  const bonfirePos = startSp.pos.clone().addScaledVector(startSp.right, -18).addScaledVector(startSp.tangent, -8);
   const firePit = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 2.2, 0.65, 10), rockMat);
   firePit.position.copy(bonfirePos);
   group.add(firePit);
   anchorToGround(firePit);
+  const fireY = firePit.position.y;
   const fireFlame = new THREE.Mesh(new THREE.ConeGeometry(1.15, 2.6, 7), flameMat);
-  fireFlame.position.copy(bonfirePos).add(new THREE.Vector3(0, 1.45, 0));
+  fireFlame.position.set(bonfirePos.x, fireY + 1.5, bonfirePos.z);
   group.add(fireFlame);
   const fireLight = new THREE.PointLight('#ff7b1c', 55, 58, 1.4);
-  fireLight.position.copy(bonfirePos).add(new THREE.Vector3(0, 3.2, 0));
+  fireLight.position.set(bonfirePos.x, fireY + 3.2, bonfirePos.z);
   group.add(fireLight);
   flickerLights.push({ light: fireLight, flame: fireFlame, baseIntensity: 55, phase: 0.4 });
-  for (let i = 0; i < 10; i++) {
-    const a = (i / 10) * Math.PI * 2;
+  for (let i = 0; i < 16; i++) {
+    const ring = i < 10 ? 3.8 : 6.1;
+    const a = (i / (i < 10 ? 10 : 6)) * Math.PI * 2 + (i < 10 ? 0 : 0.35);
+    const cx = bonfirePos.x + Math.cos(a) * ring;
+    const cz = bonfirePos.z + Math.sin(a) * ring;
     crowdAnchors.push({
-      position: bonfirePos.clone().add(new THREE.Vector3(Math.cos(a) * 3.8, 0, Math.sin(a) * 3.8)),
-      lookAt: startSp.pos.clone(),
-      animState: (i % 2 === 0 ? 2 : 3) as CrowdAnchor['animState'],
+      position: new THREE.Vector3(cx, groundHeightAt(cx, cz, fireY), cz),
+      lookAt: i % 3 === 0 ? bonfirePos.clone() : startSp.pos.clone(),
+      animState: (i % 5) as CrowdAnchor['animState'],
       phase: Math.random() * 6.28,
-      colorIndex: i,
+      speed: 0.8 + Math.random() * 0.42,
+      scale: 0.9 + Math.random() * 0.22,
+      colorIndex: i % 15,
+      prop: i % 4 === 0 ? 'torch' : i % 5 === 1 ? 'flag' : 'none',
       nearFire: true,
     });
   }
 
-  // Key crowd clusters around the track (first corner, bridge, hairpin, finish)
+  // Key crowd clusters tightly lining barriers around corners, bridge, hairpin, cave, and finish
   const zones: TrackZoneMarker[] = [
-    { t: 0.0, label: 'Village Start / Finish', crowdCount: 40, hasFire: true, hasGrandstand: true },
-    { t: 0.14, label: 'Timberline Sweep', crowdCount: 24, hasFire: true },
-    { t: 0.26, label: 'Waterfall Bridge', crowdCount: 26, hasFire: true },
-    { t: 0.48, label: 'Glacier Hairpin', crowdCount: 30, hasFire: true },
-    { t: 0.62, label: 'Ice Cave Tunnel', crowdCount: 14 },
-    { t: 0.82, label: 'Final Ascent', crowdCount: 28, hasFire: true },
+    { t: 0.0, label: 'Village Start / Finish', crowdCount: 48, hasFire: true, hasGrandstand: true },
+    { t: 0.14, label: 'Timberline Sweep', crowdCount: 38, hasFire: true },
+    { t: 0.26, label: 'Waterfall Bridge', crowdCount: 34, hasFire: true },
+    { t: 0.38, label: 'Pine Ridge Bend', crowdCount: 28, hasFire: false },
+    { t: 0.48, label: 'Glacier Hairpin', crowdCount: 46, hasFire: true },
+    { t: 0.62, label: 'Ice Cave Tunnel', crowdCount: 20 },
+    { t: 0.74, label: 'Frost Chicanes', crowdCount: 28, hasFire: true },
+    { t: 0.86, label: 'Final Ascent', crowdCount: 38, hasFire: true },
   ];
 
   zones.slice(1).forEach((zone, zIdx) => {
     const sp = samples[Math.floor(zone.t * SAMPLE_COUNT) % SAMPLE_COUNT];
     for (let i = 0; i < zone.crowdCount; i++) {
       const side = i % 2 === 0 ? 1 : -1;
-      const spread = (i / zone.crowdCount - 0.5) * 28;
+      const row = Math.floor(i / 2) % 2;
+      const spread = (i / zone.crowdCount - 0.5) * 38;
       const pos = sp.pos
         .clone()
-        .addScaledVector(sp.right, side * (sp.halfWidth + 2.2 + (i % 2) * 0.55))
+        .addScaledVector(sp.right, side * (sp.halfWidth + 2.05 + row * 1.45))
         .addScaledVector(sp.tangent, spread);
       pos.y = groundHeightAt(pos.x, pos.z, pos.y);
+      const isTorch = Boolean(zone.hasFire && i < 6 && i % 2 === 0);
+      const isFlag = !isTorch && i % 6 === 0;
       crowdAnchors.push({
         position: pos,
         lookAt: sp.pos.clone(),
-        animState: (i % 4) as CrowdAnchor['animState'],
+        animState: (isFlag ? 5 : (i + zIdx) % 5) as CrowdAnchor['animState'],
         phase: Math.random() * 6.28,
-        colorIndex: (i + zIdx * 3) % 10,
-        nearFire: Boolean(zone.hasFire && i < 6),
+        speed: 0.78 + Math.random() * 0.48,
+        scale: 0.88 + Math.random() * 0.24,
+        colorIndex: (i * 3 + zIdx * 5) % 15,
+        prop: isTorch ? 'torch' : isFlag ? 'flag' : 'none',
+        nearFire: Boolean(zone.hasFire && i < 8),
       });
     }
     if (zone.hasFire) {
-      const torchPos = sp.pos.clone().addScaledVector(sp.right, sp.halfWidth + 4.4);
+      const torchPos = sp.pos.clone().addScaledVector(sp.right, sp.halfWidth + 2.8);
+      const tGroup = new THREE.Group();
+      tGroup.position.copy(torchPos);
       const tPost = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, 3.2, 6), woodMat);
-      tPost.position.copy(torchPos).add(new THREE.Vector3(0, 1.6, 0));
-      group.add(tPost);
+      tPost.position.set(0, 1.6, 0);
+      tGroup.add(tPost);
       const tFlame = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.1, 6), flameMat);
-      tFlame.position.copy(torchPos).add(new THREE.Vector3(0, 3.6, 0));
-      group.add(tFlame);
-      const tLight = new THREE.PointLight(theme.lanternColor, 32, 36, 1.5);
-      tLight.position.copy(torchPos).add(new THREE.Vector3(0, 4.1, 0));
+      tFlame.position.set(0, 3.6, 0);
+      tGroup.add(tFlame);
+      group.add(tGroup);
+      anchorToGround(tGroup);
+      const tLight = new THREE.PointLight(theme.lanternColor, 34, 40, 1.5);
+      tLight.position.set(tGroup.position.x, tGroup.position.y + 4.1, tGroup.position.z);
       group.add(tLight);
-      flickerLights.push({ light: tLight, flame: tFlame, baseIntensity: 32, phase: zIdx * 1.9 });
+      flickerLights.push({ light: tLight, flame: tFlame, baseIntensity: 34, phase: zIdx * 1.9 });
     }
   });
 
@@ -854,9 +1024,9 @@ export function buildRaceTrackWorld(
   let lighthouseBeam: THREE.Object3D | undefined;
   const lmSp = samples[Math.floor(SAMPLE_COUNT * 0.44)];
   const lmPos = lmSp.pos.clone().addScaledVector(lmSp.right, -34);
+  lmPos.y = groundHeightAt(lmPos.x, lmPos.z, lmPos.y);
 
   if (theme.landmarkType === 'tusk_arch') {
-    // Giant Mammothic Tusk Arch spanning over the road at t ≈ 0.44!
     const archMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.42, metalness: 0.08 });
     for (const side of [-1, 1]) {
       const tusk = new THREE.Mesh(new THREE.TorusGeometry(18, 1.9, 10, 26, Math.PI * 0.56), archMat);
@@ -894,7 +1064,6 @@ export function buildRaceTrackWorld(
     group.add(beamPivot);
     lighthouseBeam = beamPivot;
   } else {
-    // Ruined polar watchtower with amber beacon brazier
     const ruin = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 5.6, 26, 9), rockMat);
     ruin.position.copy(lmPos).add(new THREE.Vector3(0, 13, 0));
     group.add(ruin);
@@ -929,7 +1098,7 @@ export function buildRaceTrackWorld(
   }> = [];
   const pineStep =
     options.quality === 'low'
-      ? 8
+      ? 5
       : options.quality === 'high'
       ? GAME_FEEL.visuals.roadsidePineStepHigh
       : GAME_FEEL.visuals.roadsidePineStepMedium;
@@ -937,17 +1106,17 @@ export function buildRaceTrackWorld(
     const sp = samples[i];
     if (sp.isBridge || sp.isTunnel) continue;
     for (const side of [-1, 1]) {
-      const dist = sp.halfWidth + 14 + ((i * 7 + (side > 0 ? 3 : 0)) % 22);
+      const dist = sp.halfWidth + 6.8 + ((i * 7 + (side > 0 ? 3 : 0)) % 16);
       const pos = sp.pos.clone().addScaledVector(sp.right, side * dist);
       if (i % (pineStep * 2) === 0) {
         detailedPines.push({
           position: pos,
           groundY: groundHeightAt(pos.x, pos.z, pos.y),
-          scale: 0.95 + ((i * 13) % 45) / 100,
+          scale: 0.92 + ((i * 13) % 48) / 100,
           rotation: (i * 1.7) % 6.28,
         });
       } else {
-        const h = 15 + (i % 7);
+        const h = 13 + (i % 7);
         billboardPines.push({
           position: pos,
           groundY: groundHeightAt(pos.x, pos.z, pos.y),
@@ -980,6 +1149,7 @@ export function buildRaceTrackWorld(
       trunkInstances.setMatrixAt(index, pineDummy.matrix);
     }
     trunkInstances.instanceMatrix.needsUpdate = true;
+    trunkInstances.computeBoundingSphere();
     group.add(trunkInstances);
 
     const tiers = [
@@ -1022,6 +1192,8 @@ export function buildRaceTrackWorld(
       }
       boughInstances.instanceMatrix.needsUpdate = true;
       snowInstances.instanceMatrix.needsUpdate = true;
+      boughInstances.computeBoundingSphere();
+      snowInstances.computeBoundingSphere();
       group.add(boughInstances, snowInstances);
     });
   }
@@ -1060,9 +1232,9 @@ export function buildRaceTrackWorld(
   const barrierPostGeo = new THREE.BoxGeometry(0.18, 0.9, 0.18);
   const barrierRailGeo = new THREE.CylinderGeometry(0.23, 0.23, 5.2, 8);
   const barrierCapGeo = new THREE.BoxGeometry(0.44, 0.12, 5.2);
-  for (let i = 0; i < SAMPLE_COUNT; i += 6) {
+  for (let i = 0; i < SAMPLE_COUNT; i += 5) {
     const sp = samples[i];
-    if (Math.abs(sp.bank) > 0.08 && !sp.isBridge) {
+    if (Math.abs(sp.bank) > 0.075 && !sp.isBridge) {
       const outSide = sp.bank > 0 ? -1 : 1;
       const barrierPos = sp.pos.clone().addScaledVector(sp.right, outSide * (sp.halfWidth + 1.2));
       const railGroup = new THREE.Group();
@@ -1083,25 +1255,25 @@ export function buildRaceTrackWorld(
       group.add(railGroup);
       anchorToGround(railGroup);
 
-      if (i % 12 === 0) {
-        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.8 + (i % 3), 1), rockMat);
-        rock.position.copy(sp.pos).addScaledVector(sp.right, outSide * (sp.halfWidth + 9.5));
-        rock.scale.set(1.2, 1.4, 1.6);
+      if (i % 10 === 0) {
+        const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(3.2 + (i % 3), 1), rockMat);
+        rock.position.copy(sp.pos).addScaledVector(sp.right, outSide * (sp.halfWidth + 6.5));
+        rock.scale.set(1.15, 1.25, 1.45);
         group.add(rock);
         anchorToGround(rock);
       }
     }
-    if (i % 18 === 0) {
-      const side = (i / 18) % 2 === 0 ? 1 : -1;
-      const pPos = sp.pos.clone().addScaledVector(sp.right, side * (sp.halfWidth + 2.2));
+    if (i % 10 === 0) {
+      const side = (i / 10) % 2 === 0 ? 1 : -1;
+      const pPos = sp.pos.clone().addScaledVector(sp.right, side * (sp.halfWidth + 2.0));
       const flagGroup = new THREE.Group();
       flagGroup.position.copy(pPos);
       flagGroup.rotation.y = Math.atan2(sp.tangent.x, sp.tangent.z);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5.6, 5), woodMat);
-      pole.position.set(0, 2.8, 0);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 5.4, 5), woodMat);
+      pole.position.set(0, 2.7, 0);
       flagGroup.add(pole);
-      const fl = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.1, 4, 1), flagMat);
-      fl.position.set(1.1, 4.9, 0);
+      const fl = new THREE.Mesh(new THREE.PlaneGeometry(2.2, 1.05, 4, 1), flagMat);
+      fl.position.set(1.1, 4.75, 0);
       flagGroup.add(fl);
       group.add(flagGroup);
       anchorToGround(flagGroup);
@@ -1109,23 +1281,60 @@ export function buildRaceTrackWorld(
     }
   }
 
+  // Dense roadside boulders / snow drifts just outside the snowbanks for crisp parallax speed cues
+  const boulderMax = SAMPLE_COUNT;
+  const boulderInstances = new THREE.InstancedMesh(
+    new THREE.DodecahedronGeometry(1.15, 0),
+    rockMat,
+    boulderMax
+  );
+  const boulderDummy = new THREE.Object3D();
+  let boulderIndex = 0;
+  for (let i = 0; i < SAMPLE_COUNT; i += 2) {
+    const sp = samples[i];
+    if (sp.isBridge || sp.isTunnel) continue;
+    const side = i % 4 === 0 ? 1 : -1;
+    const offset = sp.halfWidth + 3.4 + ((i * 11) % 30) * 0.12;
+    const bx = sp.pos.x + sp.right.x * side * offset;
+    const bz = sp.pos.z + sp.right.z * side * offset;
+    const by = groundHeightAt(bx, bz, sp.pos.y);
+    const sx = 0.7 + ((i * 17) % 10) * 0.1;
+    const sy = 0.55 + ((i * 7) % 10) * 0.08;
+    const sz = 0.75 + ((i * 13) % 10) * 0.11;
+    boulderDummy.position.set(bx, by + sy * 0.35, bz);
+    boulderDummy.rotation.set(i * 0.4, i * 1.1, i * 0.25);
+    boulderDummy.scale.set(sx, sy, sz);
+    boulderDummy.updateMatrix();
+    boulderInstances.setMatrixAt(boulderIndex++, boulderDummy.matrix);
+  }
+  boulderInstances.count = boulderIndex;
+  boulderInstances.instanceMatrix.needsUpdate = true;
+  boulderInstances.computeBoundingSphere();
+  group.add(boulderInstances);
+
+  // High-frequency roadside snow poles with alternating amber turn / cyan straight reflector caps
   const markerCount = Math.ceil(SAMPLE_COUNT / GAME_FEEL.visuals.roadsideMarkerStep) * 2;
   const markerPost = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.1, GAME_FEEL.visuals.roadsideMarkerHeight, 0.1),
+    new THREE.BoxGeometry(0.11, GAME_FEEL.visuals.roadsideMarkerHeight, 0.11),
     new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.72 }),
     markerCount
   );
   const markerCaps = new THREE.InstancedMesh(
-    new THREE.BoxGeometry(0.18, 0.2, 0.14),
-    new THREE.MeshStandardMaterial({ color: '#38bdf8', emissive: '#0ea5e9', emissiveIntensity: 0.45 }),
+    new THREE.BoxGeometry(0.22, 0.26, 0.18),
+    new THREE.MeshBasicMaterial({ color: '#ffffff' }),
     markerCount
   );
   markerPost.instanceMatrix.setUsage(THREE.StaticDrawUsage);
   markerCaps.instanceMatrix.setUsage(THREE.StaticDrawUsage);
   const markerDummy = new THREE.Object3D();
+  const cyanCapColor = new THREE.Color('#38bdf8');
+  const amberCapColor = new THREE.Color('#fb923c');
   let markerIndex = 0;
   for (let i = 0; i < SAMPLE_COUNT; i += GAME_FEEL.visuals.roadsideMarkerStep) {
     const sp = samples[i];
+    if (sp.isTunnel) continue;
+    const isTurnOuter = Math.abs(sp.bank) > 0.06;
+    const outerSide = sp.bank > 0 ? -1 : 1;
     for (const side of [-1, 1]) {
       const x = sp.pos.x + sp.right.x * side * (sp.halfWidth + GAME_FEEL.visuals.roadsideMarkerOffset);
       const z = sp.pos.z + sp.right.z * side * (sp.halfWidth + GAME_FEEL.visuals.roadsideMarkerOffset);
@@ -1134,9 +1343,13 @@ export function buildRaceTrackWorld(
       markerDummy.rotation.set(0, Math.atan2(sp.tangent.x, sp.tangent.z), 0);
       markerDummy.updateMatrix();
       markerPost.setMatrixAt(markerIndex, markerDummy.matrix);
-      markerDummy.position.y += GAME_FEEL.visuals.roadsideMarkerHeight * 0.32;
+      markerDummy.position.y += GAME_FEEL.visuals.roadsideMarkerHeight * 0.36;
       markerDummy.updateMatrix();
       markerCaps.setMatrixAt(markerIndex, markerDummy.matrix);
+      markerCaps.setColorAt(
+        markerIndex,
+        isTurnOuter && side === outerSide ? amberCapColor : cyanCapColor
+      );
       markerIndex += 1;
     }
   }
@@ -1144,6 +1357,9 @@ export function buildRaceTrackWorld(
   markerCaps.count = markerIndex;
   markerPost.instanceMatrix.needsUpdate = true;
   markerCaps.instanceMatrix.needsUpdate = true;
+  if (markerCaps.instanceColor) markerCaps.instanceColor.needsUpdate = true;
+  markerPost.computeBoundingSphere();
+  markerCaps.computeBoundingSphere();
   group.add(markerPost, markerCaps);
 
   // 9) Strategic Boost Pads & Pickups (before long straights & risky off-line corners)
@@ -1155,16 +1371,20 @@ export function buildRaceTrackWorld(
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   });
+  const padBasis = new THREE.Matrix4();
+  const padLocalX = new THREE.Vector3();
   [0.10, 0.34, 0.56, 0.79, 0.91].forEach((frac, idx) => {
     const sp = sampleAtS(frac * totalLength);
     const lat = idx % 2 === 0 ? 0 : idx % 3 === 0 ? 3.5 : -3.5;
     const pad = new THREE.Group();
     pad.position.copy(sp.pos).addScaledVector(sp.right, lat).addScaledVector(sp.up, 0.16);
-    pad.rotation.y = Math.atan2(sp.tangent.x, sp.tangent.z);
+    padLocalX.crossVectors(sp.up, sp.tangent).normalize();
+    padBasis.makeBasis(padLocalX, sp.up, sp.tangent);
+    pad.quaternion.setFromRotationMatrix(padBasis);
     for (let row = -1; row <= 1; row += 1) {
       for (const side of [-1, 1]) {
-        const chevron = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.07, 2.2), boostMat);
-        chevron.position.set(side * 0.48, 0, row * 1.65);
+        const chevron = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 2.3), boostMat);
+        chevron.position.set(side * 0.54, 0, row * 1.75);
         chevron.rotation.y = side * 0.58;
         pad.add(chevron);
       }
@@ -1172,6 +1392,18 @@ export function buildRaceTrackWorld(
     group.add(pad);
     boostPads.push({ s: sp.s, lateral: lat, radius: 4.5, mesh: pad });
   });
+
+  const pickupGlowCanvas = document.createElement('canvas');
+  pickupGlowCanvas.width = 64;
+  pickupGlowCanvas.height = 64;
+  const pgCtx = pickupGlowCanvas.getContext('2d')!;
+  const pgGrad = pgCtx.createRadialGradient(32, 32, 2, 32, 32, 32);
+  pgGrad.addColorStop(0, 'rgba(255,255,255,0.9)');
+  pgGrad.addColorStop(0.4, 'rgba(255,255,255,0.35)');
+  pgGrad.addColorStop(1, 'rgba(255,255,255,0)');
+  pgCtx.fillStyle = pgGrad;
+  pgCtx.fillRect(0, 0, 64, 64);
+  const pickupGlowTex = new THREE.CanvasTexture(pickupGlowCanvas);
 
   const pickups: TrackPickup[] = [];
   const pickupDefs: Array<{ frac: number; lat: number; kind: TrackPickup['kind'] }> = [
@@ -1228,18 +1460,30 @@ export function buildRaceTrackWorld(
     }
     pg.add(icon);
     const halo = new THREE.Mesh(
-      new THREE.TorusGeometry(1.45, 0.07, 6, 24),
+      new THREE.TorusGeometry(1.5, 0.08, 6, 24),
       new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.7,
+        opacity: 0.75,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
     halo.rotation.x = Math.PI / 2;
     pg.add(halo);
-    const worldPos = sp.pos.clone().addScaledVector(sp.right, pd.lat).addScaledVector(sp.up, 1.65);
+    const glowSprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: pickupGlowTex,
+        color,
+        transparent: true,
+        opacity: 0.55,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    glowSprite.scale.set(4.4, 4.4, 1);
+    pg.add(glowSprite);
+    const worldPos = sp.pos.clone().addScaledVector(sp.right, pd.lat).addScaledVector(sp.up, 1.75);
     pg.position.copy(worldPos);
     group.add(pg);
     pickups.push({
@@ -1323,6 +1567,8 @@ export function buildRaceTrackWorld(
       snowNormClone.dispose();
       roadMapClone.dispose();
       roadNormClone.dispose();
+      checkerTex.dispose();
+      pickupGlowTex.dispose();
     },
   };
 }

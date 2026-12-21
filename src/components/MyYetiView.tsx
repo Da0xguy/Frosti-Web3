@@ -279,10 +279,10 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold">{ch.name}</span>
-                          <span className="text-[10px] font-semibold text-sky-300">{ch.title}</span>
+                          <span className="text-xs font-bold text-white">{ch.name}</span>
+                          <span className="text-[10px] font-semibold text-sky-200">{ch.title}</span>
                         </div>
-                        <p className="text-[11px] text-slate-400 truncate mt-0.5">{ch.description}</p>
+                        <p className="text-[11px] text-slate-200 truncate mt-0.5">{ch.description}</p>
                       </button>
                     );
                   })}
@@ -319,8 +319,8 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                         onClick={() => setStarterOutfit(oid)}
                         className={`rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors truncate ${
                           starterOutfit === oid
-                            ? 'border-sky-400 bg-sky-500/15 text-white'
-                            : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-white'
+                            ? 'border-sky-300 bg-sky-500/20 text-white'
+                            : 'border-slate-700 bg-slate-900/75 text-slate-200 hover:text-white'
                         }`}
                       >
                         {oid === 'outfit_hoodie' ? 'Winter Hoodie' : 'Bare Fur'}
@@ -342,8 +342,8 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                       onClick={() => void onChangeColorway(cw.id)}
                       className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
                         selectedColorway === cw.id
-                          ? 'border-sky-400 bg-sky-500/15 text-white'
-                          : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-white'
+                          ? 'border-sky-300 bg-sky-500/20 text-white'
+                          : 'border-slate-700 bg-slate-900/75 text-slate-200 hover:text-white'
                       }`}
                     >
                       <span
@@ -369,8 +369,8 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                       onClick={() => setAuthMethod(method)}
                       className={`rounded-lg border px-2.5 py-2 text-xs font-medium transition-colors whitespace-nowrap truncate ${
                         authMethod === method
-                          ? 'border-sky-400 bg-sky-500/15 text-sky-200'
-                          : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-slate-200'
+                          ? 'border-sky-300 bg-sky-500/20 text-sky-100'
+                          : 'border-slate-700 bg-slate-900/75 text-slate-200 hover:text-white'
                       }`}
                     >
                       {method}
@@ -416,7 +416,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void onChangeCustomColors(undefined)}
-                    className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white"
+                    className="inline-flex items-center gap-1 text-[11px] text-slate-200 hover:text-white"
                   >
                     <RotateCcw className="h-3 w-3" />
                     Reset
@@ -507,22 +507,22 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             outfitId={activeOutfit}
           />
 
-          <div className="space-y-2 rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 font-mono text-xs text-slate-400">
+          <div className="space-y-2 rounded-xl border border-slate-700/80 bg-slate-900/80 p-3.5 font-mono text-xs text-slate-200">
             <div className="flex items-center justify-between gap-2">
               <span>Active Hero</span>
-              <span className="text-sky-300 font-semibold">{activeCharacter.name} ({activeCharacter.species})</span>
+              <span className="text-sky-200 font-semibold">{activeCharacter.name} ({activeCharacter.species})</span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span>Object ID</span>
-              <span className="text-sky-300 truncate max-w-[205px]">{yeti.objectId}</span>
+              <span className="text-sky-200 truncate max-w-[205px]">{yeti.objectId}</span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span>Owner ({yeti.authMethod})</span>
-              <span className="text-slate-200 truncate max-w-[205px]">{yeti.ownerAddress}</span>
+              <span className="text-slate-50 truncate max-w-[205px]">{yeti.ownerAddress}</span>
             </div>
             <div className="flex items-center justify-between gap-2">
               <span>State Version</span>
-              <span className="text-slate-200 tabular-nums">v{yeti.version} · Sui Testnet</span>
+              <span className="text-slate-50 tabular-nums">v{yeti.version} · Sui Testnet</span>
             </div>
           </div>
         </div>
@@ -547,27 +547,27 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             </div>
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 tabular-nums">
-              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-                <span className="text-xs text-slate-400 block">Frost Gems</span>
-                <span className="font-mono text-lg font-semibold text-sky-300 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
+                <span className="text-xs text-slate-200 block">Frost Gems</span>
+                <span className="font-mono text-lg font-semibold text-sky-200 flex items-center gap-1.5">
                   <Gem className="h-4 w-4" aria-hidden="true" />
                   {yeti.frostGems}
                 </span>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-                <span className="text-xs text-slate-400 block">Well Drops</span>
-                <span className="font-mono text-lg font-semibold text-cyan-300 flex items-center gap-1.5">
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
+                <span className="text-xs text-slate-200 block">Well Drops</span>
+                <span className="font-mono text-lg font-semibold text-cyan-200 flex items-center gap-1.5">
                   <Droplets className="h-4 w-4" aria-hidden="true" />
                   {yeti.wellDropsContributed}
                 </span>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-                <span className="text-xs text-slate-400 block">High Score</span>
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
+                <span className="text-xs text-slate-200 block">High Score</span>
                 <span className="font-mono text-lg font-semibold text-white">{yeti.highScore}</span>
               </div>
-              <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-                <span className="text-xs text-slate-400 block">Runs Stored</span>
-                <span className="font-mono text-lg font-semibold text-emerald-300">
+              <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
+                <span className="text-xs text-slate-200 block">Runs Stored</span>
+                <span className="font-mono text-lg font-semibold text-emerald-200">
                   {yeti.runsCompleted}
                 </span>
               </div>
@@ -575,9 +575,9 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
           </div>
 
           {/* Active Hero Summary (switch heroes via Character Roster above) */}
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
-            <span className="text-slate-400">Active Roster Hero</span>
-            <span className="font-semibold text-sky-300">{activeCharacter.name} · {activeCharacter.title}</span>
+          <div className="rounded-xl border border-slate-700/80 bg-slate-900/75 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
+            <span className="text-slate-200">Active Roster Hero</span>
+            <span className="font-semibold text-sky-200">{activeCharacter.name} · {activeCharacter.title}</span>
           </div>
 
           {/* Preset Colorways + Custom Color Studio */}
@@ -606,8 +606,8 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                   onClick={() => void onChangeColorway(cw.id)}
                   className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-colors ${
                     selectedColorway === cw.id
-                      ? 'border-sky-400 bg-sky-500/15 text-white'
-                      : 'border-slate-700 bg-slate-900/60 text-slate-400 hover:text-white'
+                      ? 'border-sky-300 bg-sky-500/20 text-white'
+                      : 'border-slate-700 bg-slate-900/75 text-slate-200 hover:text-white'
                   }`}
                 >
                   <span
@@ -665,7 +665,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-white">On-Chain Evolution Forge</h3>
-                <p className="text-xs text-slate-400">
+                <p className="text-xs text-slate-200">
                   {nextStage
                     ? `Next Stage: ${nextStage} (${yeti.xp} / ${requiredXp} XP)`
                     : 'Maximum Evolution Reached: Apex Lofi'}
@@ -676,7 +676,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                   type="button"
                   onClick={handleEvolveClick}
                   disabled={busy || yeti.xp < requiredXp}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-45 transition-colors whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400 disabled:cursor-not-allowed disabled:border disabled:border-slate-600 disabled:bg-slate-800 disabled:text-slate-200 transition-colors whitespace-nowrap shrink-0"
                 >
                   <Zap className="h-3.5 w-3.5" />
                   Evolve Hero
@@ -712,7 +712,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 </h3>
                 <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} />
               </div>
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-slate-200">
                 Clear levels across all 6 arcade games to earn stars, coins, special badges, and unlock Endless &amp; Bonus stages.
               </p>
             </div>
@@ -731,27 +731,27 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 tabular-nums">
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-              <span className="text-xs text-slate-400 block">Levels Cleared</span>
+            <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
+              <span className="text-xs text-slate-200 block">Levels Cleared</span>
               <span className="font-mono text-xl font-bold text-white">
                 {progStats.levelsCompleted} / 60
               </span>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-              <span className="text-xs text-slate-400 block">Total Stars</span>
-              <span className="font-mono text-xl font-bold text-amber-300">
+            <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
+              <span className="text-xs text-slate-200 block">Total Stars</span>
+              <span className="font-mono text-xl font-bold text-amber-200">
                 {progStats.totalStars} / 180
               </span>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-              <span className="text-xs text-slate-400 block">Arcade Coins</span>
-              <span className="font-mono text-xl font-bold text-cyan-300">
+            <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
+              <span className="text-xs text-slate-200 block">Arcade Coins</span>
+              <span className="font-mono text-xl font-bold text-cyan-200">
                 {progressDoc.coins.toLocaleString()}
               </span>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3">
-              <span className="text-xs text-slate-400 block">Achievements</span>
-              <span className="font-mono text-xl font-bold text-emerald-300">
+            <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
+              <span className="text-xs text-slate-200 block">Achievements</span>
+              <span className="font-mono text-xl font-bold text-emerald-200">
                 {progressDoc.achievements.length}
               </span>
             </div>
@@ -781,7 +781,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                       style={{ width: `${Math.round((done / 10) * 100)}%` }}
                     />
                   </div>
-                  <div className="text-[10px] text-slate-400 font-mono">
+                  <div className="text-[10px] text-slate-200 font-mono">
                     {done}/10 regular levels cleared
                   </div>
                 </div>
@@ -801,7 +801,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 Blockchain Player Data Storage (Sui + Walrus)
               </h3>
             </div>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-200">
               Your hero choice, wearable clothes, custom color palette, stats, and match records are hashed with SHA-256 and archived on Walrus Testnet + anchored to Sui.
             </p>
           </div>
@@ -822,35 +822,35 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
         </div>
 
         <div className="grid gap-3 md:grid-cols-3 font-mono text-xs">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 space-y-1">
-            <span className="text-slate-400 block">Sui Wallet &amp; Testnet Balance</span>
+          <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3.5 space-y-1">
+            <span className="text-slate-200 block">Sui Wallet &amp; Testnet Balance</span>
             <span className="text-white font-semibold block truncate">
               {walletAddress
                 ? `${walletAddress.slice(0, 8)}...${walletAddress.slice(-6)}`
                 : 'Sponsored Guest Vault'}
             </span>
-            <span className="text-emerald-300 block">
+            <span className="text-emerald-200 block">
               {walletInfo
                 ? `${walletInfo.suiBalanceFormatted} · ${walletInfo.profileObjects.length} Move Obj`
                 : 'Sui Testnet Anchor Active'}
             </span>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 space-y-1">
-            <span className="text-slate-400 block">SHA-256 On-Chain State Root</span>
-            <span className="text-sky-300 font-semibold block truncate">
+          <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3.5 space-y-1">
+            <span className="text-slate-200 block">SHA-256 On-Chain State Root</span>
+            <span className="text-sky-200 font-semibold block truncate">
               {yeti.blockchain?.stateRootHash || 'Pending snapshot'}
             </span>
-            <span className="text-slate-400 block">
+            <span className="text-slate-200 block">
               {yeti.blockchain?.lastSyncedAt
                 ? `Synced ${new Date(yeti.blockchain.lastSyncedAt).toLocaleTimeString()}`
                 : 'Ready to anchor'}
             </span>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-3.5 space-y-1">
-            <span className="text-slate-400 block">Walrus Decentralized Blob ID</span>
-            <span className="text-cyan-300 font-semibold block truncate">
+          <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3.5 space-y-1">
+            <span className="text-slate-200 block">Walrus Decentralized Blob ID</span>
+            <span className="text-cyan-200 font-semibold block truncate">
               {yeti.blockchain?.walrusBlobId || 'Click Archive to store on Walrus'}
             </span>
             {yeti.blockchain?.walrusUrl ? (
@@ -858,13 +858,13 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 href={yeti.blockchain.walrusUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-sky-400 hover:text-sky-300 underline underline-offset-2"
+                className="inline-flex items-center gap-1 text-sky-300 hover:text-sky-200 underline underline-offset-2"
               >
                 Verify Blob on Walrus
                 <ExternalLink className="h-3 w-3" />
               </a>
             ) : (
-              <span className="text-slate-500 block">walrus-testnet.walrus.space</span>
+              <span className="text-slate-300 block">walrus-testnet.walrus.space</span>
             )}
           </div>
         </div>
@@ -875,12 +875,12 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h3 className="font-display text-2xl text-white">Clothes &amp; Cosmetic Wardrobe</h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-slate-200">
               Equip clothes, hats, scarves, and trails across both 3D &amp; 2D game modes. Stored on-chain via Sui Dynamic Fields.
             </p>
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg bg-slate-900 p-1 border border-slate-800">
+          <div className="flex items-center gap-1 rounded-lg bg-slate-900 p-1 border border-slate-700">
             {(['outfit', 'hat', 'scarf', 'trail'] as const).map((slot) => (
               <button
                 key={slot}
@@ -889,7 +889,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 className={`rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   activeSlot === slot
                     ? 'bg-sky-500 text-slate-950 font-semibold'
-                    : 'text-slate-400 hover:text-white'
+                    : 'text-slate-200 hover:text-white'
                 }`}
               >
                 {SLOT_LABELS[slot]}
@@ -906,19 +906,21 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             return (
               <div
                 key={item.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#0D1C30] p-4 space-y-4"
+                className={`flex flex-col justify-between rounded-xl border p-4 space-y-4 ${
+                  !unlocked ? 'border-dashed border-slate-600 bg-[#091627]' : 'border-slate-700 bg-[#0D1C30]'
+                }`}
               >
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-white text-sm">{item.name}</span>
                     <span
-                      className="h-4 w-4 rounded-sm border border-slate-700 shrink-0"
+                      className="h-4 w-4 rounded-sm border border-white/30 shrink-0"
                       style={{ backgroundColor: item.colorHex }}
                       aria-hidden="true"
                     />
                   </div>
-                  <p className="text-xs leading-relaxed text-slate-400">{item.description}</p>
-                  <p className="font-mono text-[11px] text-slate-500 truncate">
+                  <p className="text-xs leading-relaxed text-slate-200">{item.description}</p>
+                  <p className="font-mono text-[11px] text-slate-300 truncate">
                     {item.walrusBlobId}
                   </p>
                 </div>
@@ -929,10 +931,10 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                   onClick={() => handleCosmetic(item, unlocked)}
                   className={`inline-flex w-full items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
                     equipped
-                      ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      ? 'border border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
                       : unlocked
-                      ? 'border border-slate-700 bg-slate-800 text-white hover:bg-slate-700'
-                      : 'bg-sky-500 text-slate-950 hover:bg-sky-400 disabled:opacity-45'
+                      ? 'border border-slate-600 bg-slate-800 text-white hover:bg-slate-700'
+                      : 'bg-sky-400 text-slate-950 hover:bg-sky-300 disabled:cursor-not-allowed disabled:bg-slate-800 disabled:text-slate-200 disabled:border disabled:border-slate-600'
                   }`}
                 >
                   {equipped ? (
@@ -959,7 +961,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
       <div className="space-y-4">
         <div>
           <h3 className="font-display text-2xl text-white">Hero Career Quests</h3>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-slate-200">
             Complete multi-run milestones across all maps to earn bonus Frost Gems and XP.
           </p>
         </div>
@@ -983,25 +985,25 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             return (
               <div
                 key={quest.id}
-                className="flex flex-col justify-between rounded-xl border border-slate-800 bg-[#0D1C30] p-4 space-y-3"
+                className="flex flex-col justify-between rounded-xl border border-slate-700/80 bg-[#0D1C30] p-4 space-y-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
-                      <Award className="h-4 w-4 text-sky-400 shrink-0" aria-hidden="true" />
+                      <Award className="h-4 w-4 text-sky-300 shrink-0" aria-hidden="true" />
                       <h4 className="text-sm font-semibold text-white">{quest.title}</h4>
                     </div>
-                    <p className="text-xs text-slate-400 mt-1">{quest.description}</p>
+                    <p className="text-xs text-slate-200 mt-1">{quest.description}</p>
                   </div>
-                  <span className="font-mono text-xs font-semibold text-sky-300 whitespace-nowrap">
+                  <span className="font-mono text-xs font-semibold text-sky-200 whitespace-nowrap">
                     +{quest.rewardGems}G · +{quest.rewardXp}XP
                   </span>
                 </div>
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between text-xs tabular-nums">
-                    <span className="text-slate-400">Progress</span>
-                    <span className="font-mono text-slate-200">
+                    <span className="text-slate-200">Progress</span>
+                    <span className="font-mono text-slate-50">
                       {Math.min(current, quest.target)} / {quest.target}
                     </span>
                   </div>
@@ -1021,10 +1023,10 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                   onClick={() => handleQuestClaim(quest.id)}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${
                     claimed
-                      ? 'border border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                      ? 'border border-emerald-400/50 bg-emerald-500/15 text-emerald-200'
                       : ready
-                      ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
-                      : 'border border-slate-700 bg-slate-800/60 text-slate-500'
+                      ? 'bg-sky-400 text-slate-950 hover:bg-sky-300'
+                      : 'border border-slate-600 bg-slate-800 text-slate-200'
                   }`}
                 >
                   {claimed ? 'Reward Claimed' : ready ? 'Claim Quest Reward (0 Gas)' : 'In Progress'}
@@ -1043,7 +1045,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
           </h3>
           <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#0D1C30]">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-800 text-slate-400">
+              <thead className="border-b border-slate-700 text-slate-200">
                 <tr>
                   <th className="px-4 py-3 font-medium">Hero</th>
                   <th className="px-4 py-3 font-medium">Mode / Map</th>
@@ -1053,17 +1055,17 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-800/70 tabular-nums">
                 {yeti.recentRuns.map((run) => (
-                  <tr key={run.id} className="text-slate-300">
+                  <tr key={run.id} className="text-slate-200">
                     <td className="px-4 py-3 font-medium text-white">
                       {getCharacterSpec(run.characterId).name}
                     </td>
-                    <td className="px-4 py-3 text-slate-300">
+                    <td className="px-4 py-3 text-slate-200">
                       {run.gameMode} · {run.mapId}
                     </td>
-                    <td className="px-4 py-3 font-mono text-sky-300">
+                    <td className="px-4 py-3 font-mono text-sky-200">
                       {run.score} pts ({run.xpEarned !== undefined ? `+${run.xpEarned} XP` : `+${run.wellDrops} Drops`})
                     </td>
-                    <td className="px-4 py-3 font-mono text-emerald-300">
+                    <td className="px-4 py-3 font-mono text-emerald-200">
                       {run.txDigest.slice(0, 10)}...{run.txDigest.slice(-4)}
                     </td>
                   </tr>
@@ -1079,9 +1081,9 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
         <h3 className="font-display text-2xl text-white">
           Recent Sponsored PTB Receipts
         </h3>
-        <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#0D1C30]">
+        <div className="overflow-x-auto rounded-xl border border-slate-700/80 bg-[#0D1C30]">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-slate-800 text-slate-400">
+            <thead className="border-b border-slate-700 text-slate-200">
               <tr>
                 <th className="px-4 py-3 font-medium">Move Action</th>
                 <th className="px-4 py-3 font-medium">Tx Digest</th>
@@ -1091,13 +1093,13 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             </thead>
             <tbody className="divide-y divide-slate-800/70 tabular-nums">
               {yeti.recentPtbs.map((ptb) => (
-                <tr key={ptb.digest + ptb.timestamp} className="text-slate-300">
+                <tr key={ptb.digest + ptb.timestamp} className="text-slate-200">
                   <td className="px-4 py-3 font-medium text-white">{ptb.action}</td>
-                  <td className="px-4 py-3 font-mono text-sky-300">
+                  <td className="px-4 py-3 font-mono text-sky-200">
                     {ptb.digest.slice(0, 10)}...{ptb.digest.slice(-6)}
                   </td>
-                  <td className="px-4 py-3 font-mono text-emerald-300">0 SUI (Sponsored)</td>
-                  <td className="px-4 py-3 text-slate-400">
+                  <td className="px-4 py-3 font-mono text-emerald-200">0 SUI (Sponsored)</td>
+                  <td className="px-4 py-3 text-slate-200">
                     {new Date(ptb.timestamp).toLocaleTimeString()}
                   </td>
                 </tr>

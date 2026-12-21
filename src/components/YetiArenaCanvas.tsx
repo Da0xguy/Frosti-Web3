@@ -110,6 +110,19 @@ import {
   buildArcticEnvironment,
   type ArenaEnvironmentHandles,
 } from '../three/arenaEnvironment';
+import { ArenaCrowdAudio, type CrowdEventKind } from '../racing/crowdAndVfx';
+import {
+  ARCHETYPE_PROFILES,
+  NPC_CONFIG,
+  computeBossPhase,
+  computeObstacleAvoid2D,
+  computeSeparation2D,
+  npcDebugStore,
+  pickArchetypeForLevel,
+  type EnemyAiState,
+  type EnemyArchetype,
+} from '../lib/npcManager';
+import { NpcDebugOverlay } from './NpcDebugOverlay';
 import {
   animateYetiKart,
   buildAimReticle,
@@ -273,7 +286,7 @@ interface Pickup {
   y: number;
   bobOffset: number;
   respawnAt?: number;
-  strategicKind?: 'shield' | 'rage' | 'magnet' | 'heal';
+  strategicKind?: 'shield' | 'rage' | 'magnet' | 'heal' | 'slow_mo' | 'mega_shot';
   riskySidePath?: boolean;
   respawnSeconds?: number;
 }
@@ -380,6 +393,18 @@ interface ShooterEnemy {
   orbitAngle: number;
   colorway: YetiColorId;
   characterId?: CharacterId;
+  archetype?: EnemyArchetype;
+  aiState?: EnemyAiState;
+  noticeTimer?: number;
+  alerted?: boolean;
+  windupTimer?: number;
+  windupKind?: 'shot' | 'volley' | 'support' | 'slam';
+  flankSign?: number;
+  retreatTimer?: number;
+  supportCd?: number;
+  stunTimer?: number;
+  bossPhase?: 1 | 2 | 3;
+  knockResist?: number;
 }
 
 interface QuestMonster {
@@ -398,9 +423,22 @@ interface QuestMonster {
   slamCd?: number;
   slowUntil?: number;
   minionsSummoned?: boolean;
+  phase3Summoned?: boolean;
   facingX: number;
   facingY: number;
   hitUntil: number;
+  archetype?: EnemyArchetype;
+  aiState?: EnemyAiState;
+  noticeTimer?: number;
+  alerted?: boolean;
+  windupTimer?: number;
+  windupKind?: 'melee' | 'orb' | 'slam' | 'support';
+  flankSign?: number;
+  retreatTimer?: number;
+  supportCd?: number;
+  stunTimer?: number;
+  bossPhase?: 1 | 2 | 3;
+  knockResist?: number;
 }
 
 interface WeaponPod {
@@ -545,7 +583,8 @@ function getPowerUpRadarColor(kind: string): string {
   if (kind === 'shield') return '#22d3ee';
   if (kind === 'rage') return '#f97316';
   if (kind === 'magnet') return '#f43f5e';
-  if (kind === 'triple') return '#c084fc';
+  if (kind === 'triple' || kind === 'mega_shot') return '#fbbf24';
+  if (kind === 'slow_mo') return '#22d3ee';
   if (kind === 'medkit' || kind === 'heal') return '#34d399';
   return '#2dd4bf';
 }
@@ -722,6 +761,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   const lookPointerRef = useRef<{ id: number; lastX: number; lastY: number } | null>(null);
   const autoFireRef = useRef(false);
   const isMobileDeviceRef = useRef(false);
+  const mutedRef = useRef(false);
+  const arenaCrowdAudioRef = useRef<ArenaCrowdAudio | null>(null);
+  const pendingCrowdEventRef = useRef<{
+    kind: CrowdEventKind;
+    worldPos: THREE.Vector3;
+    radius: number;
+    intensity: number;
+    confetti?: boolean;
+  } | null>(null);
+  const crowdFocusVecRef = useRef(new THREE.Vector3());
+  const lastArenaBlessingRef = useRef(false);
   const gameStateRef = useRef<GameState>('TITLE_MENU');
   const gameModeRef = useRef<GameModeId>(selectedGameMode);
   const playModeRef = useRef<PlayMode>('solo');
@@ -960,6 +1010,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     const enemies: ShooterEnemy[] = [];
     const rivalColors: YetiColorId[] = ['glacier_mint', 'sunset_ember', 'aurora_violet'];
 
+    const lvlOrder = lvl?.order ?? waveNum;
     for (let i = 0; i < droneCount; i++) {
       const a = (i / droneCount) * Math.PI * 2 + Math.random() * 0.4;
       const d = 290 + Math.random() * 320;
@@ -970,8 +1021,11 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         mapId,
         'shooting'
       );
+      const arch = pickArchetypeForLevel(i, lvlOrder, false);
+      const archProf = ARCHETYPE_PROFILES[arch];
       const baseHp = waveNum >= 4 ? 3 : waveNum >= 2 ? 2 : 1;
-      const droneHp = Math.max(1, Math.round(baseHp * hpMult));
+      const archHpBonus = arch === 'tank' ? 1 : 0;
+      const droneHp = Math.max(1, Math.round((baseHp + archHpBonus) * hpMult));
       enemies.push({
         id: `dr_${waveNum}_${i}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'drone',
@@ -984,6 +1038,16 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         fireCd: (1.0 + Math.random() * 1.1) / Math.max(0.65, dmgScale),
         orbitAngle: a,
         colorway: 'midnight_cyan',
+        archetype: arch === 'rusher' || arch === 'flanker' ? arch : 'shooter',
+        aiState: 'idle',
+        noticeTimer: archProf.reactionDelaySec,
+        alerted: false,
+        windupTimer: 0,
+        flankSign: i % 2 === 0 ? 1 : -1,
+        retreatTimer: 0,
+        supportCd: 3.4,
+        stunTimer: 0,
+        knockResist: archProf.knockbackResist,
       });
     }
 
@@ -1010,7 +1074,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
     for (let r = 0; r < rivalTotal; r++) {
       const perch = gallery.rivalPoints[r % gallery.rivalPoints.length];
       const pos = nudgeOutsideObstacles(perch.x, perch.y, 24, mapId, 'shooting');
-      const rHp = Math.max(3, Math.round((4 + Math.floor(waveNum / 2)) * hpMult));
+      const rArch = pickArchetypeForLevel(r + 1, Math.max(2, lvlOrder), false);
+      const rProf = ARCHETYPE_PROFILES[rArch];
+      const rHp = Math.max(3, Math.round((4 + Math.floor(waveNum / 2) + (rArch === 'tank' ? 2 : 0)) * hpMult));
       enemies.push({
         id: `rv_${waveNum}_${r}_${Math.random().toString(36).slice(2, 5)}`,
         kind: 'yeti_rival',
@@ -1024,6 +1090,16 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         orbitAngle: Math.atan2(pos.y - ARENA_CENTER_Y, pos.x - ARENA_CENTER_X),
         colorway: rivalColors[(waveNum + r) % rivalColors.length],
         characterId: rivalSpecies[(waveNum + r) % rivalSpecies.length],
+        archetype: rArch,
+        aiState: 'idle',
+        noticeTimer: rProf.reactionDelaySec,
+        alerted: false,
+        windupTimer: 0,
+        flankSign: r % 2 === 0 ? 1 : -1,
+        retreatTimer: 0,
+        supportCd: 3.2,
+        stunTimer: 0,
+        knockResist: rProf.knockbackResist,
       });
     }
 
@@ -1052,6 +1128,14 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         fireCd: 1.0,
         orbitAngle: Math.atan2(bossPos.y - ARENA_CENTER_Y, bossPos.x - ARENA_CENTER_X),
         colorway: 'golden_frost',
+        archetype: 'boss',
+        aiState: 'idle',
+        noticeTimer: 0.22,
+        alerted: false,
+        windupTimer: 0,
+        flankSign: 1,
+        bossPhase: 1,
+        knockResist: ARCHETYPE_PROFILES.boss.knockbackResist,
       });
     }
 
@@ -1086,6 +1170,20 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         kind === 'stalker' ? 168 : kind === 'wraith' ? 136 : kind === 'boss' ? 130 : 114;
       const speed = Math.round(baseSpeed * speedMult);
       const radius = kind === 'boss' ? 44 : kind === 'brute' ? 32 : kind === 'wraith' ? 24 : 22;
+      const lvlOrder = lvl?.order ?? 1;
+      const arch: EnemyArchetype =
+        kind === 'boss'
+          ? 'boss'
+          : kind === 'brute'
+          ? 'tank'
+          : kind === 'wraith'
+          ? Math.random() < (lvlOrder >= 3 ? 0.36 : 0.15)
+            ? 'support'
+            : 'shooter'
+          : Math.random() < (lvlOrder >= 2 ? 0.45 : 0.2)
+          ? 'flanker'
+          : 'rusher';
+      const prof = ARCHETYPE_PROFILES[arch];
       return {
         id: `mon_${kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         kind,
@@ -1095,16 +1193,28 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         vy: 0,
         hp: maxHp,
         maxHp,
-        speed,
+        speed: Math.round(speed * (kind === 'boss' ? 1 : prof.speedMult * 0.94 + 0.06)),
         radius,
         attackCd: 0.55,
         fireCd: 1.15 + Math.random() * 0.9,
         slamCd: kind === 'boss' ? 4.4 : undefined,
         slowUntil: 0,
         minionsSummoned: false,
+        phase3Summoned: false,
         facingX: 0,
         facingY: 1,
         hitUntil: 0,
+        archetype: arch,
+        aiState: 'idle',
+        noticeTimer: prof.reactionDelaySec,
+        alerted: false,
+        windupTimer: 0,
+        flankSign: Math.random() < 0.5 ? 1 : -1,
+        retreatTimer: 0,
+        supportCd: 3.6,
+        stunTimer: 0,
+        bossPhase: 1,
+        knockResist: prof.knockbackResist,
       };
     },
     []
@@ -1205,6 +1315,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       queueBurst(monster.x, monster.y, burstCol, monster.kind === 'boss' ? 24 : 14);
       queueRing(monster.x, monster.y, burstCol, monster.kind === 'boss' ? 3.8 : 2.2);
       soundEngine.playPickup(monster.kind === 'boss' ? 'gem' : 'drop');
+      pendingCrowdEventRef.current = {
+        kind: monster.kind === 'boss' ? 'finish' : 'overtake',
+        worldPos: new THREE.Vector3(
+          (monster.x - ARENA_CENTER_X) / 25,
+          1.2,
+          (monster.y - ARENA_CENTER_Y) / 25
+        ),
+        radius: 65,
+        intensity: monster.kind === 'boss' ? 1.0 : 0.85,
+        confetti: monster.kind === 'boss',
+      };
 
       if (Math.random() < (monster.kind === 'boss' ? 1 : 0.64)) {
         const dropPool: Pickup['kind'][] = ['medkit', 'shield', 'shield', 'boost', 'triple', 'gem', 'drop'];
@@ -1484,7 +1605,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             const len = Math.hypot(dx, dy) || 1;
             const laneShift = pu.riskySidePath ? 64 : pIdx % 2 === 0 ? -36 : 36;
             const mappedKind: Pickup['kind'] =
-              pu.kind === 'heal' ? 'medkit' : pu.kind === 'rage' ? 'rage' : pu.kind;
+              pu.kind === 'heal' ? 'medkit' : pu.kind;
             strategicOrbs.push({
               id: `strat_rk_${pIdx}_${pu.kind}`,
               kind: mappedKind,
@@ -1549,7 +1670,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           const pos = nudgeOutsideObstacles(sx, sy, 26, mapId, 'shooting');
           return {
             id: `strat_sh_${pIdx}_${pu.kind}`,
-            kind: pu.kind === 'heal' ? 'medkit' : pu.kind === 'rage' ? 'rage' : pu.kind,
+            kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
             strategicKind: pu.kind,
             riskySidePath: pu.riskySidePath,
             respawnSeconds: pu.respawnSeconds,
@@ -1742,7 +1863,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           const pos = nudgeOutsideObstacles(sx, sy, 28, mapId, 'survival');
           return {
             id: `strat_sv_${pIdx}_${pu.kind}`,
-            kind: pu.kind === 'heal' ? 'medkit' : pu.kind === 'rage' ? 'rage' : pu.kind,
+            kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
             strategicKind: pu.kind,
             riskySidePath: pu.riskySidePath,
             respawnSeconds: pu.respawnSeconds,
@@ -2106,6 +2227,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
           setGameState('LEVEL_COMPLETE');
           gameStateRef.current = 'LEVEL_COMPLETE';
           soundEngine.playRoundEnd(true);
+          pendingCrowdEventRef.current = {
+            kind: 'finish',
+            worldPos: new THREE.Vector3(0, 1.5, 0),
+            radius: 90,
+            intensity: 1.0,
+            confetti: true,
+          };
           if (onLevelCompleteRef.current) {
             void onLevelCompleteRef.current({
               game: gameKey,
@@ -2144,6 +2272,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         setGameState('GAME_OVER');
         gameStateRef.current = 'GAME_OVER';
         soundEngine.playRoundEnd(won);
+        pendingCrowdEventRef.current = {
+          kind: won ? 'finish' : 'crash',
+          worldPos: new THREE.Vector3(0, 1.5, 0),
+          radius: 90,
+          intensity: 1.0,
+          confetti: won,
+        };
         return false;
       };
 
@@ -3546,6 +3681,7 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
 
     const rebuildMapEnvironment = (mId: MapId, gm: GameModeId) => {
       if (envHandles) {
+        envHandles.disposeCrowd();
         envHandles.group.traverse((obj) => {
           const anyObj = obj as THREE.Mesh | THREE.Points;
           if (anyObj.geometry) anyObj.geometry.dispose();
@@ -4832,95 +4968,277 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               }
             }
 
-            // Update Shooter Enemies
-            for (const en of s.shooterEnemies) {
+            // Update Shooter Enemies (archetypes, state machine, telegraphs, separation, active AI cap)
+            const aiStartShooter = performance.now();
+            const shooterObs = getMapObstacles(mapIdRef.current, gameModeRef.current);
+            const sepOutSh = { x: 0, y: 0 };
+            const avoidOutSh = { x: 0, y: 0 };
+            let activeShooterAi = 0;
+            const frameBucketSh = Math.floor(elapsedTime * 60);
+            for (let eIdx = 0; eIdx < s.shooterEnemies.length; eIdx++) {
+              const en = s.shooterEnemies[eIdx];
               if (en.kind === 'bullseye') {
                 en.orbitAngle += dt * 0.95;
                 en.x += Math.cos(en.orbitAngle) * 42 * dt;
                 en.y += Math.sin(en.orbitAngle) * 42 * dt;
+                continue;
+              }
+              const arch: EnemyArchetype =
+                en.archetype ??
+                (en.kind === 'boss_yeti'
+                  ? 'boss'
+                  : en.kind === 'yeti_rival'
+                  ? 'shooter'
+                  : 'rusher');
+              const prof = ARCHETYPE_PROFILES[arch];
+              const dxP = player.x - en.x;
+              const dyP = player.y - en.y;
+              const distP = Math.hypot(dxP, dyP) || 1;
+              const nxP = dxP / distP;
+              const nyP = dyP / distP;
+              const isFar = distP > NPC_CONFIG.lodFarDist2d * 0.72;
+              const isBoss = en.kind === 'boss_yeti';
+              const underCap = activeShooterAi < NPC_CONFIG.maxActiveAi3d || isBoss;
+              const runFullTick =
+                underCap &&
+                (!isFar || (eIdx + frameBucketSh) % NPC_CONFIG.staggerBuckets === 0);
+              if (runFullTick) activeShooterAi += 1;
+
+              // Stun decay
+              if ((en.stunTimer ?? 0) > 0) {
+                en.stunTimer = Math.max(0, (en.stunTimer ?? 0) - dt);
+                en.aiState = 'stunned';
+                en.windupTimer = 0;
+                en.vx *= 0.88;
+                en.vy *= 0.88;
               } else {
-                const dxP = player.x - en.x;
-                const dyP = player.y - en.y;
-                const distP = Math.hypot(dxP, dyP) || 1;
-                const desiredDist =
-                  en.kind === 'boss_yeti' ? 310 : en.kind === 'yeti_rival' ? 240 : 185;
-                const radialPush = distP > desiredDist ? 1 : distP < desiredDist - 55 ? -0.7 : 0;
-                const strafe = en.kind === 'boss_yeti' ? 0.3 : en.kind === 'yeti_rival' ? 0.65 : 0.45;
-                const spd =
-                  (en.kind === 'boss_yeti' ? 92 : en.kind === 'yeti_rival' ? 148 : 118) *
+                const sightRange = prof.sightRange + (isBoss ? 220 : 80);
+                const hearRange = prof.hearingRange;
+                const seesPlayer = distP <= sightRange || distP <= hearRange;
+
+                if (!en.alerted) {
+                  if (seesPlayer) {
+                    en.aiState = 'notice';
+                    en.noticeTimer = (en.noticeTimer ?? prof.reactionDelaySec) - dt;
+                    if (en.noticeTimer <= 0) {
+                      en.alerted = true;
+                      en.aiState = 'chase';
+                      queueRing(en.x, en.y, '#fbbf24', 1.4);
+                    }
+                  } else {
+                    en.aiState = 'idle';
+                  }
+                }
+
+                // Retreat check for low-HP shooter/support/flanker
+                const hpRatio = en.maxHp > 0 ? en.hp / en.maxHp : 1;
+                const wantsRetreat =
+                  en.alerted &&
+                  prof.retreatHpRatio > 0 &&
+                  hpRatio <= prof.retreatHpRatio &&
+                  distP < 270;
+
+                const bossPhase = isBoss ? computeBossPhase(en.hp, en.maxHp) : 1;
+                en.bossPhase = bossPhase;
+
+                let desiredDist =
+                  en.kind === 'boss_yeti'
+                    ? bossPhase === 3
+                      ? 250
+                      : 305
+                    : prof.preferredRange;
+                let radialPush = 0;
+                let strafe =
+                  arch === 'flanker'
+                    ? 0.92 * (en.flankSign ?? 1)
+                    : arch === 'boss'
+                    ? 0.34 * (bossPhase >= 2 ? 1.35 : 1)
+                    : 0.56 * (en.flankSign ?? 1);
+
+                if (!en.alerted) {
+                  desiredDist = 260;
+                  radialPush = 0;
+                  strafe = 0.25 * (en.flankSign ?? 1);
+                } else if (wantsRetreat) {
+                  en.aiState = 'retreat';
+                  radialPush = -0.95;
+                  strafe *= 0.8;
+                } else if ((en.windupTimer ?? 0) > 0) {
+                  en.aiState = 'attack';
+                  radialPush = 0;
+                  strafe *= 0.22;
+                } else {
+                  en.aiState = 'chase';
+                  radialPush = distP > desiredDist ? 1 : distP < desiredDist - 55 ? -0.7 : 0;
+                }
+
+                const baseSpd =
+                  (en.kind === 'boss_yeti' ? 92 + (bossPhase - 1) * 18 : en.kind === 'yeti_rival' ? 148 : 118) *
+                  prof.speedMult *
                   mapSpec.speedMult;
-                const tx = (dxP / distP) * radialPush - (dyP / distP) * strafe;
-                const ty = (dyP / distP) * radialPush + (dxP / distP) * strafe;
-                en.vx = en.vx * 0.85 + tx * spd * 0.15;
-                en.vy = en.vy * 0.85 + ty * spd * 0.15;
-                en.x = Math.max(70, Math.min(W - 70, en.x + en.vx * dt));
-                en.y = Math.max(70, Math.min(H - 70, en.y + en.vy * dt));
-                const er = resolveArenaObstacleCollision(en.x, en.y, en.vx, en.vy, 17, mapIdRef.current, gameModeRef.current);
-                en.x = er.x;
-                en.y = er.y;
-                for (const cr of s.crates) {
-                  const dxCr = en.x - cr.x;
-                  const dyCr = en.y - cr.y;
-                  const dCr = Math.hypot(dxCr, dyCr) || 0.001;
-                  const minD = (cr.radius || 21) + 17;
-                  if (dCr < minD) {
-                    en.x = cr.x + (dxCr / dCr) * minD;
-                    en.y = cr.y + (dyCr / dCr) * minD;
+
+                let tx = nxP * radialPush - nyP * strafe;
+                let ty = nyP * radialPush + nxP * strafe;
+
+                if (runFullTick) {
+                  computeSeparation2D(en, s.shooterEnemies, prof.separationRadius, sepOutSh);
+                  computeObstacleAvoid2D(en.x, en.y, shooterObs, 22, avoidOutSh);
+                  tx += sepOutSh.x * 1.15 + avoidOutSh.x;
+                  ty += sepOutSh.y * 1.15 + avoidOutSh.y;
+                }
+
+                const tLen = Math.hypot(tx, ty);
+                if (tLen > 1) {
+                  tx /= tLen;
+                  ty /= tLen;
+                }
+                en.vx = en.vx * 0.84 + tx * baseSpd * 0.16;
+                en.vy = en.vy * 0.84 + ty * baseSpd * 0.16;
+
+                // Support heal pulse
+                if (arch === 'support' && en.alerted) {
+                  en.supportCd = (en.supportCd ?? 3.4) - dt;
+                  if (en.supportCd <= 0) {
+                    const wounded = s.shooterEnemies.find(
+                      (other) =>
+                        other !== en &&
+                        other.kind !== 'bullseye' &&
+                        other.hp < other.maxHp &&
+                        Math.hypot(other.x - en.x, other.y - en.y) < 260
+                    );
+                    if (wounded) {
+                      en.supportCd = 4.6;
+                      wounded.hp = Math.min(wounded.maxHp, wounded.hp + 1);
+                      queueRing(en.x, en.y, '#34d399', 2.4);
+                      queueBurst(wounded.x, wounded.y, '#34d399', 7);
+                    } else {
+                      en.supportCd = 0.8;
+                    }
                   }
                 }
 
-                // Direct Enemy Contact Check (Frost Shield grants 10s invulnerability + deflect)
-                const postDx = player.x - en.x;
-                const postDy = player.y - en.y;
-                const postDist = Math.hypot(postDx, postDy) || 1;
-                const contactRadius = en.kind === 'boss_yeti' ? 38 : 29;
-                if (postDist < contactRadius) {
-                  const pnx = postDx / postDist;
-                  const pny = postDy / postDist;
-                  if (now < player.shieldUntil) {
-                    en.x = player.x - pnx * (contactRadius + 7);
-                    en.y = player.y - pny * (contactRadius + 7);
-                    en.vx = -pnx * 210;
-                    en.vy = -pny * 210;
-                    queueBurst(player.x, player.y, '#22d3ee', 10);
-                    queueRing(player.x, player.y, '#38bdf8', 2.1);
-                    soundEngine.playDash();
-                  } else if (now >= player.hurtUntil) {
-                    player.hp = Math.max(0, player.hp - (en.kind === 'boss_yeti' ? 20 : 14));
-                    player.hurtUntil = now + 800;
-                    player.vx += pnx * 210;
-                    player.vy += pny * 210;
-                    s.shooterCombo = 1;
-                    s.shake = 0.42;
-                    soundEngine.playHit();
-                    queueBurst(player.x, player.y, '#f43f5e', 10);
-                    if (player.hp === 0) player.eliminated = true;
-                  }
-                }
-
+                // Telegraphed firing wind-up
                 en.fireCd -= dt;
-                if (en.fireCd <= 0 && distP < 580) {
-                  en.fireCd =
-                    (en.kind === 'boss_yeti' ? 0.82 : en.kind === 'yeti_rival' ? 1.44 : 1.95) +
-                    Math.random() * 0.65;
-                  const baseAng = Math.atan2(dyP, dxP);
-                  const fan = en.kind === 'boss_yeti' ? [-0.22, 0, 0.22] : [0];
-                  const orbSpd = en.kind === 'boss_yeti' ? 320 : 295;
-                  fan.forEach((off, oIdx) => {
-                    const ang = baseAng + off;
-                    s.snowballs.push({
-                      id: `eb_${now}_${en.id}_${oIdx}`,
-                      ownerId: en.id,
-                      x: en.x + Math.cos(ang) * 20,
-                      y: en.y + Math.sin(ang) * 20,
-                      vx: Math.cos(ang) * orbSpd,
-                      vy: Math.sin(ang) * orbSpd,
-                      ttl: 2.2,
-                      isEnemyOrb: true,
+                if ((en.windupTimer ?? 0) > 0) {
+                  en.windupTimer = (en.windupTimer ?? 0) - dt;
+                  if (en.windupTimer <= 0) {
+                    const baseAng = Math.atan2(dyP, dxP);
+                    const fan = isBoss
+                      ? bossPhase === 3
+                        ? [-0.34, -0.17, 0, 0.17, 0.34]
+                        : bossPhase === 2
+                        ? [-0.26, -0.09, 0.09, 0.26]
+                        : [-0.22, 0, 0.22]
+                      : arch === 'flanker'
+                      ? [-0.1, 0.1]
+                      : [0];
+                    const orbSpd = isBoss ? 320 + (bossPhase - 1) * 28 : 295;
+                    fan.forEach((off, oIdx) => {
+                      const ang = baseAng + off;
+                      s.snowballs.push({
+                        id: `eb_${now}_${en.id}_${oIdx}`,
+                        ownerId: en.id,
+                        x: en.x + Math.cos(ang) * 20,
+                        y: en.y + Math.sin(ang) * 20,
+                        vx: Math.cos(ang) * orbSpd,
+                        vy: Math.sin(ang) * orbSpd,
+                        ttl: 2.2,
+                        isEnemyOrb: true,
+                      });
                     });
-                  });
+                    en.fireCd =
+                      (isBoss
+                        ? bossPhase === 3
+                          ? 0.72
+                          : 0.92
+                        : en.kind === 'yeti_rival'
+                        ? 1.44
+                        : 1.95) +
+                      Math.random() * 0.55;
+                  }
+                } else if (en.alerted && en.fireCd <= 0 && distP < 580) {
+                  en.windupTimer = isBoss ? 0.42 : Math.min(0.45, prof.windupSec * 0.78);
+                  en.windupKind = isBoss ? 'volley' : 'shot';
+                  en.aiState = 'attack';
+                  queueRing(en.x, en.y, prof.accentHex, isBoss ? 2.4 : 1.55);
                 }
               }
+
+              en.x = Math.max(70, Math.min(W - 70, en.x + en.vx * dt));
+              en.y = Math.max(70, Math.min(H - 70, en.y + en.vy * dt));
+              const er = resolveArenaObstacleCollision(en.x, en.y, en.vx, en.vy, 17, mapIdRef.current, gameModeRef.current);
+              en.x = er.x;
+              en.y = er.y;
+              for (const cr of s.crates) {
+                const dxCr = en.x - cr.x;
+                const dyCr = en.y - cr.y;
+                const dCr = Math.hypot(dxCr, dyCr) || 0.001;
+                const minD = (cr.radius || 21) + 17;
+                if (dCr < minD) {
+                  en.x = cr.x + (dxCr / dCr) * minD;
+                  en.y = cr.y + (dyCr / dCr) * minD;
+                }
+              }
+
+              // Direct Enemy Contact Check (Frost Shield grants invulnerability + deflect)
+              const postDx = player.x - en.x;
+              const postDy = player.y - en.y;
+              const postDist = Math.hypot(postDx, postDy) || 1;
+              const contactRadius = en.kind === 'boss_yeti' ? 38 : 29;
+              if (postDist < contactRadius) {
+                const pnx = postDx / postDist;
+                const pny = postDy / postDist;
+                if (now < player.shieldUntil) {
+                  en.x = player.x - pnx * (contactRadius + 7);
+                  en.y = player.y - pny * (contactRadius + 7);
+                  const kr = 1 - (en.knockResist ?? 0.1);
+                  en.vx = -pnx * 210 * kr;
+                  en.vy = -pny * 210 * kr;
+                  en.stunTimer = 0.25;
+                  queueBurst(player.x, player.y, '#22d3ee', 10);
+                  queueRing(player.x, player.y, '#38bdf8', 2.1);
+                  soundEngine.playDash();
+                } else if (now >= player.hurtUntil) {
+                  player.hp = Math.max(0, player.hp - (en.kind === 'boss_yeti' ? 20 : 14));
+                  player.hurtUntil = now + 800;
+                  player.vx += pnx * 210;
+                  player.vy += pny * 210;
+                  s.shooterCombo = 1;
+                  s.shake = 0.42;
+                  soundEngine.playHit();
+                  queueBurst(player.x, player.y, '#f43f5e', 10);
+                  if (player.hp === 0) player.eliminated = true;
+                }
+              }
+            }
+            if (frameBucketSh % 10 === 0) {
+              const states: Record<string, number> = {};
+              let near = 0;
+              let mid = 0;
+              let far = 0;
+              for (let i = 0; i < s.shooterEnemies.length; i++) {
+                const se = s.shooterEnemies[i];
+                const st = se.kind === 'bullseye' ? 'idle' : se.aiState ?? 'idle';
+                states[st] = (states[st] ?? 0) + 1;
+                const d = Math.hypot(player.x - se.x, player.y - se.y);
+                if (d < 340) near += 1;
+                else if (d < 660) mid += 1;
+                else far += 1;
+              }
+              const cTel = envHandles?.getCrowdTelemetry();
+              npcDebugStore.publish({
+                scene: 'Shooter Arena',
+                total: s.shooterEnemies.length + (cTel?.total ?? 0),
+                active: activeShooterAi,
+                pooled: 0,
+                crowdCount: cTel?.total ?? 0,
+                ambientCount: 0,
+                nearCount: near,
+                midCount: mid,
+                farCount: far,
+                updateMs: performance.now() - aiStartShooter,
+                states,
+              });
             }
 
             // Update Projectiles
@@ -4937,6 +5255,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   if (Math.hypot(en.x - sb.x, en.y - sb.y) < 28) {
                     hit = true;
                     en.hp -= 1;
+                    const shKr = 1 - (en.knockResist ?? 0.1);
+                    en.vx += sb.vx * 0.22 * shKr;
+                    en.vy += sb.vy * 0.22 * shKr;
+                    if (en.kind !== 'boss_yeti') en.stunTimer = Math.max(en.stunTimer ?? 0, 0.14);
                     s.hitsLanded += 1;
                     queueBurst(sb.x, sb.y, '#22d3ee', 8);
                     queueRing(sb.x, sb.y, '#22d3ee', 1.6);
@@ -5766,10 +6088,27 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             }
           }
 
-          // Update Monster AI & Attacks against living Yetis
-          for (const mon of s.monsters) {
+          // Update Monster AI & Attacks (state machine, archetypes, telegraphs, surround/separation, 3-phase boss)
+          const aiStartMon = performance.now();
+          const monObs = getMapObstacles(mapIdRef.current, gameModeRef.current);
+          const sepOutMon = { x: 0, y: 0 };
+          const avoidOutMon = { x: 0, y: 0 };
+          let activeMonAi = 0;
+          const frameBucketMon = Math.floor(elapsedTime * 60);
+          for (let mLoop = 0; mLoop < s.monsters.length; mLoop++) {
+            const mon = s.monsters[mLoop];
             mon.attackCd = Math.max(0, mon.attackCd - dt);
             mon.fireCd -= dt;
+            const arch: EnemyArchetype =
+              mon.archetype ??
+              (mon.kind === 'boss'
+                ? 'boss'
+                : mon.kind === 'brute'
+                ? 'tank'
+                : mon.kind === 'wraith'
+                ? 'shooter'
+                : 'rusher');
+            const prof = ARCHETYPE_PROFILES[arch];
 
             let targetYeti: LocalYeti | null = null;
             let targetDist = Infinity;
@@ -5791,12 +6130,181 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             mon.facingX = nx;
             mon.facingY = ny;
 
-            const preferredDist = mon.kind === 'wraith' ? 210 : 12;
-            const chaseDir = distT > preferredDist ? 1 : distT < preferredDist - 40 ? -0.5 : 0;
+            const isBoss = mon.kind === 'boss';
+            const isFarMon = distT > NPC_CONFIG.lodFarDist2d * 0.72;
+            const underCapMon = activeMonAi < NPC_CONFIG.maxActiveAi3d || isBoss;
+            const runFullMonTick =
+              underCapMon &&
+              (!isFarMon || (mLoop + frameBucketMon) % NPC_CONFIG.staggerBuckets === 0);
+            if (runFullMonTick) activeMonAi += 1;
+
             const slowMult = mon.slowUntil && now < mon.slowUntil ? 0.52 : 1;
-            const mSpd = mon.speed * mapSpec.speedMult * slowMult;
-            mon.vx = mon.vx * 0.85 + nx * mSpd * chaseDir * 0.15;
-            mon.vy = mon.vy * 0.85 + ny * mSpd * chaseDir * 0.15;
+            const bossPhase = isBoss ? computeBossPhase(mon.hp, mon.maxHp) : 1;
+            mon.bossPhase = bossPhase;
+
+            if ((mon.stunTimer ?? 0) > 0) {
+              mon.stunTimer = Math.max(0, (mon.stunTimer ?? 0) - dt);
+              mon.aiState = 'stunned';
+              mon.windupTimer = 0;
+              mon.vx *= 0.86;
+              mon.vy *= 0.86;
+            } else {
+              const seesTarget = distT <= prof.sightRange + (isBoss ? 240 : 120) || distT <= prof.hearingRange;
+              if (!mon.alerted) {
+                if (seesTarget) {
+                  mon.aiState = 'notice';
+                  mon.noticeTimer = (mon.noticeTimer ?? prof.reactionDelaySec) - dt;
+                  if (mon.noticeTimer <= 0) {
+                    mon.alerted = true;
+                    mon.aiState = 'chase';
+                    queueRing(mon.x, mon.y, '#fbbf24', isBoss ? 2.4 : 1.5);
+                  }
+                } else {
+                  mon.aiState = 'idle';
+                }
+              }
+
+              const hpRatio = mon.maxHp > 0 ? mon.hp / mon.maxHp : 1;
+              const wantsRetreat =
+                mon.alerted &&
+                prof.retreatHpRatio > 0 &&
+                hpRatio <= prof.retreatHpRatio &&
+                distT < 290;
+
+              let preferredDist =
+                arch === 'shooter'
+                  ? 230
+                  : arch === 'support'
+                  ? 280
+                  : arch === 'flanker'
+                  ? 60
+                  : 14;
+              let chaseDir = 0;
+              let flankFactor = 0;
+
+              if (!mon.alerted) {
+                preferredDist = 140;
+                chaseDir = 0;
+                flankFactor = 0.25 * (mon.flankSign ?? 1);
+              } else if (wantsRetreat) {
+                mon.aiState = 'retreat';
+                chaseDir = -0.88;
+                flankFactor = 0.55 * (mon.flankSign ?? 1);
+              } else if ((mon.windupTimer ?? 0) > 0) {
+                mon.aiState = 'attack';
+                chaseDir = 0.12;
+                flankFactor = 0;
+              } else {
+                mon.aiState = 'chase';
+                chaseDir = distT > preferredDist ? 1 : distT < preferredDist - 40 ? -0.55 : 0;
+                flankFactor =
+                  arch === 'flanker' && distT > 85 && distT < 340
+                    ? 0.72 * (mon.flankSign ?? 1)
+                    : arch === 'rusher' && distT > 110
+                    ? 0.22 * (mon.flankSign ?? 1)
+                    : 0;
+              }
+
+              let tx = nx * chaseDir - ny * flankFactor;
+              let ty = ny * chaseDir + nx * flankFactor;
+
+              if (runFullMonTick) {
+                computeSeparation2D(mon, s.monsters, prof.separationRadius, sepOutMon);
+                computeObstacleAvoid2D(mon.x, mon.y, monObs, mon.radius + 8, avoidOutMon);
+                tx += sepOutMon.x * 1.15 + avoidOutMon.x;
+                ty += sepOutMon.y * 1.15 + avoidOutMon.y;
+              }
+              const tLen = Math.hypot(tx, ty);
+              if (tLen > 1) {
+                tx /= tLen;
+                ty /= tLen;
+              }
+
+              const phaseSpeedBoost = isBoss ? 1 + (bossPhase - 1) * 0.14 : 1;
+              const mSpd = mon.speed * mapSpec.speedMult * slowMult * phaseSpeedBoost;
+              mon.vx = mon.vx * 0.84 + tx * mSpd * 0.16;
+              mon.vy = mon.vy * 0.84 + ty * mSpd * 0.16;
+
+              // Support archetype emerald heal pulse for wounded nearby allies
+              if (arch === 'support' && mon.alerted) {
+                mon.supportCd = (mon.supportCd ?? 3.6) - dt;
+                if (mon.supportCd <= 0) {
+                  let healed = false;
+                  for (const other of s.monsters) {
+                    if (other === mon) continue;
+                    if (other.hp < other.maxHp && Math.hypot(other.x - mon.x, other.y - mon.y) < 280) {
+                      other.hp = Math.min(other.maxHp, other.hp + Math.round(other.maxHp * 0.18));
+                      queueBurst(other.x, other.y, '#34d399', 6);
+                      healed = true;
+                    }
+                  }
+                  if (healed) {
+                    mon.supportCd = 4.8;
+                    queueRing(mon.x, mon.y, '#34d399', 3.0);
+                  } else {
+                    mon.supportCd = 0.9;
+                  }
+                }
+              }
+
+              // Wind-up telegraph resolution
+              if ((mon.windupTimer ?? 0) > 0) {
+                mon.windupTimer = (mon.windupTimer ?? 0) - dt;
+                if (mon.windupTimer <= 0) {
+                  if (mon.windupKind === 'slam') {
+                    queueBurst(mon.x, mon.y, '#f59e0b', 22);
+                    queueRing(mon.x, mon.y, '#f59e0b', 4.8);
+                    s.shake = Math.max(s.shake, 0.65);
+                    soundEngine.playSlam();
+                    for (const ent of s.entities) {
+                      if (ent.eliminated) continue;
+                      const sd = Math.hypot(ent.x - mon.x, ent.y - mon.y);
+                      if (sd < 135) {
+                        if (now < ent.shieldUntil) {
+                          queueBurst(ent.x, ent.y, '#22d3ee', 10);
+                          queueRing(ent.x, ent.y, '#38bdf8', 2.0);
+                        } else if (now >= ent.hurtUntil) {
+                          ent.hp = Math.max(0, ent.hp - (bossPhase === 3 ? 28 : 24));
+                          ent.hurtUntil = now + 800;
+                          const sn = Math.max(1, sd);
+                          ent.vx += ((ent.x - mon.x) / sn) * 260;
+                          ent.vy += ((ent.y - mon.y) / sn) * 260;
+                          if (!ent.isBot) soundEngine.playHit();
+                          if (ent.hp === 0) ent.eliminated = true;
+                        }
+                      }
+                    }
+                    mon.slamCd = bossPhase === 3 ? 3.2 : 4.4;
+                  } else if (mon.windupKind === 'orb') {
+                    const orbSpeed = isBoss ? 335 + (bossPhase - 1) * 25 : 285;
+                    const baseAng = Math.atan2(ny, nx);
+                    const fan = isBoss
+                      ? bossPhase === 3
+                        ? [-0.46, -0.28, -0.1, 0.1, 0.28, 0.46]
+                        : bossPhase === 2
+                        ? [-0.36, -0.18, 0, 0.18, 0.36]
+                        : [-0.26, 0, 0.26]
+                      : [0];
+                    fan.forEach((off, oIdx) => {
+                      const ang = baseAng + off;
+                      const ox = Math.cos(ang);
+                      const oy = Math.sin(ang);
+                      s.snowballs.push({
+                        id: `morb_${now}_${mon.id}_${oIdx}`,
+                        ownerId: mon.id,
+                        x: mon.x + ox * (mon.radius + 6),
+                        y: mon.y + oy * (mon.radius + 6),
+                        vx: ox * orbSpeed,
+                        vy: oy * orbSpeed,
+                        ttl: 2.1,
+                        isEnemyOrb: true,
+                      });
+                    });
+                    mon.fireCd = isBoss ? (bossPhase === 3 ? 1.15 : 1.4) : 2.1;
+                  }
+                }
+              }
+            }
 
             mon.x = Math.max(55, Math.min(W - 55, mon.x + mon.vx * dt));
             mon.y = Math.max(55, Math.min(H - 55, mon.y + mon.vy * dt));
@@ -5806,15 +6314,17 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             mon.vx = mRes.vx;
             mon.vy = mRes.vy;
 
-            // Frost Shield Contact Deflect (blocks all contact damage & pushes overlapping monsters back)
+            // Frost Shield Contact Deflect
             if (distT < mon.radius + 17 && now < targetYeti.shieldUntil) {
               const sep = mon.radius + 19;
               mon.x = targetYeti.x - nx * sep;
               mon.y = targetYeti.y - ny * sep;
-              mon.vx = -nx * 190;
-              mon.vy = -ny * 190;
+              const kr = 1 - (mon.knockResist ?? 0.15);
+              mon.vx = -nx * 190 * kr;
+              mon.vy = -ny * 190 * kr;
               if (mon.attackCd <= 0) {
                 mon.attackCd = 0.65;
+                if (!isBoss) mon.stunTimer = 0.35;
                 queueBurst(targetYeti.x, targetYeti.y, '#22d3ee', 12);
                 queueRing(targetYeti.x, targetYeti.y, '#38bdf8', 2.2);
                 if (!targetYeti.isBot) {
@@ -5824,11 +6334,13 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
             }
 
             // Melee Claw / Greataxe / Maul Attack on contact
-            if (distT < mon.radius + 20 && mon.attackCd <= 0) {
-              mon.attackCd = mon.kind === 'stalker' ? 0.88 : mon.kind === 'boss' ? 1.05 : 1.15;
+            if (distT < mon.radius + 20 && mon.attackCd <= 0 && (mon.stunTimer ?? 0) <= 0) {
+              mon.attackCd = mon.kind === 'stalker' ? 0.88 : isBoss ? 1.05 : 1.15;
               const dmg =
-                mon.kind === 'boss'
-                  ? 32
+                isBoss
+                  ? bossPhase === 3
+                    ? 36
+                    : 32
                   : mon.kind === 'brute'
                   ? 24
                   : mon.kind === 'wraith'
@@ -5848,36 +6360,18 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
               }
             }
 
-            // Boss Ground Slam Shockwave & <50% HP Stalker Minion Summon
-            if (mon.kind === 'boss') {
+            // Boss Ground Slam Telegraph & Multi-phase Minion Summon
+            if (isBoss) {
               mon.slamCd = (mon.slamCd ?? 4.6) - dt;
-              if (mon.slamCd <= 0 && distT < 210) {
+              if (mon.slamCd <= 0 && distT < 220 && (mon.windupTimer ?? 0) <= 0) {
+                mon.windupTimer = 0.58;
+                mon.windupKind = 'slam';
+                mon.aiState = 'attack';
+                queueRing(mon.x, mon.y, '#f59e0b', 3.4);
                 mon.slamCd = 4.6;
-                queueBurst(mon.x, mon.y, '#f59e0b', 22);
-                queueRing(mon.x, mon.y, '#f59e0b', 4.8);
-                s.shake = Math.max(s.shake, 0.65);
-                soundEngine.playSlam();
-                for (const ent of s.entities) {
-                  if (ent.eliminated) continue;
-                  const sd = Math.hypot(ent.x - mon.x, ent.y - mon.y);
-                  if (sd < 130) {
-                    if (now < ent.shieldUntil) {
-                      queueBurst(ent.x, ent.y, '#22d3ee', 10);
-                      queueRing(ent.x, ent.y, '#38bdf8', 2.0);
-                    } else if (now >= ent.hurtUntil) {
-                      ent.hp = Math.max(0, ent.hp - 24);
-                      ent.hurtUntil = now + 800;
-                      const sn = Math.max(1, sd);
-                      ent.vx += ((ent.x - mon.x) / sn) * 260;
-                      ent.vy += ((ent.y - mon.y) / sn) * 260;
-                      if (!ent.isBot) soundEngine.playHit();
-                      if (ent.hp === 0) ent.eliminated = true;
-                    }
-                  }
-                }
               }
 
-              if (!mon.minionsSummoned && mon.hp < mon.maxHp * 0.5) {
+              if (!mon.minionsSummoned && bossPhase >= 2) {
                 mon.minionsSummoned = true;
                 for (let sIdx = 0; sIdx < 2; sIdx++) {
                   const sa = Math.random() * Math.PI * 2;
@@ -5891,32 +6385,67 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   );
                 }
                 queueRing(mon.x, mon.y, '#f43f5e', 3.8);
-                flashBanner('Dread Boss Enraged — Stalker Pack Summoned!');
+                flashBanner('Boss Phase 2 — Stalker Pack Summoned!');
+              } else if (!mon.phase3Summoned && bossPhase === 3) {
+                mon.phase3Summoned = true;
+                const sa = Math.random() * Math.PI * 2;
+                s.monsters.push(
+                  spawnQuestMonster(
+                    'wraith',
+                    mapIdRef.current,
+                    mon.x + Math.cos(sa) * 110,
+                    mon.y + Math.sin(sa) * 110
+                  )
+                );
+                queueRing(mon.x, mon.y, '#facc15', 4.4);
+                flashBanner('Boss Phase 3 — Enraged Frost Volley!');
               }
             }
 
-            // Wraith & Boss ranged crimson monster orbs (Boss fires 5-orb crimson fan)
-            if ((mon.kind === 'wraith' || mon.kind === 'boss') && mon.fireCd <= 0 && distT < 540) {
-              mon.fireCd = mon.kind === 'boss' ? 1.4 : 2.1;
-              const orbSpeed = mon.kind === 'boss' ? 335 : 285;
-              const baseAng = Math.atan2(ny, nx);
-              const fan = mon.kind === 'boss' ? [-0.36, -0.18, 0, 0.18, 0.36] : [0];
-              fan.forEach((off, oIdx) => {
-                const ang = baseAng + off;
-                const ox = Math.cos(ang);
-                const oy = Math.sin(ang);
-                s.snowballs.push({
-                  id: `morb_${now}_${mon.id}_${oIdx}`,
-                  ownerId: mon.id,
-                  x: mon.x + ox * (mon.radius + 6),
-                  y: mon.y + oy * (mon.radius + 6),
-                  vx: ox * orbSpeed,
-                  vy: oy * orbSpeed,
-                  ttl: 2.1,
-                  isEnemyOrb: true,
-                });
-              });
+            // Wraith & Boss ranged crimson monster orb telegraph
+            if (
+              (mon.kind === 'wraith' || isBoss) &&
+              mon.alerted &&
+              mon.fireCd <= 0 &&
+              distT < 540 &&
+              (mon.windupTimer ?? 0) <= 0 &&
+              (mon.stunTimer ?? 0) <= 0
+            ) {
+              mon.windupTimer = isBoss ? 0.45 : 0.48;
+              mon.windupKind = 'orb';
+              mon.aiState = 'attack';
+              queueRing(mon.x, mon.y, isBoss ? '#facc15' : '#c084fc', isBoss ? 2.8 : 1.7);
+              mon.fireCd = isBoss ? 1.8 : 2.5;
             }
+          }
+          if (frameBucketMon % 10 === 0) {
+            const states: Record<string, number> = {};
+            let near = 0;
+            let mid = 0;
+            let far = 0;
+            for (let i = 0; i < s.monsters.length; i++) {
+              const mn = s.monsters[i];
+              const st = mn.aiState ?? 'idle';
+              states[st] = (states[st] ?? 0) + 1;
+              const d = player ? Math.hypot(player.x - mn.x, player.y - mn.y) : 0;
+              if (d < 340) near += 1;
+              else if (d < 660) mid += 1;
+              else far += 1;
+            }
+            const cTel = envHandles?.getCrowdTelemetry();
+            npcDebugStore.publish({
+              scene: 'Survival Quest',
+              total: s.monsters.length + (cTel?.total ?? 0),
+              active: activeMonAi,
+              pooled: 0,
+              crowdCount: cTel?.total ?? 0,
+              ambientCount: 0,
+              nearCount: near,
+              midCount: mid,
+              farCount: far,
+              updateMs: performance.now() - aiStartMon,
+              states,
+            });
           }
 
           if (now >= s.ritualCooldownUntil) {
@@ -5974,8 +6503,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                   const dmg = sb.damage ?? (shooter && !shooter.isBot ? 28 : 18);
                   mon.hp = Math.max(0, mon.hp - dmg);
                   mon.hitUntil = now + 180;
-                  mon.vx += sb.vx * 0.14;
-                  mon.vy += sb.vy * 0.14;
+                  const krMon = 1 - (mon.knockResist ?? 0.1);
+                  mon.vx += sb.vx * 0.18 * krMon;
+                  mon.vy += sb.vy * 0.18 * krMon;
+                  if (mon.kind !== 'boss') mon.stunTimer = Math.max(mon.stunTimer ?? 0, 0.12);
                   const impactCol = sb.weaponKind
                     ? getQuestWeaponSpec(sb.weaponKind).colorHex
                     : '#f8fafc';
@@ -6261,6 +6792,59 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         if (now < respAt) activeSmashedObsIds.add(obsId);
       }
 
+      if (myPlayerActor) {
+        crowdFocusVecRef.current.set(
+          (myPlayerActor.x - ARENA_CENTER_X) * WORLD_SCALE,
+          0.9,
+          (myPlayerActor.y - ARENA_CENTER_Y) * WORLD_SCALE
+        );
+      } else {
+        crowdFocusVecRef.current.set(0, 0.9, 0);
+      }
+      if (blessingActive && !lastArenaBlessingRef.current && envHandles) {
+        pendingCrowdEventRef.current = {
+          kind: 'overtake',
+          worldPos: crowdFocusVecRef.current.clone(),
+          radius: 75,
+          intensity: 0.95,
+          confetti: true,
+        };
+      }
+      lastArenaBlessingRef.current = blessingActive;
+      const crowdEvent = pendingCrowdEventRef.current;
+      if (crowdEvent && envHandles) {
+        pendingCrowdEventRef.current = null;
+        envHandles.triggerCrowdEvent(
+          crowdEvent.kind,
+          crowdEvent.worldPos,
+          crowdEvent.radius,
+          crowdEvent.intensity
+        );
+        if (crowdEvent.confetti) {
+          envHandles.emitConfettiBurst(
+            new THREE.Vector3(crowdEvent.worldPos.x, 4.2, crowdEvent.worldPos.z),
+            crowdEvent.kind === 'finish' ? 76 : 42
+          );
+        }
+        if (!arenaCrowdAudioRef.current) {
+          arenaCrowdAudioRef.current = new ArenaCrowdAudio();
+        }
+        const cTel = envHandles.getCrowdTelemetry();
+        arenaCrowdAudioRef.current.trigger(
+          crowdEvent.kind === 'crash'
+            ? 'gasp'
+            : crowdEvent.kind === 'finish'
+            ? 'roar'
+            : 'cheer',
+          mutedRef.current,
+          crowdEvent.intensity,
+          cTel.pan
+        );
+      }
+      const arenaCelebrate =
+        gameStateRef.current === 'LEVEL_COMPLETE' ||
+        (gameStateRef.current === 'GAME_OVER' && !lifeDepleted);
+
       envHandles?.update(
         elapsedTime,
         dt,
@@ -6268,7 +6852,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
         bankReady,
         blessingActive,
         playerRaceNextCp,
-        activeSmashedObsIds
+        activeSmashedObsIds,
+        crowdFocusVecRef.current,
+        camera.position,
+        arenaCelebrate
       );
 
       // Toggle group visibility cleanly per GameMode
@@ -7261,6 +7848,9 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       postPipeline?.dispose();
       postPipeline = null;
+      envHandles?.disposeCrowd();
+      arenaCrowdAudioRef.current?.dispose();
+      arenaCrowdAudioRef.current = null;
       fpGeo.dispose();
       fpMat.dispose();
       decoyMat.dispose();
@@ -7352,8 +7942,10 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
   ]);
 
   const toggleMute = () => {
-    soundEngine.muted = !muted;
-    setMuted(!muted);
+    const nextMuted = !muted;
+    soundEngine.muted = nextMuted;
+    mutedRef.current = nextMuted;
+    setMuted(nextMuted);
   };
 
   const handleClaimSummary = async () => {
@@ -7715,6 +8307,8 @@ export const YetiArenaCanvas: React.FC<YetiArenaCanvasProps> = ({
                 >
                   {activeFullscreen ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
                 </button>
+
+                <NpcDebugOverlay compact />
 
                 <button
                   type="button"

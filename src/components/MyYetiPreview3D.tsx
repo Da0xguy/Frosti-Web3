@@ -303,10 +303,12 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
       ) : (
         <div ref={mountRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
       )}
-      <div className="pointer-events-none absolute top-2.5 left-2.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2.5 py-1 text-[11px] font-semibold text-sky-300">
-        {rosterSpec.name} · {roleLabel || charSpec.species}
+      <div className="pointer-events-none absolute top-2.5 left-2.5 rounded-md border border-slate-600/80 bg-slate-900/92 px-2.5 py-1 text-[11px] font-semibold">
+        <span className="text-slate-50">{rosterSpec.name}</span>
+        <span className="text-slate-400 mx-1">·</span>
+        <span className="text-sky-200">{roleLabel || charSpec.species}</span>
       </div>
-      <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-900/90 p-1">
+      <div className="absolute bottom-2.5 left-2.5 flex items-center gap-1 rounded-lg border border-slate-600/80 bg-slate-900/92 p-1">
         {(
           [
             { id: 'none', label: 'Walk' },
@@ -320,15 +322,15 @@ export const MyYetiPreview3D: React.FC<MyYetiPreview3DProps> = ({
             onClick={() => setPreviewEmote(item.id)}
             className={`rounded-md px-2 py-0.5 text-[11px] font-semibold transition-colors ${
               previewEmote === item.id
-                ? 'bg-sky-500 text-slate-950'
-                : 'text-slate-300 hover:text-white'
+                ? 'bg-sky-400 text-slate-950'
+                : 'text-slate-200 hover:text-white'
             }`}
           >
             {item.label}
           </button>
         ))}
       </div>
-      <span className="pointer-events-none absolute bottom-2.5 right-3 text-[11px] text-slate-400">
+      <span className="pointer-events-none absolute bottom-2.5 right-3 rounded bg-slate-900/80 px-2 py-0.5 text-[11px] text-slate-200">
         Drag to rotate 3D Hero
       </span>
     </div>

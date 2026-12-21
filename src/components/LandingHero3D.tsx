@@ -40,6 +40,9 @@ import {
   type FeatureSpotlightId,
   type NpcRosterId,
 } from './ShowcaseStages';
+import { buildAmbientVillageNpcs } from '../racing/ambientVillageNpcs';
+import { npcDebugStore } from '../lib/npcManager';
+import { NpcDebugOverlay } from './NpcDebugOverlay';
 
 interface LandingHero3DProps {
   yeti: YetiObject | null;
@@ -640,6 +643,65 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
       });
     }
 
+    // Friendly ambient sanctuary NPCs (menu scene): walkers, sitters & tip guide
+    const heroAmbientNpcs = buildAmbientVillageNpcs(
+      [
+        {
+          id: 'menu_guide',
+          role: 'guide',
+          activity: 'wave',
+          position: new THREE.Vector3(2.9, 0, -4.6),
+          lookTarget: new THREE.Vector3(0, 0.9, 2),
+          colorHex: '#38bdf8',
+          hatHex: '#facc15',
+          kind: 'hint',
+          lines: ['Pick a mode & drop in!', 'Try Drift Racing!'],
+        },
+        {
+          id: 'menu_sitter_1',
+          role: 'elder',
+          activity: 'sit',
+          position: new THREE.Vector3(7.4, 0, -1.6),
+          lookTarget: new THREE.Vector3(5.4, 0.8, -2.8),
+          colorHex: '#a78bfa',
+          hatHex: '#f43f5e',
+          kind: 'ambient',
+          lines: ['The Glacier Well glows bright!'],
+        },
+        {
+          id: 'menu_worker',
+          role: 'mechanic',
+          activity: 'work',
+          position: new THREE.Vector3(4.2, 0, -5.8),
+          lookTarget: new THREE.Vector3(5.4, 0.8, -2.8),
+          colorHex: '#fb923c',
+          hatHex: '#334155',
+          kind: 'objective',
+          lines: ['Daily quests are open!'],
+        },
+        {
+          id: 'menu_walker_1',
+          role: 'villager',
+          activity: 'walk',
+          position: new THREE.Vector3(1.2, 0, -7.2),
+          route: [
+            new THREE.Vector3(1.2, 0, -7.2),
+            new THREE.Vector3(8.5, 0, -7.4),
+            new THREE.Vector3(9.4, 0, -3.2),
+            new THREE.Vector3(2.6, 0, -6.0),
+          ],
+          colorHex: '#34d399',
+          hatHex: '#fde047',
+          kind: 'ambient',
+          lines: ['See you on the ridge!'],
+        },
+      ],
+      { isMobile: isSoftwareGl, scale: 0.92 }
+    );
+    outdoorGroup.add(heroAmbientNpcs.group);
+    const heroPlayerFocus = new THREE.Vector3(0.8, 0.9, 1.4);
+    let heroNpcTickCount = 0;
+
     if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
@@ -783,8 +845,28 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
         fi.mesh.rotation.y += dt * 2.1;
       }
 
-      // Update 3D Glacier Well & Aurora Ribbon in Sanctuary Shot
+      // Update 3D Glacier Well, ambient sanctuary NPCs & Aurora Ribbon in Sanctuary Shot
       wellLandmark.update(t, dt);
+      if (outdoorGroup.visible) {
+        heroAmbientNpcs.update(t, dt, heroPlayerFocus, camera.position);
+        heroNpcTickCount += 1;
+        if (heroNpcTickCount % 16 === 0) {
+          const amb = heroAmbientNpcs.getStateSummary();
+          npcDebugStore.publish({
+            scene: 'Menu Sanctuary',
+            total: amb.total,
+            active: amb.active,
+            pooled: amb.pooled,
+            crowdCount: 0,
+            ambientCount: amb.total,
+            nearCount: amb.nearCount,
+            midCount: amb.midCount,
+            farCount: amb.farCount,
+            updateMs: amb.updateMs,
+            states: amb.states,
+          });
+        }
+      }
       auroraRibbon.rotation.z = 0.42 + Math.sin(t * 0.35) * 0.08;
 
       // Interactive 1 -> 2 -> 3 Camera Shot Switching + Mouse Parallax
@@ -846,6 +928,7 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       envTex.dispose();
+      heroAmbientNpcs.dispose();
       timer.dispose();
       renderer.dispose();
     };
@@ -1708,6 +1791,9 @@ export const LandingHero3D: React.FC<LandingHero3DProps> = ({
           </div>
         </motion.div>
       </section>
+      <div className="fixed bottom-4 left-4 z-40">
+        <NpcDebugOverlay compact />
+      </div>
     </motion.div>
   );
 };
