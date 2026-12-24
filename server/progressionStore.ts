@@ -505,7 +505,7 @@ export function registerProgressionRoutes(app: express.Express): void {
     const nonce = crypto.randomBytes(16).toString('hex');
     const expiresAt = Date.now() + NONCE_TTL_MS;
     const message = [
-      'Sign in to Yeti Flurry Rush Cloud Saves',
+      'Sign in to Frosti Cloud Saves',
       `Wallet: ${addr}`,
       `Nonce: ${nonce}`,
       `Issued: ${new Date().toISOString()}`,

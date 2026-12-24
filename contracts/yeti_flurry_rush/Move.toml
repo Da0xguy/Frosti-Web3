@@ -1,5 +1,5 @@
 [package]
-name = "yeti_flurry_rush"
+name = "frosti"
 edition = "2024.beta"
 version = "0.1.0"
 
@@ -7,4 +7,4 @@ version = "0.1.0"
 Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }
 
 [addresses]
-yeti_flurry_rush = "0x0"
+frosti = "0x0"

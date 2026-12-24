@@ -194,7 +194,7 @@ export const MOVE_CONTRACTS: MoveFileSpec[] = [
     filename: 'Move.toml',
     subtitle: 'Package manifest targeting Sui 2024.beta edition',
     code: `[package]
-name = "yeti_flurry_rush"
+name = "frosti"
 edition = "2024.beta"
 version = "0.1.0"
 
@@ -202,13 +202,13 @@ version = "0.1.0"
 Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }
 
 [addresses]
-yeti_flurry_rush = "0x0"
+frosti = "0x0"
 lofi_treasury = "0xLOFI_TREASURY_PLACEHOLDER"`,
   },
   {
     filename: 'sources/yeti_core.move',
     subtitle: 'Owned LofiYeti objects (fast-path execution), dynamic cosmetic fields, Display & evolution',
-    code: `module yeti_flurry_rush::yeti_core {
+    code: `module frosti::yeti_core {
     use std::string::{Self, String};
     use sui::clock::{Self, Clock};
     use sui::display;
@@ -279,7 +279,7 @@ lofi_treasury = "0xLOFI_TREASURY_PLACEHOLDER"`,
         yeti_display.add(string::utf8(b"name"), string::utf8(b"{name} · Stage {stage}"));
         yeti_display.add(
             string::utf8(b"description"),
-            string::utf8(b"Evolvable Lofi Yeti object from Yeti Flurry Rush on Sui.")
+            string::utf8(b"Evolvable Lofi Yeti object from Frosti on Sui.")
         );
         yeti_display.add(
             string::utf8(b"image_url"),
@@ -400,13 +400,13 @@ lofi_treasury = "0xLOFI_TREASURY_PLACEHOLDER"`,
   {
     filename: 'sources/arena_session.move',
     subtitle: 'PTB run settlement, Sui Tunnels checkpoint verification, and top leaderboard',
-    code: `module yeti_flurry_rush::arena_session {
+    code: `module frosti::arena_session {
     use std::string::String;
     use sui::clock::{Self, Clock};
     use sui::ed25519;
     use sui::event;
-    use yeti_flurry_rush::well_impact::{Self, WellImpactPool};
-    use yeti_flurry_rush::yeti_core::{Self, LofiYeti};
+    use frosti::well_impact::{Self, WellImpactPool};
+    use frosti::yeti_core::{Self, LofiYeti};
 
     const E_INVALID_AUTHORITY_SIG: u64 = 101;
     const E_REPLAY_NONCE: u64 = 102;
@@ -509,7 +509,7 @@ lofi_treasury = "0xLOFI_TREASURY_PLACEHOLDER"`,
   {
     filename: 'sources/well_impact.move',
     subtitle: 'Shared community Clean Water Well tracker & Guardian Badge minting',
-    code: `module yeti_flurry_rush::well_impact {
+    code: `module frosti::well_impact {
     use sui::event;
 
     const DROPS_PER_WELL_MILESTONE: u64 = 1000;
@@ -579,10 +579,10 @@ lofi_treasury = "0xLOFI_TREASURY_PLACEHOLDER"`,
   {
     filename: 'sources/cosmetics.move',
     subtitle: 'Non-P2W Kiosk-ready cosmetics & Walrus blob asset references',
-    code: `module yeti_flurry_rush::cosmetics {
+    code: `module frosti::cosmetics {
     use std::string::String;
     use sui::event;
-    use yeti_flurry_rush::yeti_core::{Self, LofiYeti};
+    use frosti::yeti_core::{Self, LofiYeti};
 
     /// Tradeable cosmetic voucher backed by Walrus decentralized media blobs
     public struct FrostCosmetic has key, store {

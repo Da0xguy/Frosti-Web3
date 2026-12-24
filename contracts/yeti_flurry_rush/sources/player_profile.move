@@ -1,4 +1,4 @@
-module yeti_flurry_rush::player_profile {
+module frosti::player_profile {
     use std::string::String;
     use sui::clock::{Self, Clock};
     use sui::event;

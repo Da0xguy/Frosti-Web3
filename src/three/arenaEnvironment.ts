@@ -1758,7 +1758,7 @@ export function buildArcticEnvironment(
       new THREE.BoxGeometry(15.6, 1.1, 0.2),
       new THREE.MeshStandardMaterial({
         map: makeSignTexture(
-          mapId === 'orbital_rift' ? 'ORBITAL HYPER-LOOP' : 'YETI FLURRY CIRCUIT',
+          mapId === 'orbital_rift' ? 'ORBITAL HYPER-LOOP' : 'FROSTI CIRCUIT',
           mapId === 'orbital_rift' ? 'ZERO-G GRANDSTAND' : 'GLACIAL GRANDSTAND',
           '#081527',
           neonHex

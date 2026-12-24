@@ -1,6 +1,6 @@
 import { useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
-import { ConnectButton } from '@mysten/dapp-kit-react/ui';
-import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { ConnectButton, ConnectModal } from '@mysten/dapp-kit-react/ui';
+import React, { type ComponentRef, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { BookOpen, Flame, Gamepad2, Home, Trophy, User } from 'lucide-react';
 import type {
   CharacterId,
@@ -21,6 +21,7 @@ import type {
 import { LandingHero } from './components/LandingHero';
 import { Arcade2DStage } from './components/Arcade2DStage';
 import { StickmanArcadeCanvas } from './components/StickmanArcadeCanvas';
+import { WalletGate } from './components/WalletGate';
 import { MyYetiView } from './components/MyYetiView';
 import { LeaderboardWellView } from './components/LeaderboardWellView';
 import { DocsAndMoveView } from './components/DocsAndMoveView';
@@ -107,6 +108,13 @@ export default function App() {
   progressDocRef.current = progressDoc;
   const userConnectingRef = useRef(false);
   const [profileLoading, setProfileLoading] = useState(false);
+  /** Wallet whose profile has finished loading; games stay locked until it matches. */
+  const [readyWallet, setReadyWallet] = useState<string | null>(null);
+  /** What the player tried to start before connecting; no level means the next one. */
+  const [pendingPlay, setPendingPlay] = useState<{ mode: GameModeId; level: LevelId | null } | null>(null);
+  const connectModalRef = useRef<ComponentRef<typeof ConnectModal>>(null);
+  const walletAccount = walletConnection.account?.address;
+  const canPlay = Boolean(walletAccount) && readyWallet === walletAccount;
   if (walletConnection.status === 'connecting') userConnectingRef.current = true;
 
   const showToast = useCallback((msg: string) => {
@@ -132,7 +140,7 @@ export default function App() {
       }
     } catch (err) {
       setSaveStatus('guest');
-      showToast(err instanceof Error ? err.message : 'Signature cancelled — playing in guest mode.');
+      showToast(err instanceof Error ? err.message : 'Not signed. Progress is saved on this device only.');
     } finally {
       setAuthBusy(false);
     }
@@ -200,6 +208,37 @@ export default function App() {
     setActiveTab('arena');
   }, []);
 
+  const openWallets = useCallback(() => void connectModalRef.current?.show(), []);
+
+  const playLevel = useCallback((mode: GameModeId, level: LevelId | null) => {
+    if (canPlay) {
+      startLevel(mode, level ?? nextLevelFor(progressDocRef.current, mode));
+      return;
+    }
+    setSelectedGameMode(mode);
+    setPendingPlay({ mode, level });
+    setActiveTab('arena');
+    if (!walletAccount) openWallets();
+  }, [canPlay, openWallets, startLevel, walletAccount]);
+
+  // Pick up where the player was once the wallet is ready
+  useEffect(() => {
+    if (!pendingPlay) return;
+    if (activeTab !== 'arena' || pendingPlay.mode !== selectedGameMode) setPendingPlay(null);
+    else if (canPlay) {
+      setPendingPlay(null);
+      startLevel(pendingPlay.mode, pendingPlay.level ?? nextLevelFor(progressDoc, pendingPlay.mode));
+    }
+  }, [activeTab, canPlay, pendingPlay, progressDoc, selectedGameMode, startLevel]);
+
+  // Disconnecting ends the run
+  useEffect(() => {
+    if (canPlay) return;
+    setIsGamePlaying(false);
+    setQuickStart(null);
+    setRunReport(null);
+  }, [canPlay]);
+
   useEffect(() => {
     localStorage.setItem(STORAGE_MODE_KEY, selectedGameMode);
   }, [selectedGameMode]);
@@ -214,7 +253,7 @@ export default function App() {
     const url = challengeUrl({ mode, level, score, name });
     const text = `I scored ${score.toLocaleString()} in ${getGameModeSpec(mode).name}. Beat me!`;
     try {
-      if (navigator.share && isMobileDevice) await navigator.share({ title: 'Yeti Flurry Rush', text, url });
+      if (navigator.share && isMobileDevice) await navigator.share({ title: 'Frosti', text, url });
       else {
         await navigator.clipboard.writeText(`${text} ${url}`);
         showToast('Challenge link copied. Send it to a friend.');
@@ -264,6 +303,7 @@ export default function App() {
       const previous = bootstrappedWalletRef.current;
       bootstrappedWalletRef.current = null;
       setWalletInfo(null);
+      setReadyWallet(null);
       clearWalletSession();
       setWalletSignedIn(false);
       setSaveStatus('guest');
@@ -285,7 +325,7 @@ export default function App() {
     let cancelled = false;
     setProfileLoading(true);
     loadWalletProfile(walletAddress)
-      .then(({ info, yeti: hero, source }) => {
+      .then(async ({ info, yeti: hero, source }) => {
         if (cancelled) return;
         bootstrappedWalletRef.current = walletAddress;
         setWalletInfo(info);
@@ -297,13 +337,15 @@ export default function App() {
           showToast(info.rpcOnline ? 'Wallet connected. Create your hero to start a profile.' : 'Wallet connected, but Sui is not responding.');
         }
         // Only ask for a signature when the player just pressed Connect
-        if (chosenByUser) void signInRef.current();
+        if (chosenByUser) await signInRef.current();
       })
       .catch((error) => {
         if (!cancelled) showToast(error instanceof Error ? error.message : 'Could not load this profile. Try again.');
       })
       .finally(() => {
-        if (!cancelled) setProfileLoading(false);
+        if (cancelled) return;
+        setProfileLoading(false);
+        setReadyWallet(walletAddress);
       });
     return () => {
       cancelled = true;
@@ -650,7 +692,7 @@ export default function App() {
   const handleShareRun = async (summary: RunSummary) => {
     const name = yeti?.name || 'Lofi Cub';
     const modeLabel = getGameModeSpec(summary.gameMode).name;
-    const text = `Scored ${summary.score} pts and gathered ${summary.wellDrops} Glacial Drops in ${modeLabel} on Yeti Flurry Rush! (${name})`;
+    const text = `Scored ${summary.score} pts and gathered ${summary.wellDrops} Glacial Drops in ${modeLabel} on Frosti! (${name})`;
     try {
       await navigator.clipboard.writeText(text);
       showToast('Share card text copied to clipboard');
@@ -682,7 +724,7 @@ export default function App() {
               onClick={() => setActiveTab('home')}
               className="title-3d-game-sm text-base min-[380px]:text-lg sm:text-2xl hover:text-sky-200 transition-colors whitespace-nowrap shrink-0 text-left py-1 min-h-[44px] md:min-h-0 flex items-center cursor-pointer"
             >
-              Yeti Flurry Rush
+              Frosti
             </button>
 
             {/* Zone 2: Desktop-only single-line Navigation Links (mobile uses bottom tab bar) */}
@@ -749,8 +791,9 @@ export default function App() {
             selectedCharacterId={yeti?.characterId || selectedCharacterId}
             selectedColorway={selectedColorway}
             wellImpact={wellImpact}
-            onPlayNow={() => startLevel(upNext.mode, upNext.level)}
-            onAcceptChallenge={() => challenge && startLevel(challenge.mode, challenge.level)}
+            walletNeeded={!walletAccount && walletConnection.status !== 'reconnecting'}
+            onPlayNow={() => playLevel(upNext.mode, null)}
+            onAcceptChallenge={() => challenge && playLevel(challenge.mode, challenge.level)}
             upNext={upNext}
             onLaunchMode={(gm) => launchArena('choose_map', gm)}
             onOpenHeroes={() => setActiveTab('yeti')}
@@ -802,7 +845,16 @@ export default function App() {
                 </div>
               )}
 
-              {selectedGameMode === 'car_racing' || selectedGameMode === 'frostwell_quest' ? (
+              {!canPlay ? (
+                <WalletGate
+                  stage={walletAccount ? (authBusy ? 'signing' : 'loading') : walletConnection.status === 'disconnected' ? 'locked' : 'connecting'}
+                  mode={selectedGameMode}
+                  characterId={yeti?.characterId || selectedCharacterId}
+                  colorway={selectedColorway}
+                  onConnect={openWallets}
+                  onSkipSigning={() => setReadyWallet(walletAccount ?? null)}
+                />
+              ) : selectedGameMode === 'car_racing' || selectedGameMode === 'frostwell_quest' ? (
                 <Arcade2DStage
                   key={selectedGameMode}
                   mode={selectedGameMode}
@@ -898,10 +950,12 @@ export default function App() {
         </main>
       )}
 
+      <ConnectModal ref={connectModalRef} />
+
       {/* Quiet Footer (hidden on mobile during gameplay) */}
       {!hideMobileChrome && (
         <footer className="border-t border-slate-800/80 py-5 px-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-5 text-center text-xs text-slate-500">
-          Yeti Flurry Rush · Fan-made, not affiliated with Sui or referenced projects.
+          Frosti · Fan-made, not affiliated with Sui or referenced projects.
         </footer>
       )}
 

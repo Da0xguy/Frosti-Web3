@@ -8,7 +8,7 @@ import type {
 import { PROGRESSION_GAME_KEYS } from './levelConfigs';
 
 /**
- * Data-driven character roster for Yeti Flurry Rush.
+ * Data-driven character roster for Frosti.
  * Fan-made, original stylized designs inspired by the Sui ecosystem.
  * Adding a new character only requires appending a config object here.
  */

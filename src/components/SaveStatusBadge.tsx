@@ -51,7 +51,7 @@ export const SaveStatusBadge: React.FC<SaveStatusBadgeProps> = ({
         className={`inline-flex items-center gap-1.5 rounded-full border border-slate-600/70 bg-slate-900/90 px-2.5 py-1 text-[10px] font-bold text-slate-300 whitespace-nowrap ${className}`}
       >
         <HardDrive className="h-3 w-3 text-slate-400" />
-        Guest · Local
+        Saved on device
       </span>
     );
   }

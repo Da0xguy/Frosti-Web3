@@ -27,7 +27,7 @@ export const DocsAndMoveView: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
         <div>
           <p className="text-xs font-medium text-sky-400">
-            Yeti Flurry Rush · Lofi the Yeti on Sui
+            Frosti · Lofi the Yeti on Sui
           </p>
           <h2 className="font-display text-2xl md:text-3xl font-bold text-white mt-1">
             Game Guide & Sui Move Architecture
@@ -68,7 +68,7 @@ export const DocsAndMoveView: React.FC = () => {
                 Game Overview
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-slate-300">
-                <strong className="text-white">Yeti Flurry Rush</strong> is a fast-paced 2D arctic arcade on Sui where players sprint the ice shelf in Glacier Run, blast through compounds in Shadow Bean, escape the Frost Station, and turn every collected water drop into transparent funding for Lofi real-world clean water wells.
+                <strong className="text-white">Frosti</strong> is a fast-paced 2D arctic arcade on Sui where players sprint the ice shelf in Glacier Run, blast through compounds in Shadow Bean, escape the Frost Station, and turn every collected water drop into transparent funding for Lofi real-world clean water wells.
               </p>
             </div>
 

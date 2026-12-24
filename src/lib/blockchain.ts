@@ -192,7 +192,7 @@ export async function anchorGameDataOnChain(params: {
       onChainVerified = true;
     } else if (dAppKit.signPersonalMessage) {
       const commitment = [
-        'Yeti Flurry Rush — Sui State Anchor',
+        'Frosti — Sui State Anchor',
         `Player: ${yeti.name}`,
         `Character: ${yeti.characterId || 'lofi_yeti'} (${yeti.colorway})`,
         `Outfit: ${yeti.equipped.outfit || 'outfit_hoodie'} | Hat: ${yeti.equipped.hat}`,

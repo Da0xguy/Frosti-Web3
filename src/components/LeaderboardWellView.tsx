@@ -96,7 +96,7 @@ export const LeaderboardWellView: React.FC<LeaderboardWellViewProps> = ({
   );
 
   const handleCopyShare = async (entry: LeaderboardEntry) => {
-    const shareText = `I scored ${entry.score} pts and gathered ${entry.wellDrops} Glacial Drops for @lofitheyeti Clean Water Wells in Yeti Flurry Rush on Sui! (${entry.yetiName} · ${entry.yetiStage})`;
+    const shareText = `I scored ${entry.score} pts and gathered ${entry.wellDrops} Glacial Drops for @lofitheyeti Clean Water Wells in Frosti on Sui! (${entry.yetiName} · ${entry.yetiStage})`;
     try {
       await navigator.clipboard.writeText(shareText);
       setCopiedId(entry.id);

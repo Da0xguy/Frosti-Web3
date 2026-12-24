@@ -1620,7 +1620,7 @@ async function startServer() {
   }
 
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`Yeti Flurry Rush running on http://localhost:${PORT}`);
+    console.log(`Frosti running on http://localhost:${PORT}`);
   });
 }
 

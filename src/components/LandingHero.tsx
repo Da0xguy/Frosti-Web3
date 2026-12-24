@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ArrowRight, Droplets, Play, Swords } from 'lucide-react';
+import { ArrowRight, Droplets, Play, Swords, Wallet } from 'lucide-react';
 import type { CharacterId, GameModeId, LevelId, RosterCharacterId, WellImpactState, YetiColorId, YetiObject } from '../types';
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from '../data/gameCatalog';
 import { CHARACTER_ROSTER, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
@@ -18,6 +18,8 @@ interface LandingHeroProps {
   selectedColorway: YetiColorId;
   wellImpact: WellImpactState;
   /** Straight into the level the player is up to. */
+  /** Games stay locked until a wallet is connected. */
+  walletNeeded: boolean;
   onPlayNow: () => void;
   onAcceptChallenge: () => void;
   upNext: { mode: GameModeId; level: LevelId };
@@ -180,6 +182,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
   selectedCharacterId,
   selectedColorway,
   wellImpact,
+  walletNeeded,
   onPlayNow,
   onAcceptChallenge,
   upNext,
@@ -199,7 +202,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
         <CrewStage lead={lead} colorway={selectedColorway} />
 
         <div className="pointer-events-none relative mx-auto flex max-w-[1200px] flex-col items-center px-4 pt-[max(5.5rem,11svh)] text-center">
-          <h1 className="title-3d-game text-[clamp(2.4rem,7.4vw,5.6rem)] leading-[0.95]">Yeti Flurry Rush</h1>
+          <h1 className="title-3d-game text-[clamp(4rem,12vw,8rem)] leading-[0.95]">Frosti</h1>
           <p className="mt-5 max-w-[34rem] text-balance text-base font-medium text-sky-50 sm:text-lg">
             {challenge
               ? `${challenge.name} scored ${challenge.score.toLocaleString()} in ${getGameModeSpec(challenge.mode).name}${/^\d+$/.test(challenge.level) ? `, level ${challenge.level}` : ''}. Can you beat it?`
@@ -211,8 +214,8 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
               onClick={challenge ? onAcceptChallenge : onPlayNow}
               className="arcade-btn-primary inline-flex min-h-[52px] items-center gap-2.5 rounded-xl px-8 text-base font-bold cursor-pointer"
             >
-              {challenge ? <Swords className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
-              {challenge ? `Beat ${challenge.score.toLocaleString()}` : 'Play now'}
+              {walletNeeded ? <Wallet className="h-5 w-5" /> : challenge ? <Swords className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
+              {walletNeeded ? 'Connect wallet to play' : challenge ? `Beat ${challenge.score.toLocaleString()}` : 'Play now'}
             </button>
             <button
               type="button"
@@ -225,7 +228,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
         </div>
       </section>
 
-      <DailyBoard mode={upNext.mode} level={upNext.level} onPlay={onPlayNow} />
+      <DailyBoard mode={upNext.mode} level={upNext.level} onPlay={onPlayNow} walletNeeded={walletNeeded} />
 
       <section className="bg-[#f1f8fe] text-slate-900">
         <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 sm:py-20">
@@ -247,7 +250,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
                     {GAME_COPY[gm.id] ?? gm.subtitle}
                   </span>
                   <span className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-sky-300">
-                    Play
+                    {walletNeeded ? 'Connect wallet to play' : 'Play'}
                     <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1.5" />
                   </span>
                 </span>
