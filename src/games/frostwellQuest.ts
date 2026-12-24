@@ -1,5 +1,6 @@
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
+import { getHeroWeapon, weaponBoostKind, type GunWeapon } from '../data/weapons';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
 import { drawForeground, drawGust, drawLampPost, drawNightVeil, drawStageBackdrop, drawWeather, mixHex, withAlpha } from '../lib/stageBackdrops';
 import { drawScenery, hash, worldSet, type SceneryKind } from '../lib/sceneryKit';
@@ -7,6 +8,7 @@ import { PLATFORMER, accelerateX, accelerateY, windGust } from '../lib/platforme
 import { soundEngine } from '../lib/sound';
 import { StrikeFx } from '../lib/strikeFx';
 import { drawPowerUpIcon, drawStickmanCharacter, type StickmanPose } from '../lib/stickmanRenderer';
+import { drawBolts } from '../lib/weaponArt';
 import {
   Banner, VIEW_H, VIEW_W, clamp,
   type HeldInput, type StageButton, type StageEngine, type StageHero, type StageHud, type StageResult,
@@ -15,9 +17,8 @@ import { buildQuestMap, getQuestSpec, type FoeKind, type Ledge, type PropKind, t
 
 const RUN = 335;
 const REACH = 106;
-const MAG = 8;
-const STORM_COST = 60;
-const BARRAGE_COST = 50;
+const SHOT_DAMAGE = 19;
+const MOVE_COST = 60;
 
 type FoeType = FoeKind | 'boss';
 type FoeState = 'idle' | 'chase' | 'tell' | 'attack' | 'rest' | 'stun' | 'dead';
@@ -47,9 +48,11 @@ interface Foe {
   phase: number;
   run: number;
   key: object;
+  /** Shots soaked by a raised shield. */
+  worn?: number;
 }
 
-interface Shot { x: number; y: number; vx: number; vy: number; mine: boolean; damage: number; r: number; life: number; color: string; pierce: boolean; hit: Set<Foe>; ice?: boolean }
+interface Shot { x: number; y: number; vx: number; vy: number; mine: boolean; damage: number; r: number; life: number; color: string; pierce: boolean; hit: Set<Foe>; ice?: boolean; heavy?: boolean }
 interface Wave { x: number; y: number; dir: number; life: number; hit: boolean }
 interface Meteor { x: number; y: number; wait: number; fall: number }
 interface Platform extends Ledge { baseX: number; baseY: number; dx: number; dy: number; broken: number; id: number }
@@ -140,7 +143,15 @@ export class FrostwellQuest implements StageEngine {
   private stormTick = 0;
   private barrage = 0;
   private barrageTick = 0;
-  private ammo = MAG;
+  /** Seconds left of each hero's own move. */
+  private slam: 'no' | 'rise' | 'fall' = 'no';
+  private guard = 0;
+  private vortex = 0;
+  private clones = 0;
+  private cloneT = 0;
+  private bolts: { pts: [number, number][]; left: number }[] = [];
+  private readonly weapon: ReturnType<typeof getHeroWeapon>;
+  private ammo = 0;
   private reload = 0;
   private gunCd = 0;
   private charge = 30;
@@ -154,6 +165,7 @@ export class FrostwellQuest implements StageEngine {
   private land = 0;
   private flash = 0;
   private readonly heroKey = {};
+  private readonly cloneKeys = [{}, {}];
   private spawnAt: { x: number; y: number };
   private readonly savedAt = new Set<number>();
   private falls = 0;
@@ -178,6 +190,8 @@ export class FrostwellQuest implements StageEngine {
     this.endless = level.kind === 'endless';
     this.calm = level.kind === 'bonus';
     this.charge += hero.bonusCharge ?? 0;
+    this.weapon = getHeroWeapon(hero.characterId);
+    if (this.weapon.kind === 'gun') this.ammo = this.weapon.mag;
     this.map = buildQuestMap(level.specLevel ?? 1);
     this.spec = getQuestSpec(level.specLevel ?? 1);
     this.theme = level.theme ?? (this.endless ? LEVEL_THEMES.monarch_citadel : LEVEL_THEMES.aurora_ridge);
@@ -290,15 +304,12 @@ export class FrostwellQuest implements StageEngine {
   press(button: StageButton): void {
     if (this.ending > 0 || this.result) return;
     if (button === 'jump') this.buffer = 0.12;
-    else if (button === 'slash') {
-      const thing = this.near();
-      if (thing && this.foeNear(190) === null) thing.use();
-      else if (this.act > this.actDur * 0.4 && this.pose.startsWith('slash')) this.queued = true;
-      else this.swing();
-    } else if (button === 'fire') this.shoot();
+    else if (button === 'attack') {
+      if (this.act > this.actDur * 0.4 && this.pose.startsWith('slash')) this.queued = true;
+      else this.attack();
+    }
     else if (button === 'dash') this.dash();
-    else if (button === 'special') this.startStorm();
-    else if (button === 'barrage') this.startBarrage();
+    else if (button === 'special') this.startMove();
     else if (button === 'interact') this.near()?.use();
     else if (button === 'powerup') this.useStored();
   }
@@ -336,11 +347,17 @@ export class FrostwellQuest implements StageEngine {
     this.fx.dust(this.x, this.y - 8, 10, this.theme.particleHex, -this.facing * 120);
   }
 
+  private attack(): void {
+    if (this.weapon.kind === 'gun') this.shoot(this.weapon);
+    else this.swing();
+  }
+
   private swing(): void {
+    if (this.weapon.kind !== 'blade') return;
     if (this.hurtT > 0 || this.dashT > 0 || (this.act > 0.05 && this.pose.startsWith('slash'))) return;
     this.combo = this.comboWindow > 0 ? (this.combo % 3) + 1 : 1;
     this.pose = (['slash1', 'slash2', 'slash3'] as const)[this.combo - 1];
-    this.act = this.actDur = [0.27, 0.27, 0.4][this.combo - 1];
+    this.act = this.actDur = [0.27, 0.27, 0.4][this.combo - 1] * this.weapon.tempo;
     this.comboWindow = this.actDur + 0.32;
     this.queued = false;
     this.bladeLive = true;
@@ -352,62 +369,157 @@ export class FrostwellQuest implements StageEngine {
     soundEngine.playSlash(this.combo);
   }
 
-  private shoot(): void {
-    if (this.gunCd > 0 || this.hurtT > 0 || this.dashT > 0 || this.reload > 0) return;
-    if (this.ammo < 1) {
-      this.reload = 0.85;
-      soundEngine.playPinTick(0);
-      return;
-    }
+  private shoot(gun: GunWeapon): void {
+    if (this.gunCd > 0 || this.hurtT > 0 || this.dashT > 0 || this.reload > 0 || this.storm > 0) return;
     this.ammo -= 1;
-    this.gunCd = 0.2;
+    this.gunCd = gun.cooldown;
     this.pose = 'shoot';
-    this.act = this.actDur = 0.24;
-    this.bladeLive = false;
-    this.fire(this.facing > 0 ? 0 : Math.PI, 15, '#7dd3fc');
-    if (this.buffs.triple_shot > 0) {
-      this.fire((this.facing > 0 ? 0 : Math.PI) - 0.16, 12, '#fb7185');
-      this.fire((this.facing > 0 ? 0 : Math.PI) + 0.16, 12, '#fb7185');
+    this.act = this.actDur = clamp(gun.cooldown, 0.2, 0.34);
+    const aim = this.facing > 0 ? 0 : Math.PI;
+    const extra = this.buffs.triple_shot > 0 ? 2 : 0;
+    const count = gun.count + extra;
+    const spread = extra ? Math.max(0.16, gun.spread) : gun.spread;
+    for (let i = 0; i < count; i++) {
+      const off = (i - (count - 1) / 2) * spread;
+      this.fire(aim + off, SHOT_DAMAGE * gun.damage * (extra && gun.count === 1 && off !== 0 ? 0.6 : 1), gun.color, gun);
     }
-    if (this.grounded) this.vx -= this.facing * 46;
-    soundEngine.playGunshot('pistol');
+    if (this.grounded) this.vx -= this.facing * (gun.heavy ? 170 : 46);
+    if (gun.heavy) this.fx.shake = Math.max(this.fx.shake, 6);
+    soundEngine.playGunshot(gun.sound);
     if (this.ammo < 1) this.reload = 0.85;
   }
 
-  private fire(angle: number, damage: number, color: string, big = false): void {
+  /** Without a gun this is the stored mega blast. */
+  private fire(angle: number, damage: number, color: string, gun?: GunWeapon): void {
     const mx = this.x + this.facing * 54;
     const my = this.y - 74;
+    const speed = gun?.speed ?? 1050;
     this.shots.push({
-      x: mx, y: my, vx: Math.cos(angle) * 1050, vy: Math.sin(angle) * 1050, mine: true,
-      damage: damage * this.power * (this.buffs.rage > 0 ? 1.5 : 1), r: big ? 20 : 7, life: 0.75, color, pierce: big, hit: new Set(),
+      x: mx, y: my, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, mine: true,
+      damage: damage * this.power * (this.buffs.rage > 0 ? 1.5 : 1), r: gun?.radius ?? 20, life: gun?.life ?? 0.75, color,
+      pierce: gun?.pierce ?? true, heavy: gun?.heavy ?? true, hit: new Set(),
     });
-    this.fx.muzzle(mx, my, angle, big ? '#facc15' : '#fbbf24', big ? 1.9 : 1);
+    this.fx.muzzle(mx, my, angle, color, gun && !gun.heavy ? 1 : 1.9);
   }
 
-  private startStorm(): void {
-    if (this.storm > 0) return;
-    if (this.charge < STORM_COST) {
-      this.banner.show('Special charging', `${Math.floor(this.charge)}% of ${STORM_COST}%`, '#cbd5e1', 0.8);
+  /** Each hero has one move of their own. */
+  private startMove(): void {
+    if (this.storm > 0 || this.barrage > 0 || this.slam !== 'no' || this.vortex > 0) return;
+    if (this.charge < MOVE_COST) {
+      this.banner.show('Move charging', `${Math.floor(this.charge)}% of ${MOVE_COST}%`, '#cbd5e1', 0.8);
       return;
     }
-    this.charge -= STORM_COST;
-    this.storm = 0.85;
-    this.stormTick = 0;
-    this.invuln = Math.max(this.invuln, 1.05);
+    this.charge -= MOVE_COST;
+    const { special } = getRosterCharacter(toRosterCharacterId(this.hero.characterId)).abilities;
+    this.banner.show(special.name, '', this.color, 0.9);
+    this.invuln = Math.max(this.invuln, 0.5);
     soundEngine.playSlam();
-    this.banner.show('Blade storm', '', this.color, 0.9);
+    switch (special.specialId) {
+      case 'flurry_rush':
+        this.storm = 0.85;
+        this.stormTick = 0;
+        this.invuln = Math.max(this.invuln, 1.05);
+        break;
+      case 'tusk_slam':
+        this.slam = 'rise';
+        this.vy = -560;
+        this.grounded = false;
+        this.invuln = Math.max(this.invuln, 1.3);
+        break;
+      case 'split_signature':
+        this.clones = 2;
+        this.cloneT = 7;
+        this.fx.ring(this.x, this.y - 55, 110, this.color);
+        break;
+      case 'tidal_wave':
+        this.hp = Math.min(this.maxHp, this.hp + 28);
+        this.shots = this.shots.filter((q) => q.mine);
+        this.blast(340, 42, 620, 0.9);
+        this.fx.ring(this.x, this.y - 40, 340, '#38bdf8', 0.6);
+        this.fx.label(this.x, this.y - 130, '+28', '#4ade80', 22);
+        break;
+      case 'shell_guard':
+        this.guard = 3.5;
+        this.fx.ring(this.x, this.y - 55, 90, this.color);
+        break;
+      case 'liquidity_burst':
+        this.vortex = 0.6;
+        this.invuln = Math.max(this.invuln, 0.9);
+        break;
+      case 'bubble_barrage':
+        this.barrage = 14;
+        this.barrageTick = 0;
+        break;
+      default:
+        this.chain();
+    }
   }
 
-  private startBarrage(): void {
-    if (this.barrage > 0) return;
-    if (this.charge < BARRAGE_COST) {
-      this.banner.show('Special charging', `${Math.floor(this.charge)}% of ${BARRAGE_COST}%`, '#cbd5e1', 0.8);
-      return;
+  /** Hits everything around the hero at once. */
+  private blast(radius: number, damage: number, push: number, stun: number): void {
+    for (const f of [...this.foes]) {
+      if (f.state === 'dead' || Math.hypot(f.x - this.x, f.y - f.h / 2 - (this.y - 50)) > radius + f.w / 2) continue;
+      const dir = f.x >= this.x ? 1 : -1;
+      this.wound(f, damage, dir, true, true);
+      if (f.hp <= 0 || f.type === 'golem' || f.type === 'guardian' || f.type === 'boss') continue;
+      f.vx = dir * push;
+      f.state = 'stun';
+      f.t = stun;
     }
-    this.charge -= BARRAGE_COST;
-    this.barrage = 14;
-    this.barrageTick = 0;
-    this.banner.show('Bullet storm', '', '#fbbf24', 0.9);
+    this.fx.shake = Math.max(this.fx.shake, 12);
+  }
+
+  /** Lightning that hops from foe to foe. */
+  private chain(): void {
+    const pts: [number, number][] = [[this.x + this.facing * 40, this.y - 70]];
+    const done = new Set<Foe>();
+    while (done.size < 5) {
+      const [cx, cy] = pts[pts.length - 1];
+      let next: Foe | null = null;
+      let best = 430;
+      for (const f of this.foes) {
+        const d = Math.hypot(f.x - cx, f.y - f.h / 2 - cy);
+        if (f.state !== 'dead' && !done.has(f) && d < best) [next, best] = [f, d];
+      }
+      if (!next) break;
+      done.add(next);
+      pts.push([next.x, next.y - next.h / 2]);
+      this.wound(next, 62, next.x >= this.x ? 1 : -1, true, true);
+    }
+    if (pts.length === 1) pts.push([this.x + this.facing * 380, this.y - 70]);
+    this.bolts.push({ pts, left: 0.4 });
+    this.pose = 'shoot';
+    this.act = this.actDur = 0.4;
+  }
+
+  private stepMove(dt: number): void {
+    this.guard = Math.max(0, this.guard - dt);
+    this.cloneT = Math.max(0, this.cloneT - dt);
+    if (this.cloneT === 0) this.clones = 0;
+    this.bolts = this.bolts.filter((b) => (b.left -= dt) > 0);
+    if (this.slam === 'rise' && this.vy > -120) {
+      this.slam = 'fall';
+      this.vy = 1100;
+    } else if (this.slam === 'fall' && this.grounded) {
+      this.slam = 'no';
+      this.blast(280, 78, 460, 1.4);
+      this.fx.ring(this.x, this.y - 6, 280, this.color, 0.5);
+      this.fx.shards(this.x, this.y, '#e0f2fe', 22, 420);
+      soundEngine.playExplosion();
+    }
+    if (this.vortex > 0) {
+      this.vortex -= dt;
+      for (const f of this.foes) {
+        if (f.state === 'dead' || f.type === 'boss' || f.type === 'guardian' || Math.abs(f.x - this.x) > 420 || Math.abs(f.y - this.y) > 220) continue;
+        f.x += (this.x + this.facing * 70 - f.x) * Math.min(1, dt * 5);
+      }
+      if (Math.random() < dt * 40) this.fx.ring(this.x + this.facing * 70, this.y - 50, 60 + Math.random() * 160, this.color, 0.25);
+      if (this.vortex <= 0) {
+        this.blast(250, 88, 420, 0.8);
+        this.fx.ring(this.x, this.y - 50, 250, '#34d399', 0.5);
+        soundEngine.playExplosion();
+      }
+    }
   }
 
   private useStored(): void {
@@ -418,7 +530,7 @@ export class FrostwellQuest implements StageEngine {
     } else if (this.stored === 'mega_shot') {
       this.pose = 'shoot';
       this.act = this.actDur = 0.45;
-      this.fire(this.facing > 0 ? 0 : Math.PI, 95, '#facc15', true);
+      this.fire(this.facing > 0 ? 0 : Math.PI, 95, '#facc15');
       this.vx = -this.facing * 260;
       this.fx.shake = 10;
       soundEngine.playGunshot('cannon');
@@ -538,7 +650,7 @@ export class FrostwellQuest implements StageEngine {
     if (this.mended) this.mendAge += dt;
 
     this.movePlatforms(dt);
-    this.stepHero(dt, this.ending > 0 ? { left: false, right: false, up: false, down: false, fire: false } : held);
+    this.stepHero(dt, this.ending > 0 ? { left: false, right: false, up: false, down: false, attack: false } : held);
     const foeDt = dt * (this.buffs.slow_mo > 0 ? 0.38 : 1);
     for (const f of this.foes) this.stepFoe(f, foeDt);
     this.foes = this.foes.filter((f) => f.state !== 'dead' || f.t < 0.9 || f.type === 'boss');
@@ -606,11 +718,11 @@ export class FrostwellQuest implements StageEngine {
       this.reload -= dt;
       if (this.reload <= 0) {
         this.reload = 0;
-        this.ammo = MAG;
+        if (this.weapon.kind === 'gun') this.ammo = this.weapon.mag;
         soundEngine.playPinTick(2);
       }
     }
-    if (held.fire) this.shoot();
+    if (held.attack || (held.auto && (this.weapon.kind === 'gun' || this.foeNear(170) !== null))) this.attack();
     if (this.act === 0 && this.queued) this.swing();
 
     const dir = (held.right ? 1 : 0) - (held.left ? 1 : 0);
@@ -629,6 +741,7 @@ export class FrostwellQuest implements StageEngine {
       this.vx += gust * (this.grounded ? 190 : 420) * dt;
     }
     if (this.barrage > 0) this.runBarrage(dt);
+    this.stepMove(dt);
 
     if (held.down && this.grounded && surface?.ledge) {
       this.dropUntil = this.time + 0.2;
@@ -709,18 +822,25 @@ export class FrostwellQuest implements StageEngine {
   private cut(): void {
     const p = this.actDur ? 1 - this.act / this.actDur : 1;
     if (p < 0.2) return;
-    const reach = REACH * (this.buffs.frost_blade > 0 ? 1.4 : 1);
+    if (this.weapon.kind !== 'blade') return;
+    const frost = this.buffs.frost_blade > 0;
+    const twins = this.clones > 0;
+    const reach = REACH * this.weapon.reach * (frost ? 1.3 : 1);
+    const damage = [24, 27, 44][this.combo - 1] * this.weapon.damage * (frost ? 1.35 : 1) * (twins ? 1.35 : 1);
+    this.sweep(reach + (twins ? 62 : 0), damage, this.combo === 3, this.facing, twins);
     if (!this.bladeSwung) {
       this.bladeSwung = true;
-      const steel = this.buffs.frost_blade > 0 ? '#38bdf8' : this.color;
       const f = this.facing;
-      this.fx.slash(this.x, this.y - 58, f, this.combo, steel, reach * 0.92, () => [this.x + f * 12, this.y - 58]);
-      if (this.combo === 3 && this.buffs.frost_blade > 0) {
-        this.shots.push({ x: this.x + f * 60, y: this.y - 58, vx: f * 720, vy: 0, mine: true, damage: 30 * this.power, r: 26, life: 0.6, color: '#7dd3fc', pierce: true, hit: new Set(), ice: true });
+      this.fx.slash(this.x, this.y - 58, f, this.combo, frost ? '#38bdf8' : this.weapon.color, reach * 0.92, () => [this.x + f * 12, this.y - 58]);
+      if (twins) for (const side of [-1, 1]) this.fx.slash(this.x + side * 62, this.y - 58, side, this.combo, '#e879f9', reach * 0.8);
+      // The last cut carries on as a short wave, so blades can answer foes just out of reach
+      if (this.combo === 3 || frost) {
+        this.shots.push({
+          x: this.x + f * 60, y: this.y - 58, vx: f * 720, vy: 0, mine: true, damage: (frost ? 28 : 16) * this.power, r: frost ? 26 : 18,
+          life: frost ? 0.6 : 0.34, color: this.weapon.color, pierce: true, hit: new Set(this.bladeHits), ice: true,
+        });
       }
     }
-    const damage = [24, 27, 44][this.combo - 1] * (this.buffs.frost_blade > 0 ? 1.45 : 1);
-    this.sweep(reach, damage, this.combo === 3, this.facing);
     if (p > 0.58) this.bladeLive = false;
   }
 
@@ -751,15 +871,23 @@ export class FrostwellQuest implements StageEngine {
     }
   }
 
-  private wound(f: Foe, raw: number, dir: number, heavy: boolean, blade: boolean): void {
+  private wound(f: Foe, raw: number, dir: number, heavy: boolean, blade: boolean, through = false): void {
     const facingUs = f.facing === -dir;
-    if (f.type === 'warden' && facingUs && !heavy && f.state !== 'attack' && f.state !== 'stun' && f.state !== 'rest') {
+    if (f.type === 'warden' && facingUs && !heavy && !through && f.state !== 'attack' && f.state !== 'stun' && f.state !== 'rest') {
       // Shield up: only the third cut, a special or an opening gets through
       this.fx.impact(f.x - dir * 26, f.y - 54, -dir, '#fde68a', 0.4);
       this.fx.label(f.x, f.y - 104, 'Blocked', '#cbd5e1', 15);
       soundEngine.playClash();
       if (blade) this.vx = -dir * 200;
       f.vx = dir * 60;
+      // Enough fire wears the shield arm down
+      f.worn = (f.worn ?? 0) + (blade ? 0 : 1);
+      if (f.worn >= 5) {
+        f.worn = 0;
+        f.state = 'stun';
+        f.t = 1.3;
+        this.fx.label(f.x, f.y - 124, 'Guard broken', '#fde047', 18);
+      }
       return;
     }
     const mult = this.power * (blade && this.buffs.rage > 0 ? 1.5 : 1);
@@ -768,7 +896,7 @@ export class FrostwellQuest implements StageEngine {
     f.flash = 0.13;
     this.hits += 1;
     this.score += 12 + dealt;
-    this.charge = Math.min(100, this.charge + (blade ? 7 : 3.5));
+    this.charge = Math.min(100, this.charge + (blade ? 7 * Math.min(1.4, this.weapon.damage) : Math.min(8, 1 + dealt * 0.14)));
     const big = f.type === 'golem' || f.type === 'guardian' || f.type === 'boss';
     const cy = f.type === 'sentry' ? f.y : f.y - f.h * 0.55;
     this.fx.impact(f.x - dir * f.w * 0.3, cy, dir, blade ? '#e0f2fe' : '#fde68a', heavy ? 1.3 : blade ? 0.75 : 0.35);
@@ -829,10 +957,17 @@ export class FrostwellQuest implements StageEngine {
       this.stormTick = 0.14;
       this.act = this.actDur = 0.28;
       this.bladeHits.clear();
-      const reach = 138 * (this.buffs.frost_blade > 0 ? 1.25 : 1);
+      const reach = 138;
       this.fx.slash(this.x, this.y - 56, this.facing, 4, this.color, reach, () => [this.x, this.y - 56]);
       soundEngine.playSlash(3);
       this.sweep(reach, 24, false, this.facing, true);
+      // Everything the rush touches is left frozen
+      for (const f of this.bladeHits) {
+        if (f.hp > 0 && f.type !== 'boss' && f.type !== 'guardian' && f.type !== 'golem') {
+          f.state = 'stun';
+          f.t = 2.2;
+        }
+      }
     }
     if (this.storm <= 0) {
       // Lands on a planted heavy cut
@@ -850,7 +985,7 @@ export class FrostwellQuest implements StageEngine {
     this.barrage -= 1;
     this.pose = 'shoot';
     this.act = this.actDur = 0.12;
-    this.fire((this.facing > 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.34, 14, this.barrage % 2 ? '#fde047' : '#7dd3fc');
+    if (this.weapon.kind === 'gun') this.fire((this.facing > 0 ? 0 : Math.PI) + (Math.random() - 0.5) * 0.7, 17, this.barrage % 2 ? '#fde047' : '#7dd3fc', { ...this.weapon, life: 0.9 });
     if (this.grounded) this.vx -= this.facing * 16;
     this.fx.shake = Math.max(this.fx.shake, 3.5);
     soundEngine.playGunshot('burst');
@@ -858,6 +993,19 @@ export class FrostwellQuest implements StageEngine {
 
   private hurt(raw: number, dir: number): void {
     if (this.invuln > 0 || this.calm || this.ending > 0) return;
+    if (this.guard > 0 || this.clones > 0) {
+      this.invuln = 0.4;
+      soundEngine.playClash();
+      if (this.guard > 0) {
+        this.fx.ring(this.x, this.y - 55, 100, this.color);
+        for (const f of [...this.foes]) if (f.state !== 'dead' && Math.abs(f.x - this.x) < 160 && Math.abs(f.y - this.y) < 130) this.wound(f, 34, f.x >= this.x ? 1 : -1, true, true);
+      } else {
+        // A decoy takes the blow instead
+        this.clones -= 1;
+        this.fx.shards(this.x + (this.clones ? 62 : -62), this.y - 50, '#e879f9', 14, 280);
+      }
+      return;
+    }
     if (this.buffs.shield > 0) {
       this.buffs.shield = Math.max(0, this.buffs.shield - 3);
       this.invuln = 0.6;
@@ -891,6 +1039,8 @@ export class FrostwellQuest implements StageEngine {
     this.vx = 0;
     this.vy = 0;
     this.storm = 0;
+    this.slam = 'no';
+    this.vortex = 0;
     this.trail.length = 0;
     if (this.cub && this.cubFollows) {
       this.cub.x = this.x - 30;
@@ -1170,6 +1320,14 @@ export class FrostwellQuest implements StageEngine {
       }
       if (!q.mine) {
         if (Math.abs(q.x - this.x) < 24 + q.r && Math.abs(q.y - (this.y - 54)) < 50 && this.dashT === 0) {
+          if (this.guard > 0) {
+            q.mine = true;
+            q.vx *= -1.4;
+            q.damage = 40 * this.power;
+            q.color = this.color;
+            soundEngine.playClash();
+            return true;
+          }
           this.hurt(q.damage, Math.sign(q.vx) || 1);
           return false;
         }
@@ -1180,7 +1338,7 @@ export class FrostwellQuest implements StageEngine {
         const cy = f.type === 'sentry' ? f.y : f.y - f.h / 2;
         if (Math.abs(q.x - f.x) < f.w / 2 + q.r && Math.abs(q.y - cy) < f.h / 2 + q.r) {
           q.hit.add(f);
-          this.wound(f, q.damage, Math.sign(q.vx) || 1, q.pierce, false);
+          this.wound(f, q.damage, Math.sign(q.vx) || 1, q.heavy ?? false, false, q.pierce);
           if (!q.pierce) return false;
         }
       }
@@ -1280,27 +1438,33 @@ export class FrostwellQuest implements StageEngine {
     });
   }
 
-  private applyPower(kind: QuestPower): void {
+  private applyPower(found: QuestPower): void {
+    const kind = this.boost(found);
     const tell: Record<QuestPower, [string, string, string]> = {
       shield: ['Frost shield', 'Soaks up blows', '#38bdf8'],
-      rage: ['Yeti rage', 'Faster, and blades hit 50% harder', '#fb923c'],
+      rage: ['Yeti rage', 'Faster, and your weapon hits 50% harder', '#fb923c'],
       magnet: ['Coin magnet', '', '#c084fc'],
       heal: ['Patched up', '+40 health', '#4ade80'],
-      frost_blade: ['Frost blade', 'Longer reach, third cut throws ice', '#7dd3fc'],
-      triple_shot: ['Triple shot', '', '#fb7185'],
+      frost_blade: ['Weapon boost', 'Longer reach, and every cut throws ice', '#7dd3fc'],
+      triple_shot: ['Weapon boost', 'Two extra shots each time', '#fb7185'],
       slow_mo: ['Slow-mo stored', '', '#22d3ee'],
-      mega_shot: ['Mega-shot stored', '', '#facc15'],
+      mega_shot: ['Mega blast stored', '', '#facc15'],
     };
     const [title, sub, color] = tell[kind];
     if (kind === 'heal') this.hp = Math.min(this.maxHp, this.hp + 40);
     else if (kind === 'slow_mo' || kind === 'mega_shot') this.stored = kind;
     else {
       this.buffs[kind] = 10;
-      if (kind === 'triple_shot') this.ammo = MAG;
+      if (kind === 'triple_shot' && this.weapon.kind === 'gun') this.ammo = this.weapon.mag;
     }
     this.fx.ring(this.x, this.y - 55, 90, color);
     this.banner.show(title, sub, color, 1.1);
     soundEngine.playPickup('power');
+  }
+
+  /** Weapon pick-ups always suit the weapon in hand. */
+  private boost(kind: QuestPower): QuestPower {
+    return kind === 'frost_blade' || kind === 'triple_shot' ? weaponBoostKind(this.hero.characterId) : kind;
   }
 
   /** Pip walks exactly where the hero walked, a moment later. */
@@ -1382,6 +1546,8 @@ export class FrostwellQuest implements StageEngine {
     this.ending = won ? 1.9 : 1.4;
     this.barrage = 0;
     this.storm = 0;
+    this.slam = 'no';
+    this.vortex = 0;
     if (won) {
       this.score += 500 + Math.round(this.timeLeft * 4);
       for (let i = 0; i < 4; i++) this.fx.shards(this.x - 90 + i * 60, this.y - 120, ['#fde047', '#7dd3fc', '#fb7185', '#4ade80'][i], 12, 420);
@@ -1427,7 +1593,7 @@ export class FrostwellQuest implements StageEngine {
       charge: this.charge,
       goal: this.goalText(),
       progress: clamp(this.x / span, 0, 1),
-      ammo: { now: this.reload > 0 ? 0 : this.ammo, max: MAG },
+      ammo: this.weapon.kind === 'gun' ? { now: this.reload > 0 ? 0 : this.ammo, max: this.weapon.mag } : undefined,
       boss: boss ? { name: this.level.boss?.name ?? 'Boss', hp: Math.ceil(boss.hp), maxHp: boss.maxHp } : undefined,
       effects: (Object.keys(this.buffs) as (keyof typeof this.buffs)[])
         .filter((k) => this.buffs[k] > 0)
@@ -1519,7 +1685,7 @@ export class FrostwellQuest implements StageEngine {
     }
     for (const c of this.coinsAt) if (!c.got && seen(c.x, 40)) this.drawCoin(ctx, c.x, c.y, t);
     if (!this.calm && !this.endless) for (const i of this.items) if (!i.got && seen(i.x, 60)) this.drawItem(ctx, i.kind, i.x, i.y, t);
-    for (const p of this.powersAt) if (this.time >= p.goneUntil && seen(p.x, 60)) drawPowerUpIcon(ctx, p.kind === 'heal' ? 'medkit' : p.kind, p.x, p.y, t);
+    for (const p of this.powersAt) if (this.time >= p.goneUntil && seen(p.x, 60)) drawPowerUpIcon(ctx, p.kind === 'heal' ? 'medkit' : this.boost(p.kind) as Exclude<QuestPower, 'heal'>, p.x, p.y, t);
     if (!this.calm) for (const h of map.hazards) if (h.kind === 'boulder' && seen(h.x, h.w + 100)) this.drawHazard(ctx, h, t);
 
     if (this.cub) {
@@ -2226,7 +2392,7 @@ export class FrostwellQuest implements StageEngine {
   }
 
   private drawHero(ctx: CanvasRenderingContext2D, t: number): void {
-    if (this.invuln > 0 && this.hurtT === 0 && this.storm <= 0 && this.dashT === 0 && this.ending <= 0 && Math.floor(t * 16) % 2) ctx.globalAlpha = 0.5;
+    if (this.invuln > 0 && this.hurtT === 0 && this.storm <= 0 && this.slam === 'no' && this.guard === 0 && this.dashT === 0 && this.ending <= 0 && Math.floor(t * 16) % 2) ctx.globalAlpha = 0.5;
     if (this.dashT > 0) {
       ctx.fillStyle = withAlpha(this.color, 0.22);
       for (let i = 1; i < 4; i++) {
@@ -2235,17 +2401,26 @@ export class FrostwellQuest implements StageEngine {
         ctx.fill();
       }
     }
-    const shooting = this.pose === 'shoot';
-    drawStickmanCharacter(ctx, {
-      x: this.x, y: this.y, facing: this.facing, pose: this.pose, animTime: t, animKey: this.heroKey, runPhase: this.runPhase,
+    const base = {
+      y: this.y, facing: this.facing, pose: this.pose, animTime: t, runPhase: this.runPhase,
       actionProgress: this.actDur ? 1 - this.act / this.actDur : 0,
-      footing: this.grounded ? (Math.abs(this.vx) > 90 ? 'running' : 'planted') : 'airborne',
+      footing: this.grounded ? (Math.abs(this.vx) > 90 ? 'running' as const : 'planted' as const) : 'airborne' as const,
       scale: 1, isLofiYeti: true, characterId: this.hero.characterId, colorwayId: this.hero.colorwayId, customColors: this.hero.customColors,
-      hatId: this.hero.hatId, scarfId: this.hero.scarfId, outfitId: this.hero.outfitId,
-      weapon: shooting ? 'blaster' : 'sword', shielded: this.buffs.shield > 0, raged: this.buffs.rage > 0,
-      squashX: 1 + this.squash * 0.7, squashY: 1 - this.squash, flashHit: this.flash > 0, hp: this.hp, maxHp: this.maxHp, hideNameplate: true,
+      hatId: this.hero.hatId, scarfId: this.hero.scarfId, outfitId: this.hero.outfitId, weapon: 'hero' as const,
+      squashX: 1 + this.squash * 0.7, squashY: 1 - this.squash, hp: this.hp, maxHp: this.maxHp, hideNameplate: true,
+    };
+    if (this.clones > 0) {
+      const solid = ctx.globalAlpha;
+      ctx.globalAlpha = 0.45;
+      drawStickmanCharacter(ctx, { ...base, x: this.x - 62, animKey: this.cloneKeys[0] });
+      if (this.clones > 1) drawStickmanCharacter(ctx, { ...base, x: this.x + 62, animKey: this.cloneKeys[1] });
+      ctx.globalAlpha = solid;
+    }
+    drawStickmanCharacter(ctx, {
+      ...base, x: this.x, animKey: this.heroKey, shielded: this.buffs.shield > 0 || this.guard > 0, raged: this.buffs.rage > 0, flashHit: this.flash > 0,
     });
     ctx.globalAlpha = 1;
+    drawBolts(ctx, this.bolts, this.color);
   }
 
   private drawFoe(ctx: CanvasRenderingContext2D, f: Foe, t: number): void {

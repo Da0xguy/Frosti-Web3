@@ -9,19 +9,16 @@ import {
   Gem,
   Heart,
   Home,
-  KeyRound,
   Maximize2,
   Menu,
   Minimize2,
   Palette,
   Pause,
   Play,
-  Radar,
   RotateCcw,
   Shield,
   SlidersHorizontal,
   Sword,
-  Swords,
   Timer,
   Volume2,
   VolumeX,
@@ -104,6 +101,7 @@ import {
   getRosterCharacter,
   toRosterCharacterId,
 } from '../data/characterRoster';
+import { getControls, getHeroWeapon, weaponBoostKind } from '../data/weapons';
 import { GAME_FEEL } from '../three/gameFeel';
 import {
   PLATFORMER,
@@ -142,9 +140,10 @@ import {
 } from '../data/difficultyCurves2D';
 import { BEAN_RAID_2D_CONFIG } from '../data/beanRaid2dConfig';
 import { ROOM_ESCAPE_2D_CONFIG } from '../data/roomEscape2dConfig';
+import { drawBolts } from '../lib/weaponArt';
 import { GLACIER_RUN_2D_CONFIG } from '../data/glacierRun2dConfig';
 
-/** Sword combo, both weapon specials and the timed weapon upgrades. */
+/** Blade combo, hero moves in progress and the timed weapon boost. */
 const freshArms = () => ({
   step: 0,
   chainUntil: 0,
@@ -154,12 +153,12 @@ const freshArms = () => ({
   hits: new Set<object>(),
   stormLeft: 0,
   stormTick: 0,
-  shotsLeft: 0,
-  shotTick: 0,
+  guardUntil: 0,
   frostUntil: 0,
   tripleUntil: 0,
 });
-const WEAPON_SPECIAL_COST = 50;
+/** A shot at damage 1 in each game. */
+const SHOT_DAMAGE: Partial<Record<GameModeId, number>> = { stickman_wrestling: 20, stickman_brawl: 22, stickman_run: 28 };
 
 /** Shots read as streaks of light rather than dots. */
 function drawTracer(ctx: CanvasRenderingContext2D, pr: { x: number; y: number; vx: number; vy: number; radius: number; color: string; owner: string }): void {
@@ -490,7 +489,10 @@ interface Projectile2D {
   radius: number;
   damage?: number;
   piercing?: boolean;
-  stunOnly?: boolean;
+  /** Freezes a station imposter on contact. */
+  stunMs?: number;
+  /** Already hit; piercing shots hurt each target once. */
+  struck?: Set<object>;
   life?: number;
 }
 
@@ -801,7 +803,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   });
 
   const keysRef = useRef<Record<string, boolean>>({});
-  const holdActionsRef = useRef<{ jab: boolean }>({ jab: false });
+  const holdActionsRef = useRef<{ attack: boolean }>({ attack: false });
   const armsRef = useRef(freshArms());
   const fxRef = useRef<StrikeFx | null>(null);
   fxRef.current ??= new StrikeFx();
@@ -925,7 +927,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     radarPingUntil: number;
     pickupSpawnTimer: number;
     airdropCooldown: number;
-    runnerHeavyCd: number;
     runnerSpeed: number;
     runnerScroll: number;
     runCourse: RunCourse | null;
@@ -1154,7 +1155,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         radarPingUntil: performance.now() + 2600,
         pickupSpawnTimer: 4.5,
         airdropCooldown: lvl.kind === 'bonus' ? 999 : 3.6,
-        runnerHeavyCd: 0,
         runnerSpeed: 180,
         runnerScroll: 0,
         runCourse,
@@ -1189,7 +1189,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       );
 
       keysRef.current = {};
-      holdActionsRef.current.jab = false;
+      holdActionsRef.current.attack = false;
       canvasJumpPointersRef.current.clear();
       setSummary(null);
       setClaimStatus('idle');
@@ -1442,26 +1442,57 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
   // Responsive Action Triggers
   const triggerAction = useCallback(
-    (action: 'jump' | 'jab' | 'heavy' | 'special' | 'powerup' | 'dash' | 'interact' | 'wave' | 'blade' | 'storm' | 'barrage') => {
+    (wanted: 'jump' | 'attack' | 'special' | 'powerup' | 'dash' | 'interact' | 'wave' | 'blade') => {
       const st = stateRef.current;
       if (!st || st.phase !== 'PLAYING') return;
       const p = st.player;
       const now = performance.now();
       const arms = armsRef.current;
 
-      /** Flash, report, recoil and the spread upgrade for the shot just fired. */
-      const recoil = () => {
-        const shot = st.projectiles[st.projectiles.length - 1];
-        const triple = now < arms.tripleUntil;
-        if (triple) {
-          for (const side of [-1, 1]) st.projectiles.push({ ...shot, vy: shot.vy + side * 190, color: '#fb7185' });
+      const weapon = getHeroWeapon(activeCharacterIdRef.current);
+      // One attack button: it swings or shoots, whichever this hero carries
+      const action = wanted === 'attack' && weapon.kind === 'blade' ? 'blade' : wanted;
+
+      if (st.mode === 'stickman_brawl' && (wanted === 'attack' || wanted === 'interact')) {
+        const nearClue = st.escapeClues.find((c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85);
+        if (nearClue) {
+          p.pose = 'jab';
+          p.actionTimer = 0.22;
+          p.actionDuration = 0.22;
+          collectEscapeClue(nearClue);
+          return;
         }
-        fxRef.current?.muzzle(p.x + p.facing * 56, shot.y, p.facing > 0 ? 0 : Math.PI, '#fbbf24', triple ? 1.35 : 1);
-        if (st.mode !== 'stickman_run' && p.grounded) p.vx -= p.facing * 30;
-        soundEngine.playGunshot(triple ? 'burst' : 'pistol');
-      };
+      }
+
+      if (action === 'attack' && weapon.kind === 'gun') {
+        if (p.hitCooldown > 0 || p.climbing) return;
+        const inStation = st.mode === 'stickman_brawl';
+        const extra = now < arms.tripleUntil ? 2 : 0;
+        const count = weapon.count + extra;
+        const spread = extra ? Math.max(0.17, weapon.spread) : weapon.spread;
+        p.hitCooldown = weapon.cooldown;
+        p.pose = 'jab';
+        p.actionTimer = p.actionDuration = Math.max(0.15, Math.min(0.32, weapon.cooldown));
+        for (let i = 0; i < count; i++) {
+          const off = (i - (count - 1) / 2) * spread;
+          st.projectiles.push({
+            x: p.x + p.facing * 28, y: p.y - 52,
+            vx: p.facing * Math.cos(off) * weapon.speed, vy: Math.sin(off) * weapon.speed,
+            owner: 'player', color: now < p.rageUntil ? '#fb923c' : weapon.color, radius: weapon.radius,
+            damage: (SHOT_DAMAGE[st.mode] ?? 22) * weapon.damage * (extra && weapon.count === 1 && off !== 0 ? 0.6 : 1),
+            piercing: weapon.pierce, struck: new Set(), life: weapon.life * (inStation ? 0.7 : 1),
+            stunMs: inStation ? Math.min(1400, 280 + weapon.damage * 340) : undefined,
+          });
+        }
+        fxRef.current?.muzzle(p.x + p.facing * 56, p.y - 52, p.facing > 0 ? 0 : Math.PI, weapon.color, weapon.heavy ? 1.8 : 1);
+        if (weapon.heavy) st.shake = Math.max(st.shake, 6);
+        if (st.mode !== 'stickman_run' && p.grounded) p.vx -= p.facing * (weapon.heavy ? 130 : 30);
+        soundEngine.playGunshot(weapon.sound);
+        return;
+      }
 
       if (action === 'blade') {
+        if (weapon.kind !== 'blade') return;
         if (p.climbing || arms.stormLeft > 0) return;
         if (arms.live || (p.pose.startsWith('slash') && p.actionTimer > 0.05)) {
           arms.queued = true;
@@ -1473,36 +1504,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         arms.queued = false;
         arms.hits.clear();
         p.pose = (['slash1', 'slash2', 'slash3'] as const)[arms.step - 1];
-        p.actionDuration = p.actionTimer = [0.27, 0.27, 0.4][arms.step - 1];
+        p.actionDuration = p.actionTimer = [0.27, 0.27, 0.4][arms.step - 1] * weapon.tempo;
         arms.chainUntil = now + p.actionDuration * 1000 + 340;
         if (st.mode !== 'stickman_run') p.vx = p.facing * Math.max(Math.abs(p.vx) * 0.6, arms.step === 3 ? 330 : 200);
         soundEngine.playSlash(arms.step);
         return;
       }
-      if (action === 'storm' || action === 'barrage') {
-        if (arms.stormLeft > 0 || arms.shotsLeft > 0 || p.climbing) return;
-        if (p.finisher < WEAPON_SPECIAL_COST) {
-          showBanner('Special charging', `${Math.round(p.finisher)}% of ${WEAPON_SPECIAL_COST}%. Landing hits fills it.`, '#cbd5e1', 900);
-          return;
-        }
-        p.finisher -= WEAPON_SPECIAL_COST;
-        if (action === 'storm') {
-          arms.stormLeft = 0.85;
-          arms.stormTick = 0;
-          p.invulnTimer = Math.max(p.invulnTimer, 1.05);
-          soundEngine.playSlam();
-          showBanner('Blade storm', undefined, '#7dd3fc', 900);
-        } else {
-          arms.shotsLeft = 14;
-          arms.shotTick = 0;
-          showBanner('Bullet storm', undefined, '#fbbf24', 900);
-        }
-        return;
-      }
-
       if (action === 'powerup') {
         if (!st.storedSpecial) {
-          showBanner('NO STORED POWER-UP', 'Find a Slow-Mo or Mega-Shot orb.', '#cbd5e1', 850);
+          showBanner('NO STORED POWER-UP', 'Find a Slow-Mo or Mega Blast orb.', '#cbd5e1', 850);
           return;
         }
         if (st.storedSpecial === 'slow_mo') {
@@ -1525,7 +1535,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           p.pose = 'finisher';
           p.actionTimer = 0.3;
           p.actionDuration = 0.3;
-          showBanner('MEGA-SHOT!', undefined, '#facc15', 1000);
+          showBanner('Mega blast!', undefined, '#facc15', 1000);
         }
         st.storedSpecial = null;
         soundEngine.playSlam();
@@ -1534,7 +1544,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       const useCharacterSpecial = () => {
         if (p.finisher < 100) {
-          showBanner('SPECIAL CHARGING', `${Math.round(p.finisher)}% · Land hits or collect clues.`, '#cbd5e1', 900);
+          showBanner('Move charging', `${Math.round(p.finisher)}%. Landing hits fills it.`, '#cbd5e1', 900);
           return;
         }
         const roster = getRosterCharacter(toRosterCharacterId(activeCharacterIdRef.current));
@@ -1546,15 +1556,25 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         p.actionDuration = 0.36;
         p.invulnTimer = Math.max(p.invulnTimer, special.specialId === 'shell_guard' ? 3.2 : 0.45);
         st.shake = 10;
+        // In the run every move also clears the road ahead
+        if (st.mode === 'stickman_run') {
+          p.invulnTimer = Math.max(p.invulnTimer, 1.6);
+          st.runnerHazards = st.runnerHazards.filter((hz) => {
+            if (hz.x < p.x - 60 || hz.x > p.x + 620) return true;
+            st.cratesSmashed += 1;
+            st.score += 40;
+            fxRef.current?.shards(hz.x + hz.w / 2, hz.y - hz.h / 2, roster.colors.accentHex, 12, 320);
+            return false;
+          });
+        }
+        fxRef.current?.ring(p.x, p.y - 46, 240, roster.colors.accentHex, 0.5);
         switch (special.specialId) {
           case 'flurry_rush':
-            p.vx = p.facing * 740;
-            st.slowMoUntil = now + 600;
+            arms.stormLeft = 0.85;
+            arms.stormTick = 0;
+            p.invulnTimer = Math.max(p.invulnTimer, 1.05);
             for (const enemy of st.enemies) {
-              if (Math.hypot(enemy.x - p.x, enemy.y - p.y) < 280) {
-                enemy.hp -= Math.round(55 * power);
-                enemy.stunnedUntil = now + 2200;
-              }
+              if (Math.hypot(enemy.x - p.x, enemy.y - p.y) < 280) enemy.stunnedUntil = now + 2200;
             }
             break;
           case 'tusk_slam':
@@ -1568,10 +1588,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             break;
           case 'split_signature':
             decoyClones2DRef.current = [
-              { x: p.x - 52, y: p.y, expiresAt: now + 4500 },
-              { x: p.x + 52, y: p.y, expiresAt: now + 4500 },
+              { x: -58, y: 0, expiresAt: now + 7000 },
+              { x: 58, y: 0, expiresAt: now + 7000 },
             ];
-            p.rageUntil = now + 3200;
             break;
           case 'tidal_wave':
             p.hp = Math.min(p.maxHp, p.hp + 30);
@@ -1583,7 +1602,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
             break;
           case 'shell_guard':
-            p.shieldUntil = now + 3200;
+            p.shieldUntil = Math.max(p.shieldUntil, now + 3500);
+            arms.guardUntil = now + 3500;
             break;
           case 'liquidity_burst':
             for (const enemy of st.enemies) {
@@ -1609,19 +1629,38 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               });
             }
             break;
-          case 'consensus_overload':
-            st.projectiles.push({
-              x: p.x + p.facing * 28,
-              y: p.y - 48,
-              vx: p.facing * 1100,
-              vy: 0,
-              owner: 'player',
-              color: '#22d3ee',
-              radius: 15,
-              damage: Math.round(90 * power),
-              piercing: true,
-            });
+          case 'consensus_overload': {
+            const pts: Array<{ x: number; y: number }> = [{ x: p.x, y: p.y - 46 }];
+            let cx = p.x;
+            let cy = p.y - 46;
+            const hitSet = new Set<string>();
+            for (let hop = 0; hop < 5; hop++) {
+              let best: (typeof st.enemies)[number] | null = null;
+              let bestD = 380;
+              for (const en of st.enemies) {
+                if (en.hp <= 0 || !en.id || hitSet.has(en.id)) continue;
+                const d = Math.hypot(en.x - cx, en.y - 44 - cy);
+                if (d < bestD) {
+                  bestD = d;
+                  best = en;
+                }
+              }
+              if (best && best.id) {
+                hitSet.add(best.id);
+                best.hp -= Math.round(68 * power);
+                best.flashTimer = 0.25;
+                cx = best.x;
+                cy = best.y - 44;
+                pts.push({ x: cx, y: cy });
+                spawnParticles(cx, cy, '#22d3ee', 14, 240);
+              } else {
+                if (hop === 0) pts.push({ x: cx + p.facing * 320, y: cy });
+                break;
+              }
+            }
+            chainLaser2DRef.current.push({ points: pts, expiresAt: now + 520 });
             break;
+          }
         }
         spawnParticles(p.x, p.y - 42, roster.colors.accentHex, 22, 240);
         soundEngine.playSlam();
@@ -1668,40 +1707,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           return;
         }
 
-        if (action === 'interact' || action === 'jab') {
-          const nearClue = st.escapeClues.find(
-            (c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85
-          );
-          if (nearClue) {
-            p.pose = 'jab';
-            p.actionTimer = 0.22;
-            p.actionDuration = 0.22;
-            collectEscapeClue(nearClue);
-            return;
-          }
-        }
-
-        if (action === 'heavy' || action === 'jab') {
-          if (p.hitCooldown > 0) return;
-          const isHeavy = action === 'heavy';
-          p.hitCooldown = isHeavy ? 0.45 : 0.26;
-          p.pose = isHeavy ? 'heavy' : 'jab';
-          p.actionTimer = 0.22;
-          p.actionDuration = 0.22;
-          st.projectiles.push({
-            x: p.x + p.facing * 26,
-            y: p.y - 48,
-            vx: p.facing * (isHeavy ? 780 : 710),
-            vy: 0,
-            owner: 'player',
-            color: isHeavy ? '#fbbf24' : '#2dd4bf',
-            radius: isHeavy ? 11 : 8,
-            damage: isHeavy ? 38 : 22,
-            stunOnly: isHeavy,
-            life: isHeavy ? 0.78 : 0.65,
-          });
-          recoil();
-        }
         return;
       }
 
@@ -1743,44 +1748,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           useCharacterSpecial();
           return;
         }
-        if (action === 'heavy') {
-          if (st.runnerHeavyCd > 0) return;
-          st.runnerHeavyCd = 1.05;
-          p.pose = 'heavy';
-          p.actionTimer = 0.22;
-          p.actionDuration = 0.22;
-          st.projectiles.push({
-            x: p.x + 28,
-            y: p.y - 48,
-            vx: 920,
-            vy: 0,
-            owner: 'player',
-            color: '#fbbf24',
-            radius: 14,
-            damage: 58,
-            piercing: true,
-          });
-          soundEngine.playPunch(true);
-          return;
-        }
-        if (action === 'jab') {
-          if (p.hitCooldown > 0) return;
-          p.hitCooldown = 0.2;
-          p.pose = 'jab';
-          p.actionTimer = 0.18;
-          p.actionDuration = 0.18;
-          st.projectiles.push({
-            x: p.x + 28,
-            y: p.y - 48,
-            vx: 840,
-            vy: 0,
-            owner: 'player',
-            color: '#67e8f9',
-            radius: 10,
-            damage: 28,
-          });
-          recoil();
-        }
         return;
       }
 
@@ -1795,173 +1762,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         return;
       }
 
-      // === KILLER BEAN LEVEL RAID COMBAT ===
-      if (action === 'jab') {
-        if (p.hitCooldown > 0) return;
-        p.hitCooldown = 0.17;
-        p.pose = 'jab';
-        p.actionTimer = 0.16;
-        p.actionDuration = 0.16;
-        // Fire crisp Twin Pistol Frost Bolt
-        st.projectiles.push({
-          x: p.x + p.facing * 26,
-          y: p.y - 54,
-          vx: p.facing * 940,
-          vy: (Math.random() - 0.5) * 32,
-          owner: 'player',
-          color: now < p.rageUntil ? '#fb923c' : '#fde047',
-          radius: 7,
-          damage: now < p.rageUntil ? 32 : 22,
-        });
-        recoil();
-      } else if (action === 'heavy') {
-        if (p.actionTimer > 0.08) return;
-        p.pose = 'heavy';
-        p.actionTimer = 0.28;
-        p.actionDuration = 0.28;
-        p.hasHitCurrentSwing = false;
-        p.vx += p.facing * 180;
-        p.vy = Math.min(p.vy, -170);
-        soundEngine.playPunch(true);
-        // Deflect nearby enemy bullets with Gun-Fu Spin Kick!
-        for (let bi = st.projectiles.length - 1; bi >= 0; bi--) {
-          const pr = st.projectiles[bi];
-          if (pr.owner === 'enemy' && Math.hypot(pr.x - p.x, pr.y - (p.y - 45)) < 115) {
-            pr.owner = 'player';
-            pr.vx = p.facing * 880;
-            pr.color = '#38bdf8';
-            pr.damage = 30;
-            spawnParticles(pr.x, pr.y, '#38bdf8', 8, 160);
-          }
-        }
-      } else if (action === 'special') {
-        if (p.finisher < 100) {
-          showBanner('NEED 100% SPECIAL CHARGE!', 'Hit enemies or barrels to charge', '#94a3b8', 900);
-          return;
-        }
-        const roster = getRosterCharacter(toRosterCharacterId(activeCharacterIdRef.current));
-        const mults = getCharacterStatMultipliers(roster.id);
-        const sp = roster.abilities.special;
-        p.finisher = 0;
-        p.pose = 'finisher';
-        p.actionTimer = 0.36;
-        p.actionDuration = 0.36;
-        p.invulnTimer = Math.max(p.invulnTimer, sp.specialId === 'shell_guard' ? 3.2 : 0.45);
-        st.shake = 12;
-        soundEngine.playSlam();
-
-        switch (sp.specialId) {
-          case 'flurry_rush': {
-            p.vx = p.facing * 780;
-            st.slowMoUntil = now + 500;
-            spawnParticles(p.x, p.y - 36, '#7dd3fc', 22, 260);
-            for (const en of st.enemies) {
-              if (Math.hypot(en.x - p.x, en.y - p.y) < 260) {
-                en.hp -= Math.round(52 * mults.powerMult);
-                en.stunnedUntil = now + 2600;
-              }
-            }
-            break;
-          }
-          case 'tusk_slam': {
-            spawnParticles(p.x, p.y, '#14b8a6', 28, 300);
-            for (const en of st.enemies) {
-              if (Math.hypot(en.x - p.x, en.y - p.y) < 300) {
-                en.hp -= Math.round(70 * mults.powerMult);
-                en.vx += Math.sign(en.x - p.x || 1) * 420;
-                en.stunnedUntil = now + 2000;
-              }
-            }
-            break;
-          }
-          case 'split_signature': {
-            decoyClones2DRef.current = [
-              { x: p.x - 54, y: p.y, expiresAt: now + 5000 },
-              { x: p.x + 54, y: p.y, expiresAt: now + 5000 },
-            ];
-            p.rageUntil = Math.max(p.rageUntil, now + 3500);
-            spawnParticles(p.x, p.y - 36, '#e879f9', 24, 240);
-            break;
-          }
-          case 'tidal_wave': {
-            p.hp = Math.min(p.maxHp, p.hp + 30);
-            spawnParticles(p.x, p.y - 30, '#38bdf8', 26, 260);
-            for (const en of st.enemies) {
-              if (Math.hypot(en.x - p.x, en.y - p.y) < 320) {
-                en.vx += Math.sign(en.x - p.x || p.facing) * 520;
-                en.hp -= Math.round(45 * mults.powerMult);
-              }
-            }
-            break;
-          }
-          case 'shell_guard': {
-            p.shieldUntil = Math.max(p.shieldUntil, now + 3200);
-            spawnParticles(p.x, p.y - 36, '#facc15', 24, 220);
-            break;
-          }
-          case 'liquidity_burst': {
-            spawnParticles(p.x, p.y - 36, '#10b981', 30, 320);
-            for (const en of st.enemies) {
-              if (Math.hypot(en.x - p.x, en.y - p.y) < 360) {
-                en.x += (p.x - en.x) * 0.45;
-                en.hp -= Math.round(78 * mults.powerMult);
-                en.stunnedUntil = now + 1200;
-              }
-            }
-            break;
-          }
-          case 'bubble_barrage': {
-            for (let i = 0; i < 10; i++) {
-              const spread = (i - 4.5) * 0.09;
-              st.projectiles.push({
-                x: p.x + p.facing * 26,
-                y: p.y - 52,
-                vx: Math.cos(spread) * p.facing * 880,
-                vy: Math.sin(spread) * 620,
-                owner: 'player',
-                color: '#7dd3fc',
-                radius: 9,
-                damage: Math.round(28 * mults.powerMult),
-              });
-            }
-            spawnParticles(p.x + p.facing * 24, p.y - 50, '#fb7185', 20, 220);
-            break;
-          }
-          case 'consensus_overload': {
-            const pts: Array<{ x: number; y: number }> = [{ x: p.x, y: p.y - 46 }];
-            let cx = p.x;
-            let cy = p.y - 46;
-            const hitSet = new Set<string>();
-            for (let hop = 0; hop < 5; hop++) {
-              let best: (typeof st.enemies)[number] | null = null;
-              let bestD = 380;
-              for (const en of st.enemies) {
-                if (en.hp <= 0 || !en.id || hitSet.has(en.id)) continue;
-                const d = Math.hypot(en.x - cx, en.y - 44 - cy);
-                if (d < bestD) {
-                  bestD = d;
-                  best = en;
-                }
-              }
-              if (best && best.id) {
-                hitSet.add(best.id);
-                best.hp -= Math.round(68 * mults.powerMult);
-                best.flashTimer = 0.25;
-                cx = best.x;
-                cy = best.y - 44;
-                pts.push({ x: cx, y: cy });
-                spawnParticles(cx, cy, '#22d3ee', 14, 240);
-              } else {
-                if (hop === 0) pts.push({ x: cx + p.facing * 320, y: cy });
-                break;
-              }
-            }
-            chainLaser2DRef.current.push({ points: pts, expiresAt: now + 520 });
-            break;
-          }
-        }
-        showBanner(`${sp.name.toUpperCase()}!`, sp.description, roster.colors.accentHex, 1250);
-      }
+      if (action === 'special') useCharacterSpecial();
     },
     [collectEscapeClue]
   );
@@ -1976,7 +1777,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
   const resetTouchInputs = useCallback(() => {
     keysRef.current = {};
-    holdActionsRef.current.jab = false;
+    holdActionsRef.current.attack = false;
     canvasJumpPointersRef.current.clear();
     canvasSlidePointersRef.current.clear();
   }, []);
@@ -2033,12 +1834,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (stateRef.current?.phase !== 'PLAYING') return;
 
       if (k === 'w' || k === 'arrowup') triggerAction('jump');
-      else if (k === 'j') triggerAction('jab');
-      else if (k === 'k') triggerAction('heavy');
+      else if (k === 'j' || k === 'u') triggerAction('attack');
       else if (k === 'l') triggerAction('special');
-      else if (k === 'u') triggerAction('blade');
-      else if (k === 'o') triggerAction('storm');
-      else if (k === 'i') triggerAction('barrage');
       else if (k === 'q') triggerAction('powerup');
       else if (k === ' ') triggerAction('dash');
       else if (k === 'e') triggerAction('interact');
@@ -2193,6 +1990,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const p = st.player;
       const now = performance.now();
       if (p.invulnTimer > 0) return;
+      if (decoyClones2DRef.current.length > 0) {
+        // A decoy takes the blow instead
+        const lost = decoyClones2DRef.current.pop()!;
+        p.invulnTimer = 0.7;
+        fxRef.current?.shards(p.x + lost.x, p.y - 48, '#e879f9', 14, 280);
+        soundEngine.playClash();
+        return;
+      }
 
       const guarding = st.mode === 'stickman_wrestling' && p.pose === 'slide';
       if (now < p.shieldUntil) {
@@ -2275,7 +2080,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       st.combo += 1;
       st.comboTimer = 2.6;
       st.score += 30 + st.combo * 5;
-      st.player.finisher = Math.min(100, st.player.finisher + 18);
+      st.player.finisher = Math.min(100, st.player.finisher + Math.min(18, 3 + dealt * 0.4));
       st.shake = Math.max(st.shake, 6);
       const heavy = dealt >= 38;
       const dir = Math.sign(knockX) || st.player.facing;
@@ -2299,6 +2104,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         const guarded = e.isBoss && e.bossState === 'guard' && !heavy;
         damageEnemy(e, guarded ? damage * 0.5 : damage, p.facing * (heavy ? 390 : 170), heavy ? -260 : -40);
         if (heavy) st.hitStopUntil = Math.max(st.hitStopUntil, performance.now() + 85);
+        if (heavy && st.mode === 'stickman_brawl') e.stunnedUntil = Math.max(e.stunnedUntil, performance.now() + (e.isBoss ? 400 : 1300));
       }
       const chip = (x: number, y: number, color: string) => {
         struck = true;
@@ -2374,8 +2180,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const p = st.player;
       const now = performance.now();
       const frost = now < arms.frostUntil;
-      const reach = frost ? 146 : 108;
-      const steel = frost ? '#38bdf8' : getRosterCharacter(toRosterCharacterId(activeCharacterIdRef.current)).colors.accentHex;
+      const weapon = getHeroWeapon(activeCharacterIdRef.current);
+      if (weapon.kind !== 'blade') return;
+      const twins = decoyClones2DRef.current.length > 0;
+      const reach = 108 * weapon.reach * (frost ? 1.3 : 1);
+      const steel = frost ? '#38bdf8' : weapon.color;
 
       if (arms.stormLeft > 0) {
         arms.stormLeft -= dt;
@@ -2410,13 +2219,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               arms.swung = true;
               const f = p.facing;
               fxRef.current?.slash(p.x, p.y - 58, f, arms.step, steel, reach * 0.94, () => [p.x + f * 12, p.y - 58]);
-              if (frost && arms.step === 3) {
+              if (twins) for (const side of [-1, 1]) fxRef.current?.slash(p.x + side * 58, p.y - 58, side, arms.step, '#e879f9', reach * 0.8);
+              // The last cut carries on as a short wave
+              if (frost || arms.step === 3) {
                 st.projectiles.push({
-                  x: p.x + f * 60, y: p.y - 52, vx: f * 760, vy: 0, owner: 'player', color: '#7dd3fc', radius: 20, damage: 30, piercing: true, life: 0.6,
+                  x: p.x + f * 60, y: p.y - 52, vx: f * 760, vy: 0, owner: 'player', color: weapon.color, radius: frost ? 20 : 14, damage: frost ? 30 : 16, piercing: true, struck: new Set(), life: frost ? 0.6 : 0.32,
                 });
               }
             }
-            sweepBlade(st, reach, [22, 25, 42][arms.step - 1] * (frost ? 1.45 : 1), arms.step === 3, false);
+            sweepBlade(st, reach + (twins ? 58 : 0), [22, 25, 42][arms.step - 1] * weapon.damage * (frost ? 1.35 : 1) * (twins ? 1.35 : 1), arms.step === 3, twins);
             if (t > 0.58) arms.live = false;
           }
         }
@@ -2426,24 +2237,30 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         triggerAction('blade');
       }
 
-      if (arms.shotsLeft > 0) {
-        arms.shotTick -= dt;
-        if (arms.shotTick <= 0) {
-          arms.shotTick = 0.055;
-          arms.shotsLeft -= 1;
-          p.pose = 'jab';
-          p.actionTimer = p.actionDuration = 0.12;
-          const spread = (Math.random() - 0.5) * 300;
-          st.projectiles.push({
-            x: p.x + p.facing * 30, y: p.y - 52, vx: p.facing * 1020, vy: spread, owner: 'player',
-            color: arms.shotsLeft % 2 ? '#fde047' : '#7dd3fc', radius: 8, damage: 17, life: st.mode === 'stickman_brawl' ? 0.6 : undefined,
-          });
-          fxRef.current?.muzzle(p.x + p.facing * 56, p.y - 52, p.facing > 0 ? spread / 1020 : Math.PI - spread / 1020, '#fbbf24', 1.2);
-          st.shake = Math.max(st.shake, 3.5);
-          if (st.mode !== 'stickman_run' && p.grounded) p.vx -= p.facing * 14;
-          soundEngine.playGunshot('burst');
-        }
+    };
+
+    /** Decoys and lightning, in whichever space the hero is drawn. */
+    const drawHeroMove = (st: NonNullable<typeof stateRef.current>, nowMs: number) => {
+      const p = st.player;
+      decoyClones2DRef.current = decoyClones2DRef.current.filter((dc) => nowMs < dc.expiresAt);
+      for (const dc of decoyClones2DRef.current) {
+        ctx.save();
+        ctx.globalAlpha = 0.5;
+        drawStickmanCharacter(ctx, {
+          x: p.x + dc.x, y: p.y, facing: p.facing, pose: p.pose, animTime: st.elapsed, animKey: dc, runPhase: p.runPhase,
+          footing: p.grounded ? (Math.abs(p.vx) > 90 || st.mode === 'stickman_run' ? 'running' : 'planted') : 'airborne',
+          actionProgress: p.actionDuration > 0 ? 1 - p.actionTimer / p.actionDuration : 0, scale: 1.08, isLofiYeti: true,
+          characterId: activeCharacterId, colorwayId: selectedColorway, customColors: activeCustomColors,
+          weapon: 'hero', hideNameplate: true, hp: 1, maxHp: 1,
+        });
+        ctx.restore();
       }
+      chainLaser2DRef.current = chainLaser2DRef.current.filter((b) => nowMs < b.expiresAt);
+      drawBolts(
+        ctx,
+        chainLaser2DRef.current.map((b) => ({ pts: b.points.map((q): [number, number] => [q.x, q.y]), left: (b.expiresAt - nowMs) / 1000 })),
+        '#22d3ee'
+      );
     };
 
     const spawnDropBurst = (x: number, y: number, count: number, includePowerUp = false) => {
@@ -2758,14 +2575,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       p.squashVelX = sqVX;
       p.squashVelY = sqVY;
 
+      const range = getHeroWeapon(activeCharacterIdRef.current).kind === 'blade' ? 165 : st.mode === 'stickman_brawl' ? 320 : 900;
+      const inRange = (x: number, y: number) => Math.abs(x - p.x) < range && Math.abs(y - p.y) < 110;
       const autoAssistReady =
         autoFireRef.current &&
-        (st.mode !== 'stickman_brawl' ||
-          st.escapeClues.some((c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85) ||
-          st.enemies.some((e) => now >= (e.stunnedUntil || 0) && Math.hypot(e.x - p.x, e.y - p.y) < 125));
-      if (holdActionsRef.current.jab || autoAssistReady) {
-        triggerAction('jab');
-      }
+        (st.escapeClues.some((c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85) ||
+          st.enemies.some((e) => e.hp > 0 && inRange(e.x, e.y)) ||
+          st.raidObstacles.some((o) => inRange(o.x, o.y)) ||
+          st.runnerHazards.some((h) => (h.kind === 'crate' || h.kind === 'falling_boulder') && h.x > p.x && inRange(h.x, h.y)));
+      if (holdActionsRef.current.attack || keysRef.current['j'] || autoAssistReady) triggerAction('attack');
 
       for (const fl of st.ambientFlakes) {
         fl.y += fl.spd * dt;
@@ -2774,7 +2592,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         if (fl.x < -10) fl.x = CANVAS_W + 10;
       }
 
-      st.runnerHeavyCd = Math.max(0, st.runnerHeavyCd - dt);
 
       // === MODE 1: KILLER BEAN-STYLE SIDE-SCROLLING LEVEL RAID ('stickman_wrestling') ===
       if (st.mode === 'stickman_wrestling') {
@@ -2901,7 +2718,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               handlePlayerDamage(14, (p.x >= obs.x ? 1 : -1) * 260);
               if (now >= p.shieldUntil) {
                 p.slowUntil = now + 900;
-                showBanner('LASER SHOCK! SHOOT OR KICK (K)', undefined, '#fb7185', 850);
+                showBanner('Laser shock! Break it with your weapon', undefined, '#fb7185', 850);
               }
             }
           } else if (obs.kind === 'airdrop_crate' && !obs.falling) {
@@ -2955,53 +2772,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           Math.min(st.levelEndX - CANVAS_W + 170, p.camAnchorX + p.camLeadX - 360)
         );
         st.cameraX += (targetCamX - st.cameraX) * ease(8.5, dt);
-
-        // Close-range Spin Kick Hitbox (K) — hits enemies, obstacles, and explosive barrels!
-        if (p.pose === 'heavy' && !p.hasHitCurrentSwing && p.actionTimer < p.actionDuration * 0.78) {
-          let landed = false;
-          for (const e of st.enemies) {
-            if (e.hp <= 0) continue;
-            if (Math.abs(e.x - p.x) <= 105 && Math.abs(e.y - p.y) < 88) {
-              const dmg = e.isBoss && e.bossState === 'guard' ? 18 : 34;
-              damageEnemy(e, dmg, (e.x >= p.x ? 1 : -1) * 340, -240);
-              landed = true;
-            }
-          }
-          for (const obs of st.raidObstacles) {
-            if (Math.abs(obs.x - p.x) <= 105 && Math.abs(obs.y - p.y) < 92) {
-              obs.hp -= 40;
-              landed = true;
-            }
-          }
-          for (let bi = st.raidBarrels.length - 1; bi >= 0; bi--) {
-            const br = st.raidBarrels[bi];
-            if (Math.abs(br.x - p.x) <= 105 && Math.abs(br.y - p.y) < 88) {
-              br.hp -= 45;
-              landed = true;
-              if (br.hp <= 0) {
-                st.raidBarrels.splice(bi, 1);
-                st.cratesSmashed += 1;
-                st.score += 90;
-                st.shake = 14;
-                soundEngine.playSlam();
-                spawnParticles(br.x, br.y - 24, '#fb923c', 22, 320);
-                spawnDropBurst(br.x, br.y, 2, true);
-                if (Math.hypot(p.x - br.x, p.y - br.y) < 110 && p.dashTimer <= 0) {
-                  handlePlayerDamage(12, (p.x >= br.x ? 1 : -1) * 260);
-                }
-                for (const e of st.enemies) {
-                  if (Math.hypot(e.x - br.x, e.y - br.y) < 190) {
-                    damageEnemy(e, 75, (e.x >= br.x ? 1 : -1) * 320, -240);
-                  }
-                }
-              }
-            }
-          }
-          if (landed) {
-            p.hasHitCurrentSwing = true;
-            soundEngine.playPunch(true);
-          }
-        }
 
         // Enemy Syndicate AI & Tough Multi-Phase Gate Boss (archetypes, state machine, telegraphs, separation, cap)
         const eDt = dt * slowFactor;
@@ -3954,7 +3724,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         if (allCluesCollected && Math.abs(p.x - AIRLOCK_POD_X) < 76 && Math.abs(p.y - AIRLOCK_POD_Y) < 62) {
           if (airlockBossAlive) {
             if (!st.banner || now >= st.banner.until) {
-              showBanner('DEFEAT THE AIRLOCK WARDEN TO ESCAPE!', 'Shoot with J or K!', '#f43f5e', 1100);
+              showBanner('DEFEAT THE AIRLOCK WARDEN TO ESCAPE!', 'Use your weapon and your hero move.', '#f43f5e', 1100);
             }
           } else {
             st.score += 420;
@@ -4409,6 +4179,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         if (st.mode === 'stickman_run') {
           if (pr.owner === 'enemy') {
             if (Math.abs(pr.x - p.x) < 26 && Math.abs(pr.y - (p.y - 45)) < 44) {
+              if (now < armsRef.current.guardUntil) {
+                pr.owner = 'player';
+                pr.vx *= -1.4;
+                pr.vy = 0;
+                pr.color = '#fde68a';
+                pr.damage = 36;
+                soundEngine.playClash();
+                continue;
+              }
               handlePlayerDamage(pr.damage || 14, -140);
               hit = true;
             }
@@ -4420,7 +4199,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 Math.abs(pr.x - (hz.x + hz.w / 2)) < hz.w / 2 + 12 &&
                 Math.abs(pr.y - (hz.y - hz.h / 2)) < hz.h / 2 + 16
               ) {
-                hz.hp -= pr.piercing ? 2 : 1;
+                hz.hp -= (pr.damage ?? 0) > 50 ? 3 : pr.piercing ? 2 : 1;
                 if (hz.hp <= 0) {
                   st.runnerHazards.splice(j, 1);
                   st.cratesSmashed += 1;
@@ -4437,7 +4216,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
             if (!hit || pr.piercing) {
               for (const b of st.enemies) {
-                if (Math.abs(pr.x - b.x) < 38 && Math.abs(pr.y - (b.y - 48)) < 62) {
+                if (!pr.struck?.has(b) && Math.abs(pr.x - b.x) < 38 && Math.abs(pr.y - (b.y - 48)) < 62) {
+                  pr.struck?.add(b);
                   damageEnemy(b, pr.damage || 28, 0, 0);
                   soundEngine.playPunch(Boolean(pr.piercing));
                   if (!pr.piercing) hit = true;
@@ -4448,6 +4228,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
         } else if (pr.owner === 'enemy') {
           if (Math.abs(pr.x - p.x) < 26 && Math.abs(pr.y - (p.y - 45)) < 46) {
+            if (now < armsRef.current.guardUntil) {
+              pr.owner = 'player';
+              pr.vx *= -1.4;
+              pr.vy = 0;
+              pr.color = '#fde68a';
+              pr.damage = 36;
+              soundEngine.playClash();
+              continue;
+            }
             handlePlayerDamage(pr.damage || 10, Math.sign(pr.vx) * 200);
             hit = true;
           }
@@ -4457,10 +4246,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             for (let oi = st.raidObstacles.length - 1; oi >= 0; oi--) {
               const obs = st.raidObstacles[oi];
               if (
+                !pr.struck?.has(obs) &&
                 Math.abs(pr.x - obs.x) < obs.w * 0.5 + 10 &&
                 pr.y > obs.y - obs.h - 10 &&
                 pr.y < obs.y + 8
               ) {
+                pr.struck?.add(obs);
                 obs.hp -= pr.damage || 22;
                 spawnParticles(pr.x, pr.y, '#fbbf24', 6, 120);
                 if (!pr.piercing) hit = true;
@@ -4470,7 +4261,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             if (!hit || pr.piercing) {
               for (let bi = st.raidBarrels.length - 1; bi >= 0; bi--) {
                 const br = st.raidBarrels[bi];
-                if (Math.abs(pr.x - br.x) < 24 && Math.abs(pr.y - (br.y - 25)) < 32) {
+                if (!pr.struck?.has(br) && Math.abs(pr.x - br.x) < 24 && Math.abs(pr.y - (br.y - 25)) < 32) {
+                  pr.struck?.add(br);
                   br.hp -= pr.damage || 22;
                   if (!pr.piercing) hit = true;
                   if (br.hp <= 0) {
@@ -4498,15 +4290,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           if (!hit || pr.piercing) {
             for (const e of st.enemies) {
-              if (Math.abs(pr.x - e.x) < 34 && Math.abs(pr.y - (e.y - 44)) < 54) {
+              if (!pr.struck?.has(e) && Math.abs(pr.x - e.x) < 34 && Math.abs(pr.y - (e.y - 44)) < 54) {
+                pr.struck?.add(e);
                 const rawDmg = pr.damage || 22;
                 const finalDmg =
                   e.isBoss && e.bossState === 'guard' && !pr.piercing
                     ? Math.round(rawDmg * 0.5)
                     : rawDmg;
                 damageEnemy(e, finalDmg, Math.sign(pr.vx) * 190, -90);
-                if (st.mode === 'stickman_brawl' && pr.stunOnly) {
-                  e.stunnedUntil = now + (e.isBoss ? 550 : 2800);
+                if (st.mode === 'stickman_brawl' && pr.stunMs) {
+                  e.stunnedUntil = Math.max(e.stunnedUntil, now + (e.isBoss ? 200 : pr.stunMs));
                   soundEngine.playDash();
                   spawnParticles(e.x, e.y - 40, '#2dd4bf', 12, 180);
                 } else {
@@ -4596,19 +4389,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             p.magnetUntil = now + getTwoDConfig(st.mode).powerUpDurations.magnet * 1000;
             soundEngine.playPickup('power');
             showBanner(`DROP MAGNET (${getTwoDConfig(st.mode).powerUpDurations.magnet}s)`, undefined, '#c084fc', 900);
-          } else if (pk.kind === 'frost_blade') {
-            armsRef.current.frostUntil = now + 10000;
+          } else if (pk.kind === 'frost_blade' || pk.kind === 'triple_shot') {
+            const boost = weaponBoostKind(activeCharacterIdRef.current);
+            armsRef.current[boost === 'frost_blade' ? 'frostUntil' : 'tripleUntil'] = now + 10000;
             soundEngine.playPickup('power');
-            showBanner('Frost blade (10s)', 'Longer reach, and the third cut throws ice', '#7dd3fc', 1300);
-          } else if (pk.kind === 'triple_shot') {
-            armsRef.current.tripleUntil = now + 10000;
-            soundEngine.playPickup('power');
-            showBanner('Triple shot (10s)', undefined, '#fb7185', 1100);
+            showBanner('Weapon boost (10s)', boost === 'frost_blade' ? 'Longer reach, and every cut throws ice' : 'Two extra shots each time', '#7dd3fc', 1300);
           } else if (pk.kind === 'slow_mo' || pk.kind === 'mega_shot') {
             st.storedSpecial = pk.kind;
             soundEngine.playPickup('power');
             showBanner(
-              `${pk.kind === 'slow_mo' ? 'SLOW-MO' : 'MEGA-SHOT'} STORED`,
+              `${pk.kind === 'slow_mo' ? 'SLOW-MO' : 'MEGA BLAST'} STORED`,
               'Press Q or Use Power-Up to activate.',
               pk.kind === 'slow_mo' ? '#22d3ee' : '#facc15',
               1200
@@ -4954,7 +4744,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ctx.stroke();
               ctx.restore();
             }
-            drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
+            drawPowerUpIcon(ctx, pk.kind === 'frost_blade' || pk.kind === 'triple_shot' ? weaponBoostKind(activeCharacterId) : pk.kind, pk.x, pk.y, nowMs * 0.001);
           }
 
           // Side-View Grounded Imposter Stickmen & Airlock Boss NPC (y = feetY)
@@ -5012,47 +4802,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             maxHp: p.maxHp,
             label: playerName,
             flashHit: p.flashTimer > 0,
-            weapon: p.pose.startsWith('slash') || p.pose === 'spin' ? 'sword' : 'scanner',
+            weapon: 'hero',
           });
-          // Dynamic 2D glow halo for active special abilities (decoy clones + chain laser)
-          decoyClones2DRef.current = decoyClones2DRef.current.filter((d) => nowMs < d.expiresAt);
-          for (const dc of decoyClones2DRef.current) {
-            ctx.save();
-            ctx.globalAlpha = 0.52;
-            drawStickmanCharacter(ctx, {
-              hideNameplate: true,
-              x: dc.x,
-              y: dc.y,
-              facing: p.facing,
-              pose: 'idle',
-              animTime: st.elapsed * 2,
-              scale: 0.94,
-              isLofiYeti: true,
-              characterId: activeCharacterId,
-              colorwayId: selectedColorway,
-              customColors: { accentHex: '#e879f9', furHex: '#a855f7' },
-              hp: 1,
-              maxHp: 1,
-            });
-            ctx.restore();
-          }
-          chainLaser2DRef.current = chainLaser2DRef.current.filter((b) => nowMs < b.expiresAt);
-          for (const beam of chainLaser2DRef.current) {
-            if (beam.points.length < 2) continue;
-            ctx.save();
-            ctx.strokeStyle = '#00f5ff';
-            ctx.shadowColor = '#00f5ff';
-            ctx.shadowBlur = 16;
-            ctx.lineWidth = 4;
-            ctx.beginPath();
-            ctx.moveTo(beam.points[0].x, beam.points[0].y);
-            for (let i = 1; i < beam.points.length; i++) {
-              ctx.lineTo(beam.points[i].x, beam.points[i].y);
-            }
-            ctx.stroke();
-            ctx.restore();
-          }
-
           // Directional Radar Beacon Arrow toward nearest Clue OR Airlock Shuttle
           if (nowMs < st.radarPingUntil || airlockOpen) {
             const target = airlockOpen
@@ -5090,6 +4841,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
 
           // Projectiles & Particles in Station World Space
+          drawHeroMove(st, nowMs);
           for (const pr of st.projectiles) drawTracer(ctx, pr);
           for (const pt of st.particles) {
             ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
@@ -5119,7 +4871,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             maxHp: 100,
             label: playerName,
             scale: 1.05,
-            weapon: 'scanner',
+            weapon: 'pistols',
           });
         }
 
@@ -5264,7 +5016,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ctx.stroke();
               ctx.restore();
             }
-              drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
+              drawPowerUpIcon(ctx, pk.kind === 'frost_blade' || pk.kind === 'triple_shot' ? weaponBoostKind(activeCharacterId) : pk.kind, pk.x, pk.y, nowMs * 0.001);
             }
 
             for (const e of st.enemies) {
@@ -5340,10 +5092,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               maxHp: p.maxHp,
               label: playerName,
               flashHit: p.flashTimer > 0,
-              weapon: p.pose.startsWith('slash') || p.pose === 'spin' ? 'sword' : 'pistols',
+              weapon: 'hero',
             });
 
-            for (const pr of st.projectiles) drawTracer(ctx, pr);
+            drawHeroMove(st, nowMs);
+          for (const pr of st.projectiles) drawTracer(ctx, pr);
 
             for (const pt of st.particles) {
               ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
@@ -5405,7 +5158,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ctx.stroke();
               ctx.restore();
             }
-            drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
+            drawPowerUpIcon(ctx, pk.kind === 'frost_blade' || pk.kind === 'triple_shot' ? weaponBoostKind(activeCharacterId) : pk.kind, pk.x, pk.y, nowMs * 0.001);
           }
 
           for (const b of st.enemies) {
@@ -5459,9 +5212,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             maxHp: p.maxHp,
             label: playerName,
             flashHit: p.flashTimer > 0,
-            weapon: p.pose.startsWith('slash') || p.pose === 'spin' ? 'sword' : 'blaster',
+            weapon: 'hero',
           });
 
+          drawHeroMove(st, nowMs);
           for (const pr of st.projectiles) drawTracer(ctx, pr);
 
           for (const pt of st.particles) {
@@ -5603,37 +5357,32 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const renderTouchControls = (overlayMode: boolean) => {
     const isBrawl = selectedGameMode === 'stickman_brawl';
     const isRun = selectedGameMode === 'stickman_run';
-    const weaponMeter = hud.finisher / WEAPON_SPECIAL_COST;
+    const weapon = getHeroWeapon(activeCharacterId);
     const icon = 'h-5 w-5';
-    const small = 'h-4 w-4';
     const buttons: TouchButton[] = [
       { id: 'jump', label: 'Jump', tone: 'emerald', slot: 0, icon: <ArrowBigUp className="h-6 w-6" />, onPress: () => triggerAction('jump'), onRelease: releaseJumpCut },
       {
-        id: 'fire', label: isBrawl ? 'Zap' : 'Fire', tone: 'sky', slot: 1, icon: <Crosshair className={icon} />,
+        id: 'attack', label: weapon.short, tone: 'sky', slot: 1, icon: weapon.kind === 'blade' ? <Sword className={icon} /> : <Crosshair className={icon} />,
         onPress: () => {
-          holdActionsRef.current.jab = true;
-          triggerAction('jab');
+          holdActionsRef.current.attack = true;
+          triggerAction('attack');
         },
-        onRelease: () => { holdActionsRef.current.jab = false; },
+        onRelease: () => { holdActionsRef.current.attack = false; },
       },
-      { id: 'blade', label: 'Blade', tone: 'cyan', slot: 2, icon: <Sword className={icon} />, onPress: () => triggerAction('blade') },
       isRun
         ? {
-            id: 'slide', label: 'Slide', tone: 'violet', slot: 3, icon: <ArrowDown className={icon} />,
+            id: 'slide', label: 'Slide', tone: 'violet', slot: 2, icon: <ArrowDown className={icon} />,
             onPress: () => { keysRef.current['s'] = true; },
             onRelease: () => { keysRef.current['s'] = false; },
           }
-        : { id: 'dash', label: isBrawl ? 'Dash' : 'Dive', tone: 'violet', slot: 3, icon: <Wind className={icon} />, onPress: () => triggerAction('dash') },
-      { id: 'heavy', label: isBrawl ? 'Stun' : isRun ? 'Heavy' : 'Kick', tone: 'amber', slot: 4, onPress: () => triggerAction('heavy') },
-      { id: 'storm', label: 'Storm', tone: 'rose', slot: 5, icon: <Swords className={small} />, onPress: () => triggerAction('storm'), meter: weaponMeter },
-      { id: 'barrage', label: 'Bullets', tone: 'amber', slot: 6, icon: <Crosshair className={small} />, onPress: () => triggerAction('barrage'), meter: weaponMeter },
-      { id: 'special', label: 'Hero', tone: 'sky', slot: 7, icon: <Zap className={small} />, onPress: () => triggerAction('special'), meter: hud.finisher / 100 },
+        : { id: 'dash', label: isBrawl ? 'Dash' : 'Dive', tone: 'violet', slot: 2, icon: <Wind className={icon} />, onPress: () => triggerAction('dash') },
+      { id: 'special', label: weapon.moveShort, tone: 'rose', slot: 3, icon: <Zap className={icon} />, onPress: () => triggerAction('special'), meter: hud.finisher / 100 },
     ];
     const prompt =
       isBrawl && hud.nearClueLabel
         ? { label: 'Scan clue', onPress: () => triggerAction('interact') }
         : hud.storedSpecial
-        ? { label: hud.storedSpecial === 'slow_mo' ? 'Use slow-mo' : 'Use mega-shot', onPress: () => triggerAction('powerup') }
+        ? { label: hud.storedSpecial === 'slow_mo' ? 'Use slow-mo' : 'Use mega blast', onPress: () => triggerAction('powerup') }
         : isBrawl
         ? {
             label: 'Radar',
@@ -6024,7 +5773,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-[10px] font-bold text-amber-300 tabular-nums">
                     <span>{levelTag} · EXIT {hud.exitProgress}%</span>
-                    <span>SHOT {hud.finisher}%</span>
+                    <span>MOVE {hud.finisher}%</span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
                     <div
@@ -6050,7 +5799,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </div>
               ) : (
                 <div className="flex items-center justify-between text-[10px] font-bold text-slate-300 tabular-nums">
-                  <span>{levelTag} · {hud.exitProgress}% · MEGA {hud.finisher}%</span>
+                  <span>{levelTag} · {hud.exitProgress}% · MOVE {hud.finisher}%</span>
                   {hud.combo > 1 && <span className="text-amber-300">{hud.combo}× COMBO</span>}
                 </div>
               )}
@@ -6081,7 +5830,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                       <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-cyan-400" style={{ width: `${Math.min(100, (hud.slowMoLeft / getTwoDConfig(selectedGameMode).powerUpDurations.slowMo) * 100)}%` }} /></span>
                     </span>
                   )}
-                  {([['Frost blade', hud.frostLeft, 'text-sky-200', 'bg-sky-300'], ['Triple shot', hud.tripleLeft, 'text-rose-200', 'bg-rose-400']] as const).map(
+                  {([['Weapon boost', hud.frostLeft, 'text-sky-200', 'bg-sky-300'], ['Extra shots', hud.tripleLeft, 'text-rose-200', 'bg-rose-400']] as const).map(
                     ([label, left, text, bar]) => left > 0 && (
                       <span key={label} className={`flex flex-col gap-0.5 ${text} ${left <= 2 ? 'animate-pulse text-white' : ''}`}>
                         <span className="inline-flex items-center gap-1"><Sword className="h-3 w-3" /> {label} {left}s</span>
@@ -6089,7 +5838,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                       </span>
                     )
                   )}
-                  {hud.storedSpecial && <span className="text-amber-200">Stored: {hud.storedSpecial.replace('_', ' ')} · Q</span>}
+                  {hud.storedSpecial && <span className="text-amber-200">Stored: {hud.storedSpecial === 'slow_mo' ? 'slow-mo' : 'mega blast'} · Q</span>}
                 </div>
               )}
             </div>
@@ -6377,31 +6126,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               <div className="sticky bottom-0 -mx-3.5 px-3.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3 bg-[#081322]/96 md:static md:mx-0 md:px-0 md:pb-0 md:bg-transparent flex flex-wrap items-center justify-between gap-3 border-t border-sky-400/15">
                 {!isMobileDevice && (
                   <div className="hidden md:flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
-                    {selectedGameMode === 'stickman_run' ? (
-                      <>
-                        <span><span className="arcade-kbd">W</span> Jump</span>
-                        <span><span className="arcade-kbd">S</span> Slide</span>
-                        <span><span className="arcade-kbd">J</span> Blast</span>
-                        <span><span className="arcade-kbd">U</span> Blade</span>
-                      </>
-                    ) : selectedGameMode === 'stickman_brawl' ? (
-                      <>
-                        <span><span className="arcade-kbd">A/D</span> Move</span>
-                        <span><span className="arcade-kbd">W/S</span> Jump / Ladder</span>
-                        <span><span className="arcade-kbd">E</span> Clue</span>
-                        <span><span className="arcade-kbd">K</span> Stun</span>
-                        <span><span className="arcade-kbd">U</span> Blade</span>
-                        <span><span className="arcade-kbd">R</span> Radar</span>
-                      </>
-                    ) : (
-                      <>
-                        <span><span className="arcade-kbd">A/D</span> Move</span>
-                        <span><span className="arcade-kbd">W</span> Jump</span>
-                        <span><span className="arcade-kbd">J</span> Pistols</span>
-                        <span><span className="arcade-kbd">U</span> Blade</span>
-                        <span><span className="arcade-kbd">SPC</span> Slow-Mo</span>
-                      </>
-                    )}
+                    {getControls(selectedGameMode, activeCharacterId).map(([k, what]) => <span key={k}><span className="arcade-kbd">{k}</span> {what}</span>)}
                   </div>
                 )}
                 <button
@@ -6671,43 +6396,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       {!activeFullscreen && !isMobileInGame && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 arcade-hud rounded-xl px-3 py-2 text-xs text-slate-300">
           <div className="hidden md:flex flex-wrap items-center gap-2.5">
-            {selectedGameMode === 'stickman_run' ? (
-              <>
-                <span><span className="arcade-kbd">W</span> Jump ×2</span>
-                <span><span className="arcade-kbd">S</span> Slide</span>
-                <span><span className="arcade-kbd">J</span> Blast</span>
-                <span><span className="arcade-kbd">K</span> Heavy</span>
-                <span><span className="arcade-kbd">U</span> Blade combo</span>
-                <span><span className="arcade-kbd">O</span> Blade storm</span>
-                <span><span className="arcade-kbd">I</span> Bullet storm</span>
-                <span><span className="arcade-kbd">L</span> Hero special</span>
-              </>
-            ) : selectedGameMode === 'stickman_brawl' ? (
-              <>
-                <span><span className="arcade-kbd">A/D</span> Decks</span>
-                <span><span className="arcade-kbd">W/S</span> Jump / Climb</span>
-                <span><span className="arcade-kbd">E/J</span> Analyze Clue</span>
-                <span><span className="arcade-kbd">K</span> Stun Imposter</span>
-                <span><span className="arcade-kbd">SPC</span> Sprint</span>
-                <span><span className="arcade-kbd">U</span> Blade combo</span>
-                <span><span className="arcade-kbd">O</span> Blade storm</span>
-                <span><span className="arcade-kbd">I</span> Bullet storm</span>
-                <span><span className="arcade-kbd">R</span> <Radar className="inline h-3 w-3" /> Radar</span>
-              </>
-            ) : (
-              <>
-                <span><span className="arcade-kbd">A/D</span> Move</span>
-                <span><span className="arcade-kbd">W</span> Jump ×2</span>
-                <span><span className="arcade-kbd">S</span> Slide</span>
-                <span><span className="arcade-kbd">J</span> Twin Pistols</span>
-                <span><span className="arcade-kbd">K</span> Spin Kick</span>
-                <span><span className="arcade-kbd">SPC</span> Slow-Mo Dive</span>
-                <span><span className="arcade-kbd">U</span> Blade combo</span>
-                <span><span className="arcade-kbd">O</span> Blade storm</span>
-                <span><span className="arcade-kbd">I</span> Bullet storm</span>
-                <span><span className="arcade-kbd">L</span> Hero special</span>
-              </>
-            )}
+            {getControls(selectedGameMode, activeCharacterId).map(([k, what]) => <span key={k}><span className="arcade-kbd">{k}</span> {what}</span>)}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold">

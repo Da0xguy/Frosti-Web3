@@ -5,7 +5,6 @@ import {
   Lock,
   Palette,
   RotateCcw,
-  Shield,
   Sparkles,
   Swords,
   Wallet,
@@ -23,10 +22,10 @@ import {
   CHARACTER_ROSTER,
   checkCharacterNftOwnershipMock,
   getUnlockedCharactersList,
-  isCharacterUnlocked,
   meetsCharacterProgressUnlock,
   toRosterCharacterId,
 } from '../data/characterRoster';
+import { getHeroWeapon } from '../data/weapons';
 import { YETI_COLORWAYS, resolveCharacterPalette } from '../data/gameCatalog';
 import { HeroPortrait } from './HeroPortrait';
 import { HeroPreview } from './HeroPreview';
@@ -40,6 +39,7 @@ interface CharacterSelectPanelProps {
   outfitId?: string;
   progressDoc?: PlayerProgressDoc;
   walletAddress?: string;
+  onConnectWallet: () => void;
   onSelectCharacter: (characterId: RosterCharacterId) => Promise<void> | void;
   onUnlockCharacter: (
     characterId: RosterCharacterId,
@@ -66,6 +66,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
   outfitId = 'outfit_hoodie',
   progressDoc,
   walletAddress,
+  onConnectWallet,
   onSelectCharacter,
   onUnlockCharacter,
   onChangeColorway,
@@ -79,8 +80,8 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
   const unlockedList = useMemo(
-    () => (progressDoc ? getUnlockedCharactersList(progressDoc) : (['lofi_yeti'] as RosterCharacterId[])),
-    [progressDoc]
+    () => (progressDoc && walletAddress ? getUnlockedCharactersList(progressDoc) : (['lofi_yeti'] as RosterCharacterId[])),
+    [progressDoc, walletAddress]
   );
 
   const focusedChar: RosterCharacterConfig = useMemo(
@@ -88,9 +89,8 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
     [focusedId]
   );
 
-  const isFocusedUnlocked = progressDoc
-    ? isCharacterUnlocked(focusedChar.id, progressDoc)
-    : focusedChar.id === 'lofi_yeti';
+  // Heroes beyond Lofi join once a wallet is connected
+  const isFocusedUnlocked = unlockedList.includes(focusedChar.id);
   const isFocusedEquipped = toRosterCharacterId(selectedCharacterId) === focusedChar.id;
   const meetsProgress = progressDoc
     ? meetsCharacterProgressUnlock(focusedChar, progressDoc)
@@ -172,9 +172,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
       {/* Responsive Roster Selector: horizontal snap strip on mobile, grid on md+ */}
       <div className="flex gap-2 overflow-x-auto pb-1 snap-x snap-mandatory md:grid md:grid-cols-4 md:overflow-visible md:pb-0">
         {CHARACTER_ROSTER.map((char) => {
-          const unlocked = progressDoc
-            ? isCharacterUnlocked(char.id, progressDoc)
-            : char.id === 'lofi_yeti';
+          const unlocked = unlockedList.includes(char.id);
           const isFocused = char.id === focusedChar.id;
           const isEquipped = toRosterCharacterId(selectedCharacterId) === char.id;
           const isPremium = Boolean(char.isPremium);
@@ -390,21 +388,10 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                 <Swords className="h-3.5 w-3.5 text-sky-400 mt-0.5 shrink-0" />
                 <div className="min-w-0">
                   <div className="text-xs font-semibold text-white">
-                    Primary: {focusedChar.abilities.primary.name}
+                    Weapon: {getHeroWeapon(focusedChar.id).name}
                   </div>
                   <p className="text-[11px] text-slate-300">
-                    {focusedChar.abilities.primary.description}
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2">
-                <Shield className="h-3.5 w-3.5 text-emerald-400 mt-0.5 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white">
-                    Secondary: {focusedChar.abilities.secondary.name}
-                  </div>
-                  <p className="text-[11px] text-slate-300">
-                    {focusedChar.abilities.secondary.description}
+                    {getHeroWeapon(focusedChar.id).blurb}
                   </p>
                 </div>
               </div>
@@ -412,9 +399,9 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                 <Zap className="h-3.5 w-3.5 text-amber-300 mt-0.5 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2 text-xs font-semibold text-amber-200">
-                    <span>Special: {focusedChar.abilities.special.name}</span>
+                    <span>Own move: {focusedChar.abilities.special.name}</span>
                     <span className="font-mono text-[10px] text-amber-300/90">
-                      {focusedChar.abilities.special.cooldownSec}s CD
+                      Charges as you fight
                     </span>
                   </div>
                   <p className="text-[11px] text-amber-100/80">
@@ -472,7 +459,16 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                 </div>
 
                 <div className="grid gap-2 sm:grid-cols-2">
-                  {meetsProgress ? (
+                  {!walletAddress ? (
+                    <button
+                      type="button"
+                      onClick={onConnectWallet}
+                      className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-sky-400 px-3 py-2 text-sm font-bold text-slate-950 hover:bg-sky-300 transition-colors cursor-pointer sm:col-span-2"
+                    >
+                      <Wallet className="h-4 w-4" />
+                      {meetsProgress ? `You earned ${focusedChar.name}. Connect wallet to claim` : `Connect wallet to get ${focusedChar.name}`}
+                    </button>
+                  ) : meetsProgress ? (
                     <button
                       type="button"
                       disabled={busyId !== null}

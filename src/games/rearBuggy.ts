@@ -1,3 +1,5 @@
+import { getHeroWeapon } from '../data/weapons';
+import { drawBlade, drawGun } from '../lib/weaponArt';
 import type { CharacterId, CustomCharacterColors } from '../types';
 import { getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { blend, css, rgb } from '../lib/sceneryKit';
@@ -250,6 +252,7 @@ export function drawRearBuggy(ctx: Ctx, look: RearLook): void {
     ctx.lineWidth = 2.6;
     blob(ctx, ex, ey, 8, 8, fur);
   };
+  const weapon = getHeroWeapon(look.characterId);
   const swinging = look.pose.startsWith('slash') || look.pose === 'spin';
   if (look.pose === 'victory') {
     const wave = Math.sin(t * 9) * 7;
@@ -267,27 +270,19 @@ export function drawRearBuggy(ctx: Ctx, look: RearLook): void {
     ctx.save();
     ctx.translate(hx, hy);
     ctx.rotate(a);
-    const g = ctx.createLinearGradient(8, 0, 86, 0);
-    g.addColorStop(0, '#94a3b8');
-    g.addColorStop(1, '#f0f9ff');
-    ctx.fillStyle = '#7c2d12';
-    ctx.fillRect(-9, -3, 14, 6);
-    ctx.fillStyle = '#fbbf24';
-    ctx.fillRect(5, -9, 5, 18);
-    shape(ctx, [10, -5.5, 74, -4.5, 88, 0, 74, 5, 10, 5.5], '#e2e8f0');
-    ctx.fillStyle = g;
-    ctx.fillRect(12, -1, 64, 3);
+    ctx.rotate(Math.PI / 2);
+    ctx.scale(1.45, 1.45);
+    if (weapon.kind === 'blade') drawBlade(ctx, weapon.color, weapon.look);
     ctx.restore();
   } else if (look.pose === 'shoot') {
     const kick = Math.max(0, 1 - look.act * 4) * 8;
     arm(22, -60, 34, -84 + kick, jacket);
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.roundRect(27, -112 + kick, 15, 32, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = accent;
-    ctx.fillRect(31, -106 + kick, 7, 14);
+    ctx.save();
+    ctx.translate(34, -86 + kick);
+    ctx.rotate(-Math.PI / 2);
+    if (weapon.kind === 'gun') drawGun(ctx, weapon.look, weapon.color);
+    else drawBlade(ctx, weapon.color, weapon.look);
+    ctx.restore();
   }
   // Scarf tails stream back towards the camera
   ctx.fillStyle = accent;

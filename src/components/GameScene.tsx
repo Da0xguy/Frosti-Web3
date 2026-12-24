@@ -258,7 +258,7 @@ export const GameScene: React.FC<GameSceneProps> = ({ mode, characterId, colorwa
         pose: 'run',
         animTime: t,
         scale: 1.1,
-        weapon: 'scanner',
+        weapon: 'hero',
       });
     }
   });

@@ -1,3 +1,4 @@
+import { getHeroWeapon } from '../data/weapons';
 import React, { useRef, useState } from 'react';
 import { FlipHorizontal2 } from 'lucide-react';
 import type { CharacterId, CustomCharacterColors, YetiColorId } from '../types';
@@ -28,7 +29,7 @@ const MOVES: { id: Move; label: string }[] = [
   { id: 'cheer', label: 'Cheer' },
 ];
 
-function sampleMove(move: Move, t: number): { pose: StickmanPose; progress: number; air: number; landing: number } {
+function sampleMove(move: Move, t: number, blade: boolean): { pose: StickmanPose; progress: number; air: number; landing: number } {
   if (move === 'run') return { pose: 'run', progress: 0, air: 0, landing: 0 };
   if (move === 'cheer') return { pose: 'victory', progress: 0, air: 0, landing: 0 };
   if (move === 'jump') {
@@ -42,9 +43,12 @@ function sampleMove(move: Move, t: number): { pose: StickmanPose; progress: numb
     return { pose: 'idle', progress: 0, air: 0, landing: 0 };
   }
   if (move === 'attack') {
-    const p = t % 2;
-    if (p < 0.34) return { pose: 'jab', progress: p / 0.34, air: 0, landing: 0 };
-    if (p > 0.5 && p < 1) return { pose: 'heavy', progress: (p - 0.5) / 0.5, air: 0, landing: 0 };
+    const p = t % 1.9;
+    const step = Math.floor(p / 0.36);
+    if (step < 3) {
+      const pose = blade ? (['slash1', 'slash2', 'slash3'] as const)[step] : 'shoot';
+      return { pose, progress: (p % 0.36) / 0.36, air: 0, landing: 0 };
+    }
     return { pose: 'guard', progress: 0, air: 0, landing: 0 };
   }
   return { pose: 'idle', progress: 0, air: 0, landing: 0 };
@@ -70,7 +74,7 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
 
   const canvasRef = useCanvasLoop((ctx, w, h, t) => {
     if (moveStart.current === null) moveStart.current = t;
-    const s = sampleMove(move, t - moveStart.current);
+    const s = sampleMove(move, t - moveStart.current, getHeroWeapon(characterId).kind === 'blade');
     const scale = h / 178;
     const cx = w / 2;
     const floor = h * 0.86;
@@ -118,6 +122,7 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
       y: floor - s.air * 34 * scale,
       facing,
       pose: s.pose,
+      weapon: move === 'cheer' ? undefined : 'hero',
       animTime: t,
       actionProgress: s.progress,
       landingImpact: s.landing,

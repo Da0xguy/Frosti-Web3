@@ -1,9 +1,10 @@
 import React, { useRef, useState } from 'react';
-import { ArrowRight, Droplets, Play, Swords, Wallet } from 'lucide-react';
-import type { CharacterId, GameModeId, LevelId, RosterCharacterId, WellImpactState, YetiColorId, YetiObject } from '../types';
+import { ArrowRight, Play, Swords } from 'lucide-react';
+import type { CharacterId, GameModeId, LevelId, RosterCharacterId, YetiColorId, YetiObject } from '../types';
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from '../data/gameCatalog';
 import { CHARACTER_ROSTER, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { drawStickmanCharacter, type StickmanPose } from '../lib/stickmanRenderer';
+import { getHeroWeapon } from '../data/weapons';
 import { masteryLevel } from '../data/journey';
 import { useJourney } from '../lib/journeyContext';
 import { DailyBoard } from './DailyBoard';
@@ -16,10 +17,8 @@ interface LandingHeroProps {
   yeti: YetiObject | null;
   selectedCharacterId: CharacterId;
   selectedColorway: YetiColorId;
-  wellImpact: WellImpactState;
+  hasWallet: boolean;
   /** Straight into the level the player is up to. */
-  /** Games stay locked until a wallet is connected. */
-  walletNeeded: boolean;
   onPlayNow: () => void;
   onAcceptChallenge: () => void;
   upNext: { mode: GameModeId; level: LevelId };
@@ -39,10 +38,10 @@ const LINEUP: { id: RosterCharacterId; x: number; depth: number }[] = [
 ];
 
 const GAME_COPY: Partial<Record<GameModeId, string>> = {
-  frostwell_quest: 'Take up a sword and blaster, help the villagers and light the beacon over ten quests.',
+  frostwell_quest: 'Take your hero’s weapon, help the villagers and light the beacon over ten quests.',
   car_racing: 'Launch snow buggies over crevasses, flip for boost and knock rivals off the road.',
   stickman_run: 'Sprint the ice shelf, double-jump the gaps and slide under the icicles.',
-  stickman_wrestling: 'Twin pistols, spin kicks and slow-mo dives through ten Syndicate compounds.',
+  stickman_wrestling: 'Fight and slow-mo dive through ten Syndicate compounds.',
   stickman_brawl: 'Search the station for clues and reach the airlock before the imposters reach you.',
 };
 
@@ -170,7 +169,7 @@ const CrewStage: React.FC<{ lead: RosterCharacterId; colorway: YetiColorId }> = 
       {named && (
         <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#071226] px-4 py-1.5 text-sm font-bold text-white">
           {getRosterCharacter(named).name}
-          <span className="ml-2 font-semibold text-sky-300">{getRosterCharacter(named).abilities.special.name}</span>
+          <span className="ml-2 font-semibold text-sky-300">{getHeroWeapon(named).name} · {getRosterCharacter(named).abilities.special.name}</span>
         </p>
       )}
     </div>
@@ -181,8 +180,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
   yeti,
   selectedCharacterId,
   selectedColorway,
-  wellImpact,
-  walletNeeded,
+  hasWallet,
   onPlayNow,
   onAcceptChallenge,
   upNext,
@@ -191,8 +189,6 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
 }) => {
   const { doc, challenge } = useJourney();
   const lead = toRosterCharacterId(selectedCharacterId);
-  const milestone = Math.max(1, wellImpact.dropsPerWellMilestone);
-  const towardNext = wellImpact.totalDropsCollected % milestone;
 
   return (
     <div className="bg-[#071226]">
@@ -206,7 +202,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
           <p className="mt-5 max-w-[34rem] text-balance text-base font-medium text-sky-50 sm:text-lg">
             {challenge
               ? `${challenge.name} scored ${challenge.score.toLocaleString()} in ${getGameModeSpec(challenge.mode).name}${/^\d+$/.test(challenge.level) ? `, level ${challenge.level}` : ''}. Can you beat it?`
-              : `${yeti ? `${yeti.name} is ready. ` : ''}Pick a hero from the crew and take on five fast 2D arcade games.`}
+              : `${yeti ? `${yeti.name} is ready. ` : ''}Take on five fast 2D arcade games.`}
           </p>
           <div className="pointer-events-auto mt-6 flex flex-wrap justify-center gap-3">
             <button
@@ -214,21 +210,24 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
               onClick={challenge ? onAcceptChallenge : onPlayNow}
               className="arcade-btn-primary inline-flex min-h-[52px] items-center gap-2.5 rounded-xl px-8 text-base font-bold cursor-pointer"
             >
-              {walletNeeded ? <Wallet className="h-5 w-5" /> : challenge ? <Swords className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
-              {walletNeeded ? 'Connect wallet to play' : challenge ? `Beat ${challenge.score.toLocaleString()}` : 'Play now'}
+              {challenge ? <Swords className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
+              {challenge ? `Beat ${challenge.score.toLocaleString()}` : 'Play now'}
             </button>
             <button
               type="button"
               onClick={onOpenHeroes}
               className="inline-flex min-h-[52px] items-center rounded-xl border border-sky-100/50 bg-[#071226]/60 px-6 text-base font-bold text-white transition-colors hover:bg-white hover:text-slate-950 cursor-pointer"
             >
-              Choose your hero
+              {hasWallet ? 'Choose your hero' : 'See the heroes'}
             </button>
           </div>
+          {!hasWallet && (
+            <p className="mt-4 text-balance text-sm font-semibold text-sky-50">Free to play. Connect a wallet only to save online and get new heroes.</p>
+          )}
         </div>
       </section>
 
-      <DailyBoard mode={upNext.mode} level={upNext.level} onPlay={onPlayNow} walletNeeded={walletNeeded} />
+      <DailyBoard mode={upNext.mode} level={upNext.level} onPlay={onPlayNow} />
 
       <section className="bg-[#f1f8fe] text-slate-900">
         <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 sm:py-20">
@@ -250,7 +249,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
                     {GAME_COPY[gm.id] ?? gm.subtitle}
                   </span>
                   <span className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-sky-300">
-                    {walletNeeded ? 'Connect wallet to play' : 'Play'}
+                    Play
                     <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1.5" />
                   </span>
                 </span>
@@ -295,34 +294,6 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
             </li>
           ))}
         </ul>
-      </section>
-
-      <section className="mx-auto max-w-[1200px] px-4 pb-16 sm:px-6 sm:pb-24">
-        <div className="grid items-center gap-6 rounded-2xl bg-[#0d2a4d] p-6 sm:p-9 md:grid-cols-[1fr_1.1fr]">
-          <div>
-            <h2 className="font-display text-2xl text-white sm:text-3xl">Every drop fills the well</h2>
-            <p className="mt-2 max-w-[28rem] text-sm leading-relaxed text-sky-100">
-              Drops you collect in any game count towards the shared well goal.
-            </p>
-          </div>
-          <div>
-            <div className="flex items-center justify-between gap-3 text-sm font-bold text-white tabular-nums">
-              <span className="inline-flex items-center gap-2">
-                <Droplets className="h-4 w-4 text-sky-300" />
-                {towardNext.toLocaleString()} of {milestone.toLocaleString()} drops
-              </span>
-              <span className="text-sky-200">Well {wellImpact.wellsFunded + 1}</span>
-            </div>
-            <div className="mt-3 h-4 overflow-hidden rounded-full bg-[#071226]">
-              <div
-                className="relative h-full overflow-hidden rounded-full bg-gradient-to-r from-sky-500 to-cyan-200"
-                style={{ width: `${Math.max(3, (towardNext / milestone) * 100)}%` }}
-              >
-                <span className="well-progress-sheen absolute inset-y-0 left-0 w-1/3 bg-white/40" />
-              </div>
-            </div>
-          </div>
-        </div>
       </section>
     </div>
   );

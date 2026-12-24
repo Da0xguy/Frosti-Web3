@@ -54,7 +54,7 @@ export const SaveStatusBadge: React.FC<SaveStatusBadgeProps> = ({
         className={`inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 enabled:hover:bg-amber-500/25 whitespace-nowrap enabled:cursor-pointer ${className}`}
       >
         <HardDrive className="h-3 w-3 text-amber-300" />
-        {onRetry ? 'Sign in to save online' : 'Not saved online yet'}
+        {onRetry ? 'Saved on this device. Save online' : 'Saved on this device'}
       </button>
     );
   }

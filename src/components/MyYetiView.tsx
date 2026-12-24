@@ -17,6 +17,7 @@ import {
   Users,
   Star,
   Cloud,
+  Wallet,
 } from 'lucide-react';
 import type {
   CharacterId,
@@ -56,6 +57,7 @@ interface MyYetiViewProps {
   customColors?: CustomCharacterColors;
   onChangeCustomColors: (colors?: CustomCharacterColors) => Promise<void>;
   walletAddress?: string;
+  onConnectWallet: () => void;
   walletInfo?: SuiWalletInfo | null;
   onMintYeti: (
     yetiName: string,
@@ -105,6 +107,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
   customColors,
   onChangeCustomColors,
   walletAddress,
+  onConnectWallet,
   walletInfo,
   onMintYeti,
   onEvolve,
@@ -236,6 +239,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             outfitId={starterOutfit}
             progressDoc={progressDoc}
             walletAddress={walletAddress}
+            onConnectWallet={onConnectWallet}
             onSelectCharacter={async (charId) => {
               await onChangeCharacter(charId);
             }}
@@ -245,6 +249,18 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
           />
         </div>
 
+        {!walletAddress ? (
+          <section className="flex flex-wrap items-center justify-between gap-5 rounded-2xl border border-sky-400/35 bg-[#0D2140] p-6 md:p-8">
+            <div className="max-w-xl">
+              <h2 className="font-display text-2xl text-white sm:text-3xl">Bring the whole crew</h2>
+              <p className="mt-2 text-base text-slate-200">Every game is free to play as Lofi. Connect a Sui wallet to get new heroes and keep your profile online. What you have earned on this device comes with you.</p>
+            </div>
+            <button type="button" onClick={onConnectWallet} className="arcade-btn-primary inline-flex min-h-[52px] items-center gap-2.5 rounded-xl px-7 text-base font-bold cursor-pointer">
+              <Wallet className="h-5 w-5" />
+              Connect wallet
+            </button>
+          </section>
+        ) : (
         <div className="grid gap-8 lg:grid-cols-[1.05fr_0.95fr] items-stretch rounded-2xl border border-slate-800 bg-[#0D1C30] p-6 md:p-8">
           <div className="space-y-5 flex flex-col justify-center">
             <p className="text-xs font-semibold uppercase tracking-wider text-sky-400">
@@ -464,6 +480,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             </div>
           </div>
         </div>
+        )}
       </div>
     );
   }
@@ -486,6 +503,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
           outfitId={activeOutfit}
           progressDoc={progressDoc}
           walletAddress={walletAddress}
+            onConnectWallet={onConnectWallet}
           onSelectCharacter={async (charId) => {
             await onChangeCharacter(charId);
           }}

@@ -1,5 +1,6 @@
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind, YetiColorId } from '../types';
 import { CHARACTER_ROSTER, getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
+import { getHeroWeapon, weaponBoostKind, type GunWeapon, type HeroWeapon } from '../data/weapons';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
 import { drawGust, withAlpha } from '../lib/stageBackdrops';
 import { windGust } from '../lib/platformerPhysics';
@@ -11,6 +12,7 @@ import {
   type HeldInput, type StageButton, type StageEngine, type StageHero, type StageHud, type StageResult,
 } from './engine';
 import { LANES, START_X, bendAt, buildRaceTrack, roadAt, type RaceFeature, type RaceTrack } from './raceTracks';
+import { drawBolts } from '../lib/weaponArt';
 import { drawRearBuggy } from './rearBuggy';
 import { RoadFx } from './roadFx';
 import { drawMine, drawRoadFeature } from './roadProps';
@@ -19,13 +21,15 @@ import { LANE_W, RoadView, type RoadItem, type Spot } from './roadView';
 const TOP_SPEED = 620;
 const GRAVITY = 1500;
 const HOP = 440;
-const AMMO_MAX = 5;
+const SHOT_DAMAGE = 24;
 const BLADE_REACH = 118;
 
 interface Racer {
   name: string;
   characterId: CharacterId;
   colorway: YetiColorId;
+  /** Rivals carry their own hero's weapon, and only that. */
+  weapon: HeroWeapon;
   color: string;
   isPlayer: boolean;
   boss: boolean;
@@ -72,10 +76,10 @@ interface Racer {
   lastHit: RaceFeature | null;
 }
 
-interface Shot { s: number; lane: number; y: number; v: number; vl: number; from: Racer; life: number; mega: boolean; color: string }
+interface Shot { s: number; lane: number; y: number; v: number; vl: number; from: Racer; life: number; mega: boolean; damage: number; pierce: boolean; color: string }
 interface Mine { s: number; lane: number; y: number; life: number }
 
-const HELD_NONE: HeldInput = { left: false, right: false, up: false, down: false, fire: false };
+const HELD_NONE: HeldInput = { left: false, right: false, up: false, down: false, attack: false };
 
 export class DriftRace implements StageEngine {
   result: StageResult | null = null;
@@ -105,8 +109,7 @@ export class DriftRace implements StageEngine {
   private readonly startTime: number;
   private freeze = 0;
   private slowMo = 0;
-  private ammo = AMMO_MAX;
-  private reload = 0;
+  private ammo = 0;
   private charge = 40;
   /** Tricks landed back to back; each one is worth more than the last. */
   private chain = 0;
@@ -114,6 +117,15 @@ export class DriftRace implements StageEngine {
   private readonly brushed = new Map<RaceFeature, number>();
   private overdrive = 0;
   private overdriveTick = 0;
+  /** Hero moves in progress. */
+  private slamT = 0;
+  private guardT = 0;
+  private decoys = 0;
+  private decoyT = 0;
+  private barrage = 0;
+  private barrageTick = 0;
+  private tide: { s: number; life: number; hit: Set<Racer> } | null = null;
+  private bolts: { pts: [number, number][]; left: number }[] = [];
   private stored: 'slow_mo' | 'mega_shot' | undefined;
   private coins = 0;
   private hits = 0;
@@ -147,6 +159,7 @@ export class DriftRace implements StageEngine {
 
     const stats = getCharacterStatMultipliers(hero.characterId);
     this.me = this.makeRacer(hero.name, hero.characterId, hero.colorwayId, true, 1);
+    this.ammo = this.ammoMax;
     this.me.maxHp = Math.round(100 * stats.maxHpMult);
     this.me.hp = this.me.maxHp;
     this.me.power = stats.powerMult;
@@ -185,7 +198,7 @@ export class DriftRace implements StageEngine {
   private makeRacer(name: string, characterId: CharacterId, colorway: YetiColorId, isPlayer: boolean, i: number): Racer {
     const roster = getRosterCharacter(toRosterCharacterId(characterId));
     return {
-      name, characterId, colorway, color: roster.colors.accentHex, isPlayer, boss: false,
+      name, characterId, colorway, weapon: getHeroWeapon(characterId), color: roster.colors.accentHex, isPlayer, boss: false,
       s: START_X, v: 0, y: 0, vy: 0, air: false, airTime: 0, pitch: 0, flip: 0,
       lane: isPlayer ? 2 : i % LANES, laneV: 0, wantLane: i % LANES, thinkIn: 0,
       spin: 0, boost: 0, invuln: 0, hp: 60, maxHp: 60, power: 1, toughness: 1, topSpeed: TOP_SPEED,
@@ -193,6 +206,10 @@ export class DriftRace implements StageEngine {
       pose: 'guard', act: 0, actDur: 0, bladeStep: 0, bladeLive: false, bladeHits: new Set(), flash: 0, squash: 0,
       out: false, finished: null, key: {}, lastHit: null,
     };
+  }
+
+  private get ammoMax(): number {
+    return this.me.weapon.kind === 'gun' ? this.me.weapon.raceMag : 0;
   }
 
   // --- course queries -------------------------------------------------------
@@ -256,10 +273,9 @@ export class DriftRace implements StageEngine {
         me.flip = 0.001;
         soundEngine.playDash();
       }
-    } else if (button === 'fire') this.shoot(me);
-    else if (button === 'slash') this.swing(me);
+    } else if (button === 'attack') this.attack(me);
     else if (button === 'dash') this.nitro();
-    else if (button === 'special') this.startOverdrive();
+    else if (button === 'special') this.startMove();
     else if (button === 'powerup') this.useStored();
   }
 
@@ -295,18 +311,125 @@ export class DriftRace implements StageEngine {
     }
   }
 
-  private startOverdrive(): void {
+  /** Each hero has one move of their own. */
+  private startMove(): void {
+    const { me } = this;
     if (this.charge < 100) {
-      this.banner.show('Special charging', `${Math.floor(this.charge)}%`, '#cbd5e1', 0.8);
+      this.banner.show('Move charging', `${Math.floor(this.charge)}%`, '#cbd5e1', 0.8);
       return;
     }
     this.charge = 0;
-    this.overdrive = 2.8;
-    this.overdriveTick = 0;
-    this.me.invuln = 3;
-    this.boostRacer(this.me, 2.8);
+    const { special } = getRosterCharacter(toRosterCharacterId(me.characterId)).abilities;
+    this.banner.show(special.name, '', me.color, 1.1);
     soundEngine.playSlam();
-    this.banner.show('Blade storm', 'Spinning steel and cannon fire', this.me.color, 1.3);
+    const near = (back: number, ahead: number) => this.racers.filter((o) => o !== me && !o.out && o.s > me.s - back && o.s < me.s + ahead);
+    switch (special.specialId) {
+      case 'flurry_rush':
+        this.overdrive = 2.8;
+        this.overdriveTick = 0;
+        me.invuln = 3;
+        this.boostRacer(me, 2.8);
+        break;
+      case 'tusk_slam':
+        if (!me.air) this.hop(me);
+        me.invuln = 1.2;
+        this.slamT = 0.55;
+        break;
+      case 'split_signature':
+        this.decoys = 2;
+        this.decoyT = 8;
+        this.boostRacer(me, 1.1);
+        break;
+      case 'tidal_wave':
+        me.hp = Math.min(me.maxHp, me.hp + 30);
+        this.tide = { s: me.s + 40, life: 1.5, hit: new Set() };
+        break;
+      case 'shell_guard':
+        this.guardT = 4.5;
+        me.invuln = 4.5;
+        break;
+      case 'liquidity_burst':
+        for (const o of near(160, 1000)) {
+          this.hitWith(o, 50);
+          o.v *= 0.5;
+          this.fx.ring(o.s, o.lane, o.y + 34, 120, '#34d399', 0.5);
+        }
+        this.fx.shake = 12;
+        break;
+      case 'bubble_barrage':
+        this.barrage = 14;
+        this.barrageTick = 0;
+        break;
+      default: {
+        const hits = near(300, 1300).sort((a, b) => Math.abs(a.s - me.s) - Math.abs(b.s - me.s)).slice(0, 5);
+        const at = (s: number, lane: number, up: number): [number, number] | null => {
+          const p = this.view.onLane(s, lane, up);
+          return p && [p.x, p.y];
+        };
+        const pts = [at(me.s, me.lane, me.y + 60), ...hits.map((o) => at(o.s, o.lane, o.y + 40))].filter((p) => p !== null);
+        for (const o of hits) this.hitWith(o, 44);
+        if (pts.length > 1) this.bolts.push({ pts, left: 0.4 });
+        else this.boostRacer(me, 1.2);
+      }
+    }
+  }
+
+  /** A move lands like the last cut of a combo, without stopping the clock. */
+  private hitWith(o: Racer, damage: number): void {
+    this.me.bladeStep = 3;
+    this.strike(this.me, o, damage, true);
+    this.freeze = 0;
+  }
+
+  private smashNear(from: number, to: number): void {
+    for (const f of this.track.features) {
+      if (f.kind !== 'barrel' && f.kind !== 'rock') continue;
+      const x = f.x - this.lapX(this.me.s);
+      if (x > from && x < to && !this.isGone(f)) this.smash(f, this.me);
+    }
+  }
+
+  private stepMove(dt: number): void {
+    const { me } = this;
+    this.guardT = Math.max(0, this.guardT - dt);
+    this.decoyT = Math.max(0, this.decoyT - dt);
+    if (this.decoyT === 0) this.decoys = 0;
+    this.bolts = this.bolts.filter((b) => (b.left -= dt) > 0);
+    if (this.slamT > 0) {
+      this.slamT -= dt;
+      if (this.slamT <= 0) {
+        for (const o of this.racers) if (o !== me && !o.out && Math.abs(o.s - me.s) < 380) this.hitWith(o, 70);
+        this.smashNear(-60, 380);
+        this.fx.ring(me.s, me.lane, me.y + 8, 260, me.color, 0.6);
+        this.fx.shards(me.s, me.lane, me.y + 10, '#e0f2fe', 20, 420);
+        this.fx.shake = 16;
+        soundEngine.playExplosion();
+      }
+    }
+    if (this.tide) {
+      const t = this.tide;
+      const was = t.s;
+      t.s += (me.v + 820) * dt;
+      t.life -= dt;
+      for (const o of this.racers) {
+        if (o === me || o.out || t.hit.has(o) || o.s < was - 40 || o.s > t.s + 40) continue;
+        t.hit.add(o);
+        this.hitWith(o, 34);
+      }
+      this.smashNear(was - me.s, t.s - me.s);
+      if (t.life <= 0) this.tide = null;
+    }
+    if (this.barrage > 0) {
+      this.barrageTick -= dt;
+      if (this.barrageTick <= 0) {
+        this.barrageTick = 0.07;
+        this.barrage -= 1;
+        me.pose = 'shoot';
+        me.act = me.actDur = 0.12;
+        this.launch(me, (Math.random() - 0.5) * 5, false, { damage: 20, color: this.barrage % 2 ? '#fde047' : '#7dd3fc' });
+        soundEngine.playGunshot('burst');
+      }
+    }
   }
 
   private useStored(): void {
@@ -321,41 +444,48 @@ export class DriftRace implements StageEngine {
       this.me.act = this.me.actDur = 0.4;
       this.me.v *= 0.94;
       soundEngine.playGunshot('cannon');
-      this.banner.show('Mega-shot', '', '#facc15', 0.9);
+      this.banner.show('Mega blast', '', '#facc15', 0.9);
     }
     this.stored = undefined;
   }
 
-  private shoot(r: Racer): void {
+  private attack(r: Racer): void {
+    if (r.weapon.kind === 'gun') this.shoot(r, r.weapon);
+    else this.swing(r);
+  }
+
+  private shoot(r: Racer, gun: GunWeapon): void {
     if (r.fireCd > 0 || r.spin > 0) return;
     if (r.isPlayer) {
       if (this.ammo < 1) return;
       this.ammo -= 1;
-      r.fireCd = 0.24;
-      soundEngine.playGunshot('pistol');
+      r.fireCd = Math.max(0.24, gun.cooldown);
+      soundEngine.playGunshot(gun.sound);
     }
     r.pose = 'shoot';
     r.act = r.actDur = 0.3;
-    this.launch(r, 0, false);
-    if (r.tripleT > 0) {
-      this.launch(r, 1.5, false);
-      this.launch(r, -1.5, false);
+    // Rivals keep to single shots
+    const count = r.isPlayer ? gun.count + (r.tripleT > 0 ? 2 : 0) : 1;
+    for (let i = 0; i < count; i++) {
+      this.launch(r, (i - (count - 1) / 2) * 1.4, false, { damage: SHOT_DAMAGE * gun.damage, color: r.isPlayer ? gun.color : '#fb7185', gun });
     }
   }
 
-  private launch(r: Racer, laneV: number, mega: boolean): void {
+  private launch(r: Racer, laneV: number, mega: boolean, with_: { damage?: number; color?: string; gun?: GunWeapon; life?: number } = {}): void {
+    const color = mega ? '#facc15' : with_.color ?? '#7dd3fc';
     this.shots.push({
-      s: r.s + 74, lane: r.lane, y: r.y + 52, v: r.v + (mega ? 1150 : 940), vl: laneV, from: r, life: 0.85, mega,
-      color: mega ? '#facc15' : r.isPlayer ? '#7dd3fc' : '#fb7185',
+      s: r.s + 74, lane: r.lane, y: r.y + 52, v: r.v + (mega ? 1150 : with_.gun ? with_.gun.speed * 0.96 : 900), vl: laneV, from: r,
+      life: with_.life ?? (with_.gun ? with_.gun.life * 0.95 : 0.85), mega, damage: mega ? 95 : with_.damage ?? SHOT_DAMAGE,
+      pierce: mega || Boolean(r.isPlayer && with_.gun?.pierce), color,
     });
-    this.fx.muzzle(r.s + 72, r.lane, r.y + 54, mega ? '#facc15' : '#fbbf24', mega ? 1.7 : 1);
+    this.fx.muzzle(r.s + 72, r.lane, r.y + 54, color, mega || with_.gun?.heavy ? 1.7 : 1);
   }
 
   private swing(r: Racer): void {
-    if (r.act > 0.12 || r.spin > 0) return;
+    if (r.weapon.kind !== 'blade' || r.act > 0.12 || r.spin > 0) return;
     r.bladeStep = (r.bladeStep % 3) + 1;
     r.pose = (['slash1', 'slash2', 'slash3'] as const)[r.bladeStep - 1];
-    r.act = r.actDur = r.bladeStep === 3 ? 0.42 : 0.32;
+    r.act = r.actDur = (r.bladeStep === 3 ? 0.42 : 0.32) * r.weapon.tempo;
     r.bladeLive = true;
     r.bladeHits.clear();
     soundEngine.playSlash(r.bladeStep);
@@ -384,12 +514,13 @@ export class DriftRace implements StageEngine {
         this.end(this.calm, 'Out of time');
       }
     }
-    this.ammo = Math.min(AMMO_MAX, this.ammo + dt * 0.72);
+    this.ammo = Math.min(this.ammoMax, this.ammo + dt * 0.15 * this.ammoMax);
     this.charge = Math.min(100, this.charge + dt * 2.2);
     this.chainT -= dt;
     if (this.chainT <= 0) this.chain = 0;
-    if (this.held.fire) this.shoot(this.me);
+    if (this.held.attack || this.held.auto) this.attack(this.me);
     this.runOverdrive(dt);
+    this.stepMove(dt);
 
     for (const r of this.racers) if (!r.out) this.drive(r, dt * (this.slowMo > 0 && !r.isPlayer ? 0.45 : 1));
     this.bump();
@@ -553,6 +684,14 @@ export class DriftRace implements StageEngine {
 
   private crash(r: Racer, damage: number, keep: number, label?: string): void {
     if (r.invuln > 0) return;
+    if (r.isPlayer && this.decoys > 0) {
+      // A decoy takes the hit instead
+      this.decoys -= 1;
+      r.invuln = 0.7;
+      this.fx.shards(r.s, r.lane + (this.decoys ? 1 : -1), r.y + 34, '#e879f9', 14, 300);
+      soundEngine.playClash();
+      return;
+    }
     if (r.shieldT > 0) {
       r.shieldT = 0;
       r.invuln = 0.8;
@@ -613,16 +752,16 @@ export class DriftRace implements StageEngine {
       const alert = Math.random() < 0.82 + this.track.spec.level * 0.018;
       const ahead = this.track.features.some((f) => f.kind === 'log' && f.x - x > 20 && f.x - x < 105);
       if (!r.air && alert && (ahead || this.zoneAt(r.s + 60, lap) === 'gap')) this.hop(r);
-      if (this.track.spec.armed && r.fireCd === 0 && this.time > 6) {
+      if (r.weapon.kind === 'gun' && this.track.spec.armed && r.fireCd === 0 && this.time > 6) {
         const target = this.racers.find((o) => o !== r && !o.out && o.s > r.s + 90 && o.s < r.s + 620 && Math.abs(o.lane - r.lane) < 0.7);
         if (target) {
-          this.shoot(r);
+          this.attack(r);
           r.fireCd = (r.boss ? 1.4 : 3) - this.track.spec.level * 0.1 + Math.random();
           if (Math.abs(r.s - this.me.s) < 900) soundEngine.playGunshot('burst');
         }
       }
       const near = this.me;
-      if (r.act === 0 && !near.out && Math.abs(near.s - r.s) < 88 && Math.abs(near.lane - r.lane) < 1.25 && this.track.spec.level >= 3 && Math.random() < 0.14) {
+      if (r.weapon.kind === 'blade' && r.act === 0 && !near.out && Math.abs(near.s - r.s) < 88 && Math.abs(near.lane - r.lane) < 1.25 && this.track.spec.level >= 3 && Math.random() < 0.18) {
         this.swing(r);
       }
     }
@@ -642,25 +781,31 @@ export class DriftRace implements StageEngine {
 
   /** Blade contact happens at the snap of the swing, not on the button press. */
   private cut(r: Racer): void {
-    if (!r.bladeLive || r.actDur === 0) return;
+    if (!r.bladeLive || r.actDur === 0 || r.weapon.kind !== 'blade') return;
+    const boosted = r.tripleT > 0;
+    const twins = r.isPlayer && this.decoys > 0;
+    const reach = BLADE_REACH * r.weapon.reach * (boosted ? 1.3 : 1);
+    const wide = twins ? 2.5 : 1.45;
     const p = 1 - r.act / r.actDur;
     if (p < 0.22) return;
     if (r.bladeHits.size === 0 && p < 0.5) {
-      this.fx.slash(() => [r.s + 14, r.lane, r.y + 50], r.bladeStep === 2 ? -1 : 1, r.bladeStep, r.color, 104);
+      this.fx.slash(() => [r.s + 14, r.lane, r.y + 50], r.bladeStep === 2 ? -1 : 1, r.bladeStep, r.isPlayer ? r.weapon.color : r.color, 104 * r.weapon.reach);
       r.bladeHits.add(r);
+      // The last cut carries on up the road
+      if (r.isPlayer && (r.bladeStep === 3 || boosted)) this.launch(r, 0, false, { damage: boosted ? 26 : 16, color: r.weapon.color, life: boosted ? 0.6 : 0.34 });
     }
     for (const o of this.racers) {
       if (o.out || r.bladeHits.has(o)) continue;
-      if (Math.abs(o.s - r.s) < BLADE_REACH && Math.abs(o.lane - r.lane) < 1.45 && Math.abs(o.y - r.y) < 90) {
+      if (Math.abs(o.s - r.s) < reach && Math.abs(o.lane - r.lane) < wide && Math.abs(o.y - r.y) < 90) {
         r.bladeHits.add(o);
-        this.strike(r, o, 30 + r.bladeStep * 6, true);
+        this.strike(r, o, (30 + r.bladeStep * 6) * r.weapon.damage, true);
       }
     }
     if (r.isPlayer) {
       for (const f of this.track.features) {
         if (f.kind !== 'barrel' && f.kind !== 'rock') continue;
         const d = f.x - this.lapX(r.s);
-        if (d > -30 && d < BLADE_REACH && Math.abs(this.laneOf(f) - r.lane) < 0.9 && !this.isGone(f)) this.smash(f, r);
+        if (d > -30 && d < reach && Math.abs(this.laneOf(f) - r.lane) < (twins ? 1.9 : 0.9) && !this.isGone(f)) this.smash(f, r);
       }
       this.shots = this.shots.filter((q) => {
         const parry = !q.from.isPlayer && Math.abs(q.s - r.s) < 100 && Math.abs(q.lane - r.lane) < 0.8;
@@ -727,10 +872,6 @@ export class DriftRace implements StageEngine {
     me.act = me.actDur = 0.26;
     this.fx.slash(() => [me.s, me.lane, me.y + 44], 1, 4, me.color, 128);
     soundEngine.playSlash(3);
-    this.launch(me, 0, false);
-    this.launch(me, 2.2, false);
-    this.launch(me, -2.2, false);
-    soundEngine.playGunshot('burst');
     for (const o of this.racers) {
       if (o !== me && !o.out && Math.abs(o.s - me.s) < 170) {
         me.bladeStep = 3;
@@ -746,6 +887,9 @@ export class DriftRace implements StageEngine {
       for (let j = i + 1; j < this.racers.length; j++) {
         const a = this.racers[i];
         const b = this.racers[j];
+        if (this.guardT > 0 && (a.isPlayer || b.isPlayer) && !a.out && !b.out && Math.abs(a.s - b.s) < 105 && Math.abs(a.lane - b.lane) < 1.1) {
+          this.hitWith(a.isPlayer ? b : a, 40);
+        }
         if (a.out || b.out || Math.abs(a.s - b.s) > 82 || Math.abs(a.lane - b.lane) > 0.72 || Math.abs(a.y - b.y) > 44) continue;
         const [front, back] = a.s > b.s ? [a, b] : [b, a];
         if (Math.abs(a.lane - b.lane) > 0.3) {
@@ -882,8 +1026,8 @@ export class DriftRace implements StageEngine {
       heal: ['Repaired', '#4ade80'],
       rage: ['Overdrive engine', '#fb923c'],
       slow_mo: ['Slow-mo stored', '#22d3ee'],
-      mega_shot: ['Mega-shot stored', '#facc15'],
-      triple_shot: ['Triple shot', '#fb7185'],
+      mega_shot: ['Mega blast stored', '#facc15'],
+      triple_shot: ['Weapon boost', '#fb7185'],
     };
     if (kind === 'shield') me.shieldT = 9;
     else if (kind === 'magnet') me.magnetT = 9;
@@ -891,7 +1035,7 @@ export class DriftRace implements StageEngine {
     else if (kind === 'rage') me.rageT = 8;
     else if (kind === 'triple_shot') {
       me.tripleT = 10;
-      this.ammo = AMMO_MAX;
+      this.ammo = this.ammoMax;
     } else this.stored = kind;
     this.banner.show(tell[kind][0], '', tell[kind][1], 0.9);
   }
@@ -911,8 +1055,8 @@ export class DriftRace implements StageEngine {
           this.fx.ring(o.s, o.lane, o.y + 34, 70, '#38bdf8');
           return false;
         }
-        this.strike(q.from, o, q.mega ? 95 : 24, false);
-        if (!q.mega) return false;
+        this.strike(q.from, o, q.damage, false);
+        if (!q.pierce) return false;
       }
       if (q.from.isPlayer) {
         const x = this.lapX(q.s);
@@ -924,7 +1068,7 @@ export class DriftRace implements StageEngine {
             else soundEngine.playExplosion();
             this.smashed += 1;
             this.score += 45;
-            if (!q.mega) return false;
+            if (!q.pierce) return false;
           }
         }
       }
@@ -1074,7 +1218,7 @@ export class DriftRace implements StageEngine {
     add('shield', me.shieldT, 9);
     add('rage', me.rageT, 8);
     add('magnet', me.magnetT, 9);
-    add('triple_shot', me.tripleT, 10);
+    add(weaponBoostKind(me.characterId), me.tripleT, 10);
     add('slow_mo', this.slowMo, 4);
     return {
       hp: Math.ceil(me.hp),
@@ -1088,7 +1232,7 @@ export class DriftRace implements StageEngine {
       progress: at(me),
       place: this.calm ? undefined : ordinal(this.rankOf(me) || this.racers.length),
       lap: this.calm ? undefined : `Lap ${Math.min(this.laps, this.lapOf(me.s) + 1)}${this.endless ? '' : `/${this.laps}`}`,
-      ammo: { now: Math.floor(this.ammo), max: AMMO_MAX },
+      ammo: this.ammoMax ? { now: Math.floor(this.ammo), max: this.ammoMax } : undefined,
       boss: this.boss && !this.boss.out ? { name: this.boss.name, hp: Math.ceil(this.boss.hp), maxHp: this.boss.maxHp } : undefined,
       effects,
       stored: this.stored,
@@ -1122,11 +1266,28 @@ export class DriftRace implements StageEngine {
     for (const r of this.racers) {
       if (!r.out && r.s > from && r.s < to) items.push({ s: r.s, lane: r.lane, up: r.y, draw: (c, p) => this.drawRacer(c, r, p, t) });
     }
+    for (let i = 0; i < this.decoys; i++) {
+      const twin = { ...me, lane: me.lane + (i ? 1 : -1) };
+      items.push({
+        s: me.s - 4, lane: twin.lane, up: me.y,
+        draw: (c, p) => {
+          c.save();
+          c.globalAlpha *= 0.5;
+          this.drawRacer(c, twin, p, t);
+          c.restore();
+        },
+      });
+    }
+    if (this.tide) {
+      const { s } = this.tide;
+      items.push({ s, lane: 1.5, up: roadAt(this.track, this.lapX(s)).h, draw: (c, p) => this.drawTide(c, p, t) });
+    }
 
     ctx.save();
     ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
     this.view.render(ctx, t, this.lapOf(me.s), items);
     this.fx.draw(ctx);
+    drawBolts(ctx, this.bolts, '#22d3ee');
     ctx.restore();
 
     if (this.night) this.drawHeadlights(ctx);
@@ -1167,7 +1328,7 @@ export class DriftRace implements StageEngine {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.scale(size, size);
-    if (r.invuln > 0 && r.isPlayer && this.overdrive <= 0 && Math.floor(t * 18) % 2) ctx.globalAlpha *= 0.55;
+    if (r.invuln > 0 && r.isPlayer && this.overdrive <= 0 && this.guardT <= 0 && Math.floor(t * 18) % 2) ctx.globalAlpha *= 0.55;
     ctx.translate(0, -34);
     // Flips tumble end over end; from behind that reads as a fast vertical roll
     if (r.flip > 0) {
@@ -1186,7 +1347,7 @@ export class DriftRace implements StageEngine {
       boost: r.boost > 0, braking: r.isPlayer && this.held.down, boss: r.boss, flash: r.flash > 0,
       pose: r.pose, act: r.actDur ? 1 - r.act / r.actDur : 0,
     });
-    if (r.shieldT > 0) {
+    if (r.shieldT > 0 || (r.isPlayer && this.guardT > 0)) {
       ctx.strokeStyle = 'rgba(125,211,252,0.9)';
       ctx.fillStyle = 'rgba(56,189,248,0.16)';
       ctx.lineWidth = 3;
@@ -1206,6 +1367,23 @@ export class DriftRace implements StageEngine {
     ctx.strokeText(r.name, p.x, y);
     ctx.fillStyle = r.boss ? '#fde047' : '#fed7aa';
     ctx.fillText(r.name, p.x, y);
+  }
+
+  /** A wall of water rolling up the whole road. */
+  private drawTide(ctx: CanvasRenderingContext2D, p: Spot, t: number): void {
+    const half = LANE_W * LANES * 0.56 * p.k;
+    const tall = 96 * p.k;
+    const g = ctx.createLinearGradient(0, p.y - tall, 0, p.y);
+    g.addColorStop(0, 'rgba(224,242,254,0.95)');
+    g.addColorStop(0.3, 'rgba(56,189,248,0.75)');
+    g.addColorStop(1, 'rgba(2,132,199,0.25)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(p.x - half, p.y);
+    for (let i = 0; i <= 16; i++) ctx.lineTo(p.x - half + (half * i) / 8, p.y - tall * (0.8 + Math.sin(i * 1.3 + t * 14) * 0.2));
+    ctx.lineTo(p.x + half, p.y);
+    ctx.closePath();
+    ctx.fill();
   }
 
   private drawShot(ctx: CanvasRenderingContext2D, q: Shot, p: Spot): void {

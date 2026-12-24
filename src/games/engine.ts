@@ -3,14 +3,16 @@ import type { CharacterId, CustomCharacterColors, LevelConfig, PowerUp2DKind, Ye
 export const VIEW_W = 1200;
 export const VIEW_H = 675;
 
-export type StageButton = 'jump' | 'fire' | 'slash' | 'dash' | 'special' | 'barrage' | 'powerup' | 'interact';
+export type StageButton = 'jump' | 'attack' | 'dash' | 'special' | 'powerup' | 'interact';
 
 export interface HeldInput {
   left: boolean;
   right: boolean;
   up: boolean;
   down: boolean;
-  fire: boolean;
+  attack: boolean;
+  /** Auto attack is on: strike when it makes sense. */
+  auto?: boolean;
 }
 
 export interface StageHero {

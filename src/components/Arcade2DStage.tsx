@@ -1,12 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowBigUp, Coins, Crosshair, Gauge, Heart, Home, Map as MapIcon, Maximize2, Minimize2, Pause, Play, Rocket, RotateCcw,
-  SlidersHorizontal, Sword, Swords, Tornado, Volume2, VolumeX, Wind, Zap,
+  SlidersHorizontal, Sword, Volume2, VolumeX, Wind, Zap,
 } from 'lucide-react';
 import type {
-  CharacterId, CustomCharacterColors, GameModeId, LevelCompletionMetrics, LevelConfig, LevelId, PlayerProgressDoc,
+  CharacterId, CustomCharacterColors, LevelCompletionMetrics, LevelConfig, LevelId, PlayerProgressDoc,
   RunSummary, SaveSyncStatus, YetiColorId, YetiObject,
 } from '../types';
+import { getControls, getHeroWeapon } from '../data/weapons';
 import { getGameModeSpec, getMapIdForTheme, getMapSpec } from '../data/gameCatalog';
 import {
   computeLevelStars, getLevelConfig, getNextRegularLevelId, getTodayUtcDateString, isLevelUnlocked, toProgressionGameKey,
@@ -53,15 +54,8 @@ const clock = (s: number): string => `${Math.floor(Math.max(0, s) / 60)}:${Strin
 
 /** Both games share their action keys with the other three. */
 const KEYS: Record<Arcade2DStageProps['mode'], Record<string, StageButton>> = {
-  car_racing: { k: 'jump', shift: 'jump', ' ': 'dash', j: 'fire', u: 'slash', l: 'special', o: 'special', q: 'powerup' },
-  frostwell_quest: {
-    w: 'jump', arrowup: 'jump', ' ': 'dash', j: 'fire', u: 'slash', k: 'slash', o: 'special', l: 'special', i: 'barrage', e: 'interact', q: 'powerup',
-  },
-};
-
-const HINTS: Record<Arcade2DStageProps['mode'], [string, string][]> = {
-  car_racing: [['A/D', 'Steer'], ['W/S', 'Gas / brake'], ['K', 'Hop, flip'], ['SPC', 'Nitro'], ['J', 'Cannon'], ['U', 'Blade'], ['L', 'Blade storm']],
-  frostwell_quest: [['A/D', 'Move'], ['W', 'Jump'], ['U', 'Blade combo'], ['J', 'Blaster'], ['SPC', 'Dash'], ['O', 'Blade storm'], ['I', 'Bullet storm'], ['E', 'Use']],
+  car_racing: { k: 'jump', shift: 'jump', ' ': 'dash', j: 'attack', u: 'attack', l: 'special', q: 'powerup' },
+  frostwell_quest: { w: 'jump', arrowup: 'jump', ' ': 'dash', j: 'attack', u: 'attack', l: 'special', e: 'interact', q: 'powerup' },
 };
 
 /** Runs one of the engine-based 2D games: menus, HUD, input, sound and results. */
@@ -329,7 +323,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
         right: s.right || k.has('d') || k.has('arrowright'),
         up: s.up || k.has('w') || k.has('arrowup'),
         down: s.down || k.has('s') || k.has('arrowdown'),
-        fire: fireHeld.current || k.has('j') || autoFire.current,
+        attack: fireHeld.current || k.has('j'),
+        auto: autoFire.current,
       };
     };
     const tick = (now: number) => {
@@ -363,35 +358,29 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const release = (b: StageButton) => () => engineRef.current?.release(b);
   const charge = hud?.charge ?? 0;
   const icon = 'h-5 w-5';
+  const heroId = yeti?.characterId ?? selectedCharacterId;
+  const weapon = getHeroWeapon(heroId);
+  const moveCost = mode === 'car_racing' ? 100 : 60;
   const fireButton: TouchButton = {
-    id: 'fire', label: mode === 'car_racing' ? 'Cannon' : 'Blaster', tone: 'sky', slot: 1, icon: <Crosshair className={icon} />,
+    id: 'attack', label: weapon.short, tone: 'sky', slot: 1, icon: weapon.kind === 'blade' ? <Sword className={icon} /> : <Crosshair className={icon} />,
     onPress: () => {
       fireHeld.current = true;
-      engineRef.current?.press('fire');
+      engineRef.current?.press('attack');
     },
     onRelease: () => { fireHeld.current = false; },
   };
   const stored: TouchButton[] = hud?.stored
-    ? [{ id: 'power', label: hud.stored === 'slow_mo' ? 'Slow-mo' : 'Mega', tone: 'amber', slot: 7, icon: <Zap className="h-4 w-4" />, onPress: press('powerup') }]
+    ? [{ id: 'power', label: hud.stored === 'slow_mo' ? 'Slow-mo' : 'Mega', tone: 'amber', slot: 4, icon: <Zap className="h-4 w-4" />, onPress: press('powerup') }]
     : [];
-  const buttons: TouchButton[] = mode === 'car_racing'
-    ? [
-        { id: 'jump', label: 'Hop', tone: 'emerald', slot: 0, icon: <ArrowBigUp className="h-6 w-6" />, onPress: press('jump'), onRelease: release('jump') },
-        fireButton,
-        { id: 'slash', label: 'Blade', tone: 'cyan', slot: 2, icon: <Sword className={icon} />, onPress: press('slash') },
-        { id: 'nitro', label: 'Nitro', tone: 'amber', slot: 3, icon: <Rocket className={icon} />, onPress: press('dash'), meter: charge / 25 },
-        { id: 'special', label: 'Storm', tone: 'rose', slot: 5, icon: <Tornado className="h-4 w-4" />, onPress: press('special'), meter: charge / 100 },
-        ...stored,
-      ]
-    : [
-        { id: 'jump', label: 'Jump', tone: 'emerald', slot: 0, icon: <ArrowBigUp className="h-6 w-6" />, onPress: press('jump'), onRelease: release('jump') },
-        { ...fireButton, slot: 3 },
-        { id: 'slash', label: 'Blade', tone: 'cyan', slot: 1, icon: <Sword className={icon} />, onPress: press('slash') },
-        { id: 'dash', label: 'Dash', tone: 'violet', slot: 2, icon: <Wind className={icon} />, onPress: press('dash') },
-        { id: 'special', label: 'Storm', tone: 'rose', slot: 5, icon: <Swords className="h-4 w-4" />, onPress: press('special'), meter: charge / 60 },
-        { id: 'barrage', label: 'Bullets', tone: 'amber', slot: 6, icon: <Crosshair className="h-4 w-4" />, onPress: press('barrage'), meter: charge / 50 },
-        ...stored,
-      ];
+  const buttons: TouchButton[] = [
+    { id: 'jump', label: mode === 'car_racing' ? 'Hop' : 'Jump', tone: 'emerald', slot: 0, icon: <ArrowBigUp className="h-6 w-6" />, onPress: press('jump'), onRelease: release('jump') },
+    fireButton,
+    mode === 'car_racing'
+      ? { id: 'nitro', label: 'Nitro', tone: 'amber', slot: 2, icon: <Rocket className={icon} />, onPress: press('dash'), meter: charge / 25 }
+      : { id: 'dash', label: 'Dash', tone: 'violet', slot: 2, icon: <Wind className={icon} />, onPress: press('dash') },
+    { id: 'special', label: weapon.moveShort, tone: 'rose', slot: 3, icon: <Zap className={icon} />, onPress: press('special'), meter: charge / moveCost },
+    ...stored,
+  ];
   const touchPad = (
     <TouchControls
       buttons={buttons}
@@ -546,6 +535,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
         {phase === 'BRIEFING' && level && (
           <ArcadeBriefingOverlay
             mode={mode}
+            heroId={heroId}
             stageName={level.theme?.name ?? getMapSpec(getMapIdForTheme(level.theme?.id)).name}
             level={level}
             isTouchUI={showTouchControls}
@@ -648,7 +638,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
       {!immersive && !isMobileDevice && (
         <div className="arcade-hud flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs text-slate-300">
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
-            {HINTS[mode].map(([k, what]) => <span key={k}><span className="arcade-kbd">{k}</span> {what}</span>)}
+            {getControls(mode, heroId).map(([k, what]) => <span key={k}><span className="arcade-kbd">{k}</span> {what}</span>)}
           </div>
           <button type="button" onClick={() => setTogglesOpen(true)} className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 font-bold text-slate-200 hover:border-sky-400 cursor-pointer">
             <Gauge className="h-3.5 w-3.5 text-sky-400" /> Controls

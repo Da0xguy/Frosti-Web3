@@ -1,3 +1,5 @@
+import { getHeroWeapon } from '../data/weapons';
+import { drawBlade, drawGun } from './weaponArt';
 import type { CharacterId, CustomCharacterColors, YetiColorId } from '../types';
 import { getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { resolveCharacterId, resolveCharacterPalette } from '../data/gameCatalog';
@@ -63,7 +65,8 @@ export interface StickmanDrawOptions {
   shielded?: boolean;
   raged?: boolean;
   finisherReady?: boolean;
-  weapon?: 'sword' | 'blaster' | 'pistols' | 'scanner';
+  /** 'hero' draws whatever that hero carries. */
+  weapon?: 'hero' | 'sword' | 'blaster' | 'pistols';
   imposterVisor?: boolean;
   bossAura?: boolean;
   hp: number;
@@ -530,41 +533,6 @@ function moodForPose(pose: StickmanPose): Mood {
   return 'chill';
 }
 
-/** Straight blade with a lit edge, held at the origin and pointing up. */
-export function drawBlade(ctx: CanvasRenderingContext2D, edge: string): void {
-  ctx.lineJoin = 'round';
-  ctx.fillStyle = '#3f2a1d';
-  ctx.fillRect(-2.2, -2, 4.4, 13);
-  ctx.fillStyle = '#fbbf24';
-  ctx.beginPath();
-  ctx.arc(0, 12, 2.8, 0, Math.PI * 2);
-  ctx.roundRect(-8.5, -5.5, 17, 4, 2);
-  ctx.fill();
-  const steel = ctx.createLinearGradient(-4, 0, 4, 0);
-  steel.addColorStop(0, '#94a3b8');
-  steel.addColorStop(0.48, '#f8fafc');
-  steel.addColorStop(0.52, '#cbd5e1');
-  steel.addColorStop(1, edge);
-  ctx.fillStyle = steel;
-  ctx.strokeStyle = '#0b1220';
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(-3.8, -5.5);
-  ctx.lineTo(-3.2, -48);
-  ctx.lineTo(1.6, -59);
-  ctx.lineTo(3.8, -47);
-  ctx.lineTo(3.8, -5.5);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.strokeStyle = 'rgba(15,23,42,0.35)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(-0.3, -9);
-  ctx.lineTo(0, -46);
-  ctx.stroke();
-}
-
 export function drawStickmanCharacter(
   ctx: CanvasRenderingContext2D,
   opts: StickmanDrawOptions
@@ -590,7 +558,7 @@ export function drawStickmanCharacter(
     shielded = false,
     raged = false,
     finisherReady = false,
-    weapon,
+    weapon: held,
     imposterVisor = false,
     bossAura = false,
     hp,
@@ -605,9 +573,11 @@ export function drawStickmanCharacter(
     hideNameplate = false,
     footing = 'planted',
   } = opts;
+  const own = held === 'hero' ? getHeroWeapon(characterId) : null;
+  const weapon = own ? (own.kind === 'blade' ? 'sword' : 'blaster') : held;
   const upperOnly =
     pose === 'jab' || pose === 'hurt' || pose === 'wave' || pose === 'shoot' || pose === 'slash1' || pose === 'slash2' || pose === 'slash3';
-  const gunInHand = weapon === 'pistols' || weapon === 'blaster' || weapon === 'scanner';
+  const gunInHand = weapon === 'pistols' || weapon === 'blaster';
   const legsRun = upperOnly && footing === 'running' && runPhase !== undefined;
   const legsAir = upperOnly && footing === 'airborne';
 
@@ -1156,41 +1126,13 @@ export function drawStickmanCharacter(
     const kick = firing ? recoilCurve(Math.min(1, actionProgress)) * 0.55 : 0;
     drawPistol(leftArm.c.x, leftArm.c.y, -0.05 - kick * 0.7, muzzleFlash);
     drawPistol(rightArm.c.x, rightArm.c.y, firing ? -kick : 0.08, muzzleFlash);
-  } else if (weapon === 'scanner') {
-    // Compact glowing Clue Analyzer / Cryo Stun Device
-    ctx.save();
-    ctx.translate(rightArm.c.x, rightArm.c.y);
-    ctx.rotate(-0.2);
-    ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = '#2dd4bf';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(-4, -8, 14, 11, 2.5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#5eead4';
-    ctx.fillRect(-1, -5.5, 8, 4.5);
-    ctx.restore();
   } else if (weapon === 'blaster') {
     const firing = pose === 'jab' || pose === 'shoot';
     const kick = firing ? recoilCurve(Math.min(1, actionProgress)) : 0;
     ctx.save();
     ctx.translate(rightArm.c.x - kick * 5, rightArm.c.y);
     ctx.rotate(firing ? -kick * 0.35 : 0.16);
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#0b1220';
-    ctx.lineWidth = 2;
-    ctx.fillStyle = '#334155';
-    ctx.beginPath();
-    ctx.roundRect(-9, -9, 34, 12, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(-4, 2, 6, 10);
-    ctx.fillStyle = '#94a3b8';
-    ctx.fillRect(25, -6.5, 8, 7);
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(-3, -6, 17, 4);
+    drawGun(ctx, own?.kind === 'gun' ? own.look : 'water', own?.color ?? accentColor);
     ctx.restore();
   } else if (weapon === 'sword') {
     const cutting = BLADE_POSES.includes(pose) || pose === 'heavy' || pose === 'finisher';
@@ -1201,8 +1143,16 @@ export function drawStickmanCharacter(
     ctx.save();
     ctx.translate(rightArm.c.x, rightArm.c.y);
     ctx.rotate(angle);
-    drawBlade(ctx, look ? accentColor : '#fb7185');
+    const bladeLook = own?.kind === 'blade' ? own.look : 'sword';
+    drawBlade(ctx, own?.color ?? (look ? accentColor : '#fb7185'), bladeLook);
     ctx.restore();
+    if (bladeLook === 'daggers') {
+      ctx.save();
+      ctx.translate(leftArm.c.x, leftArm.c.y);
+      ctx.rotate(cutting ? Math.PI - (lUpperArm + lForearm) + lag : 0.95);
+      drawBlade(ctx, own!.color, bladeLook);
+      ctx.restore();
+    }
   }
 
   // Strike arc effect

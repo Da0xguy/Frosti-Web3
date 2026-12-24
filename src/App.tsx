@@ -20,7 +20,7 @@ import type {
 } from './types';
 import { LandingHero } from './components/LandingHero';
 import { WALLET_ERROR_EVENT, explainWalletError } from './dapp-kit';
-import { WalletGate } from './components/WalletGate';
+import { WalletPrompt } from './components/WalletPrompt';
 import { useMobileViewportPrefs } from './components/MobilePlayGate';
 import {
   authenticateWithSuiWallet,
@@ -119,9 +119,9 @@ export default function App() {
   const progressDocRef = useRef(progressDoc);
   progressDocRef.current = progressDoc;
   const [profileLoading, setProfileLoading] = useState(false);
-  /** Wallet whose profile has finished loading; games stay locked until it matches. */
+  /** Wallet whose saved progress has been looked up. */
   const [readyWallet, setReadyWallet] = useState<string | null>(null);
-  /** What the player tried to start before connecting; no level means the next one. */
+  /** A game waiting for a returning wallet's progress; no level means the next one. */
   const [pendingPlay, setPendingPlay] = useState<{ mode: GameModeId; level: LevelId | null } | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
   // Fetch the rest in the background so opening a game is instant
@@ -131,8 +131,12 @@ export default function App() {
   }, []);
   const connectModalRef = useRef<ComponentRef<typeof ConnectModal>>(null);
   const walletAccount = walletConnection.account?.address;
-  const canPlay = Boolean(walletAccount) && readyWallet === walletAccount;
-  const walletNeeded = !walletAccount && walletConnection.status !== 'reconnecting';
+  /** Anyone can play. Only a returning wallet has progress to wait for. */
+  const progressReady = walletAccount ? readyWallet === walletAccount : walletConnection.status !== 'reconnecting';
+  const [promptDismissed, setPromptDismissed] = useState<string | null>(null);
+  // Guests play as Lofi; the rest of the crew joins with a wallet
+  const hasWallet = Boolean(walletAccount) || walletConnection.status === 'reconnecting';
+  const activeHero: CharacterId = hasWallet ? yeti?.characterId || selectedCharacterId : 'lofi_yeti';
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -215,8 +219,8 @@ export default function App() {
     [showToast, walletSignedIn, yeti?.name]
   );
 
-  const heroRef = useRef(selectedCharacterId);
-  heroRef.current = yeti?.characterId || selectedCharacterId;
+  const heroRef = useRef(activeHero);
+  heroRef.current = activeHero;
   const finishRun = useCallback((run: Omit<RunStats, 'hero'>) => {
     void submitRun(progressDocRef.current, { ...run, hero: toRosterCharacterId(heroRef.current) }).then(({ player, report }) => {
       progressDocRef.current = player;
@@ -251,15 +255,14 @@ export default function App() {
   }, [showToast]);
 
   const playLevel = useCallback((mode: GameModeId, level: LevelId | null) => {
-    if (canPlay) {
+    if (progressReady) {
       startLevel(mode, level ?? nextLevelFor(progressDocRef.current, mode));
       return;
     }
     setSelectedGameMode(mode);
     setPendingPlay({ mode, level });
     setActiveTab('arena');
-    if (!walletAccount) openWallets();
-  }, [canPlay, openWallets, startLevel, walletAccount]);
+  }, [progressReady, startLevel]);
 
   // The wallet window has done its job once an account is connected
   useEffect(() => {
@@ -267,23 +270,24 @@ export default function App() {
     if (walletAccount) void connectModalRef.current?.close();
   }, [walletAccount]);
 
-  // Pick up where the player was once the wallet is ready
+  // Start the waiting game once progress is in, or after a few seconds regardless
   useEffect(() => {
     if (!pendingPlay) return;
-    if (activeTab !== 'arena' || pendingPlay.mode !== selectedGameMode) setPendingPlay(null);
-    else if (canPlay) {
+    if (activeTab !== 'arena' || pendingPlay.mode !== selectedGameMode) {
       setPendingPlay(null);
-      startLevel(pendingPlay.mode, pendingPlay.level ?? nextLevelFor(progressDoc, pendingPlay.mode));
+      return;
     }
-  }, [activeTab, canPlay, pendingPlay, progressDoc, selectedGameMode, startLevel]);
-
-  // Disconnecting ends the run
-  useEffect(() => {
-    if (canPlay) return;
-    setIsGamePlaying(false);
-    setQuickStart(null);
-    setRunReport(null);
-  }, [canPlay]);
+    const start = () => {
+      setPendingPlay(null);
+      startLevel(pendingPlay.mode, pendingPlay.level ?? nextLevelFor(progressDocRef.current, pendingPlay.mode));
+    };
+    if (progressReady) {
+      start();
+      return;
+    }
+    const timer = setTimeout(start, 4000);
+    return () => clearTimeout(timer);
+  }, [activeTab, pendingPlay, progressReady, selectedGameMode, startLevel]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_MODE_KEY, selectedGameMode);
@@ -362,13 +366,15 @@ export default function App() {
     if (getSessionWallet() !== walletAddress.toLowerCase()) {
       clearWalletSession();
       setWalletSignedIn(false);
+      setSaveStatus('guest');
+      setProgressDoc(loadGuestProgress() || createDefaultPlayerProgress('guest'));
     }
     let cancelled = false;
     setProfileLoading(true);
-    let signedIn = false;
     const restoring = restoreSession(walletAddress).then((player) => {
-      if (cancelled || !player) return;
-      signedIn = true;
+      if (cancelled) return;
+      setReadyWallet(walletAddress);
+      if (!player) return;
       setProgressDoc(player);
       setWalletSignedIn(true);
       setSaveStatus('saved');
@@ -393,8 +399,6 @@ export default function App() {
         await restoring;
         if (cancelled) return;
         setProfileLoading(false);
-        // A first visit signs from the gate: wallet windows need a click to open
-        if (signedIn) setReadyWallet(walletAddress);
       });
     return () => {
       cancelled = true;
@@ -417,21 +421,6 @@ export default function App() {
 
   useEffect(() => {
     loadGlobalState();
-    const savedAddress = localStorage.getItem(STORAGE_ADDR_KEY);
-    // A connected wallet loads its own profile below
-    if (savedAddress) {
-      fetch(`/api/yeti/${encodeURIComponent(savedAddress)}`)
-        .then((r) => (r.ok ? r.json() : null))
-        .then((data) => {
-          if (data?.yeti && !bootstrappedWalletRef.current) {
-            setYeti(data.yeti);
-            if (data.yeti.colorway) setSelectedColorway(data.yeti.colorway);
-            if (data.yeti.characterId) setSelectedCharacterId(data.yeti.characterId);
-            if (data.yeti.customColors) setCustomColors(data.yeti.customColors);
-          }
-        })
-        .catch(() => {});
-    }
   }, [loadGlobalState]);
 
   useEffect(() => {
@@ -839,15 +828,23 @@ export default function App() {
         </header>
       )}
 
+      {walletAccount && progressReady && !walletSignedIn && promptDismissed !== walletAccount && !isGamePlaying && (
+        <WalletPrompt
+          busy={authBusy}
+          error={walletError}
+          onSign={() => void handleSignCloudSave()}
+          onDismiss={() => setPromptDismissed(walletAccount)}
+        />
+      )}
+
       {/* Full-Bleed Landing Page OR Contained App Views */}
       {activeTab === 'home' ? (
         <main className="flex-1">
           <LandingHero
             yeti={yeti}
-            selectedCharacterId={yeti?.characterId || selectedCharacterId}
+            selectedCharacterId={activeHero}
             selectedColorway={selectedColorway}
-            wellImpact={wellImpact}
-            walletNeeded={walletNeeded}
+            hasWallet={hasWallet}
             onPlayNow={() => playLevel(upNext.mode, null)}
             onAcceptChallenge={() => challenge && playLevel(challenge.mode, challenge.level)}
             upNext={upNext}
@@ -908,24 +905,17 @@ export default function App() {
                 </div>
               )}
 
-              {!canPlay ? (
-                <WalletGate
-                  stage={walletAccount ? (authBusy ? 'signing' : profileLoading ? 'loading' : 'sign') : walletConnection.status === 'disconnected' ? 'locked' : 'connecting'}
-                  mode={selectedGameMode}
-                  characterId={yeti?.characterId || selectedCharacterId}
-                  colorway={selectedColorway}
-                  error={walletError}
-                  onConnect={openWallets}
-                  onSign={() => void handleSignCloudSave()}
-                  onSkipSigning={() => setReadyWallet(walletAccount ?? null)}
-                />
+              {pendingPlay ? (
+                <div className="grid min-h-[50svh] flex-1 place-items-center" role="status" aria-label="Loading your progress">
+                  <Loader2 className="h-10 w-10 animate-spin text-sky-400" />
+                </div>
               ) : selectedGameMode === 'car_racing' || selectedGameMode === 'frostwell_quest' ? (
                 <Arcade2DStage
                   key={selectedGameMode}
                   mode={selectedGameMode}
                   yeti={yeti}
                   playerName={yeti?.name || 'Lofi Cub'}
-                  selectedCharacterId={yeti?.characterId || selectedCharacterId}
+                  selectedCharacterId={activeHero}
                   selectedColorway={selectedColorway}
                   customColors={yeti?.customColors || customColors}
                   autoLaunchMode={autoLaunchMode}
@@ -945,7 +935,7 @@ export default function App() {
                   playerName={yeti?.name || 'Lofi Cub'}
                   selectedGameMode={selectedGameMode}
                   onChangeGameMode={setSelectedGameMode}
-                  selectedCharacterId={yeti?.characterId || selectedCharacterId}
+                  selectedCharacterId={activeHero}
                   selectedColorway={selectedColorway}
                   customColors={yeti?.customColors || customColors}
                   onChangeColorway={handleChangeColorway}
@@ -968,7 +958,7 @@ export default function App() {
           {activeTab === 'yeti' && (
             <MyYetiView
               yeti={yeti}
-              selectedCharacterId={yeti?.characterId || selectedCharacterId}
+              selectedCharacterId={activeHero}
               onChangeCharacter={async (charId) => {
                 await handleChangeCharacter(charId);
                 void saveSelectedYetiCloud(charId).then((updated) => {
@@ -980,6 +970,7 @@ export default function App() {
               customColors={yeti?.customColors || customColors}
               onChangeCustomColors={handleChangeCustomColors}
               walletAddress={walletConnection.account?.address}
+              onConnectWallet={openWallets}
               walletInfo={walletInfo}
               onMintYeti={handleMintYeti}
               onEvolve={handleEvolve}

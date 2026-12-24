@@ -32,10 +32,9 @@ export const GAME_MODES: GameModeSpec[] = [
     dimension: '2D',
     name: 'Frostwell Quest',
     shortLabel: 'Frostwell',
-    subtitle: 'Sword and blaster adventure · 10 quests · 2 bosses',
+    subtitle: 'Side-scrolling adventure · 10 quests · 2 bosses',
     description:
-      'Help the villagers of Frostwell across ten side-scrolling quests. Light hearths, mend the bridge, bring Pip home and climb the watchtower, with a blade in one hand and a blaster in the other.',
-    controlsSummary: 'A / D Move · W Jump (x2) · U Blade Combo · J Blaster · Space Dash · O Blade Storm · I Bullet Storm · E Use',
+      'Help the villagers of Frostwell across ten side-scrolling quests. Light hearths, mend the bridge, bring Pip home and climb the watchtower, with your hero’s own weapon and move.',
     supportsTunnel: false,
   },
   {
@@ -45,8 +44,7 @@ export const GAME_MODES: GameModeSpec[] = [
     shortLabel: 'Snow Drifter',
     subtitle: '10 circuits · Ramps, flips and crevasses · 2 boss rivals',
     description:
-      'Race the crew in snow buggies over ten side-view circuits. Switch lanes, launch off ramps, flip for boost, and knock rivals aside with ice blades and a frost cannon.',
-    controlsSummary: 'A / D Steer · W / S Gas and Brake · K Hop and Flip · Space Nitro · J Cannon · U Blade · L Blade Storm',
+      'Race the crew in snow buggies over ten side-view circuits. Switch lanes, launch off ramps, flip for boost, and knock rivals aside with your hero’s weapon.',
     supportsTunnel: false,
   },
   {
@@ -57,7 +55,6 @@ export const GAME_MODES: GameModeSpec[] = [
     subtitle: 'Wave Combat · Cryo Drones · Tri-Blaster & Frost Nova',
     description:
       'Aim your 3D Frost Blaster across the vast open arena to shatter Cryo Drones, spinning Ice Bullseyes, and rival Yeti sharpshooters while grabbing combat power-ups.',
-    controlsSummary: 'WASD / Arrows Strafe · Mouse Aim · Click / J Rapid Fire · Space Frost Nova',
     supportsTunnel: false,
   },
   {
@@ -65,10 +62,9 @@ export const GAME_MODES: GameModeSpec[] = [
     dimension: '2D',
     name: 'Shadow Bean: Level Raid',
     shortLabel: 'Bean Raid',
-    subtitle: 'Killer Bean Action · Twin Pistols · Slow-Mo Dive · Exit Gate',
+    subtitle: 'Killer Bean Action · Hero Weapons · Slow-Mo Dive · Exit Gate',
     description:
-      'Blast and gun-fu your way across 3 fortified compound stages as Lofi Bean! Fire twin pistols, dive in slow-motion over enemy tracers, shatter explosive barrels, and reach the Extraction Gate.',
-    controlsSummary: 'A / D Move · W Jump (x2) · S Slide · J Twin Pistols · K Spin Kick · Space Slow-Mo Dive · L Super Shot',
+      'Blast and gun-fu your way across 3 fortified compound stages with your hero’s own weapon! Dive in slow-motion over enemy tracers, shatter explosive barrels, and reach the Extraction Gate.',
     supportsTunnel: false,
   },
   {
@@ -79,7 +75,6 @@ export const GAME_MODES: GameModeSpec[] = [
     subtitle: 'Side-View Mystery · Search Rooms · Find Clues · Unlock Doors',
     description:
       'Explore interconnected station rooms in a side-view 2D cutaway! Search Cafeteria, Medbay, Lab, Reactor & Electrical for hidden Clues to unlock sealed doors, dodge vent Imposters, and escape through the Airlock.',
-    controlsSummary: 'WASD / Arrows Move · E / J Inspect Clue or Stun · K Cryo Taser · Space Sprint · L Clue Radar',
     supportsTunnel: false,
   },
   {
@@ -90,7 +85,6 @@ export const GAME_MODES: GameModeSpec[] = [
     subtitle: 'Fast 2D Platform Runner · Slide · Double Jump · Blasts',
     description:
       'Sprint as 2D Stickman Lofi across crumbling frozen cliffs, slide under icicle volleys, shatter ice crates with snowballs, and rack up Glacial Drops & Combo multipliers.',
-    controlsSummary: 'W / Up / Space Jump (x2) · S / Down Slide · J Snowball Blast',
     supportsTunnel: false,
   },
 ];

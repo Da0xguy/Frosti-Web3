@@ -142,7 +142,6 @@ export interface GameModeSpec {
   shortLabel: string;
   subtitle: string;
   description: string;
-  controlsSummary: string;
   supportsTunnel: boolean;
 }
 

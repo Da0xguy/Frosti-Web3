@@ -19,7 +19,8 @@ import {
   Timer,
   X,
 } from 'lucide-react';
-import type { GameModeId, LevelConfig, PowerUp2DKind } from '../types';
+import type { CharacterId, GameModeId, LevelConfig, PowerUp2DKind } from '../types';
+import { getControls, getHeroWeapon } from '../data/weapons';
 
 const TUTORIAL_STORAGE_KEY = 'lofi_2d_tutorials_seen_v1';
 
@@ -63,9 +64,9 @@ export const POWERUP_META: Record<
   magnet: { label: 'Loot Magnet', colorClass: 'text-fuchsia-300 border-fuchsia-400/40 bg-fuchsia-500/10', Icon: Magnet },
   heal: { label: 'Medkit', colorClass: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/10', Icon: Heart },
   slow_mo: { label: 'Slow-Mo', colorClass: 'text-cyan-200 border-cyan-300/55 bg-cyan-500/15', Icon: Clock },
-  mega_shot: { label: 'Mega-Shot', colorClass: 'text-amber-200 border-rose-400/55 bg-rose-500/15', Icon: Crosshair },
-  frost_blade: { label: 'Frost Blade', colorClass: 'text-sky-200 border-sky-300/50 bg-sky-500/15', Icon: Sword },
-  triple_shot: { label: 'Triple Shot', colorClass: 'text-rose-200 border-rose-400/50 bg-rose-500/15', Icon: Target },
+  mega_shot: { label: 'Mega Blast', colorClass: 'text-amber-200 border-rose-400/55 bg-rose-500/15', Icon: Crosshair },
+  frost_blade: { label: 'Weapon Boost', colorClass: 'text-sky-200 border-sky-300/50 bg-sky-500/15', Icon: Sword },
+  triple_shot: { label: 'Weapon Boost', colorClass: 'text-rose-200 border-rose-400/50 bg-rose-500/15', Icon: Target },
 };
 
 function getModeLabel(mode: GameModeId): string {
@@ -82,6 +83,7 @@ interface ArcadeBriefingOverlayProps {
   level: LevelConfig;
   isTouchUI: boolean;
   moveControl: MoveControl;
+  heroId?: CharacterId;
   onControls: () => void;
   onStart: () => void;
   onBack: () => void;
@@ -93,10 +95,12 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
   level,
   isTouchUI,
   moveControl,
+  heroId,
   onControls,
   onStart,
   onBack,
 }) => {
+  const weapon = getHeroWeapon(heroId);
   const uniquePowerUps = Array.from(
     new Map(level.powerUps.map((p) => [p.kind, p])).values()
   );
@@ -220,21 +224,13 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
             ? mode === 'car_racing'
               ? `${moveControl === 'arrows' ? 'Press left or right to steer and down to brake.' : 'Push the stick left or right to steer and pull it down to brake.'} Tap Hop in the air to flip.`
               : mode === 'frostwell_quest'
-              ? `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. Tap Blade three times for a combo, and use the glowing buttons when charged.`
+              ? `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. ${weapon.kind === 'blade' ? `Tap ${weapon.short} three times for a combo` : `Hold ${weapon.short} to keep firing`}, and use ${weapon.moveShort} when it glows.`
               : mode === 'stickman_run'
-              ? 'Tap Jump to clear gaps, hold Slide to duck, and tap Fire to shoot.'
+              ? 'Tap Jump to clear gaps, hold Slide to duck, and use your weapon on crates.'
               : mode === 'stickman_brawl'
               ? `Use the ${moveControl === 'arrows' ? 'arrows' : 'stick'} to move and climb ladders. Tap Scan near clues and Radar to locate the next objective.`
-              : `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'} and tap Jump. Use Fire, Kick, Dive and Hero to clear the stage.`
-            : mode === 'car_racing'
-            ? 'A/D Steer · W/S Gas and brake · K Hop, again to flip · Space Nitro · J Cannon · U Blade · L Blade storm'
-            : mode === 'frostwell_quest'
-            ? 'A/D Move · W Jump · U Blade combo · J Blaster · Space Dash · O Blade storm · I Bullet storm · E Use'
-            : mode === 'stickman_run'
-            ? 'W Jump · S Slide · J Blast · K Heavy · U Blade · O Blade storm · I Bullet storm · L Hero special'
-            : mode === 'stickman_brawl'
-            ? 'A/D Move · W/S Jump or climb · E Clue · K Stun · U Blade · O Blade storm · I Bullet storm · R Radar'
-            : 'A/D Move · W Jump · J Pistols · K Kick · U Blade · O Blade storm · I Bullet storm · Space Slow-mo dive'}
+              : `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'} and tap Jump. Use ${weapon.short}, Dive and ${weapon.moveShort} to clear the stage.`
+            : getControls(mode, heroId).map(([k, what]) => `${k} ${what}`).join(' · ')}
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">

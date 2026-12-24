@@ -57,9 +57,9 @@ const PU_META: Record<PowerUp2DKind, { label: string; color: string; Icon: React
   magnet: { label: 'Magnet', color: 'text-purple-300 border-purple-400/40 bg-purple-500/15', Icon: Magnet },
   heal: { label: 'Heal', color: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/15', Icon: Heart },
   slow_mo: { label: 'Slow-Mo', color: 'text-cyan-200 border-cyan-400/40 bg-cyan-500/15', Icon: Timer },
-  mega_shot: { label: 'Mega-Shot', color: 'text-amber-200 border-amber-400/40 bg-amber-500/15', Icon: Zap },
-  frost_blade: { label: 'Frost Blade', color: 'text-sky-200 border-sky-400/40 bg-sky-500/15', Icon: Sword },
-  triple_shot: { label: 'Triple Shot', color: 'text-rose-200 border-rose-400/40 bg-rose-500/15', Icon: Target },
+  mega_shot: { label: 'Mega Blast', color: 'text-amber-200 border-amber-400/40 bg-amber-500/15', Icon: Zap },
+  frost_blade: { label: 'Weapon Boost', color: 'text-sky-200 border-sky-400/40 bg-sky-500/15', Icon: Sword },
+  triple_shot: { label: 'Weapon Boost', color: 'text-rose-200 border-rose-400/40 bg-rose-500/15', Icon: Target },
 };
 
 /** Trail stops, as a share of the map's width and height. */

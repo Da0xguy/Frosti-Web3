@@ -97,9 +97,9 @@ const BEAN_RAID_TITLES = [
 ];
 
 const BEAN_RAID_OVERRIDES: Partial<Record<number, Partial<BeanRaidLevelSpec>>> = {
-  1: { enemyCount: 3, enemyHp: 57, fireRateSec: 1.68, hazardCount: 2, newMechanic: 'Core Gun-Fu', practiceNote: 'Start lane is safe—practice moving, jumping, and twin pistols against lone guards.' },
+  1: { enemyCount: 3, enemyHp: 57, fireRateSec: 1.68, hazardCount: 2, newMechanic: 'Core Gun-Fu', practiceNote: 'Start lane is safe—practice moving, jumping, and your weapon against lone guards.' },
   2: { enemyCount: 4, enemyHp: 71, fireRateSec: 1.55, hazardCount: 3 },
-  3: { enemyCount: 5, enemyHp: 87, fireRateSec: 1.43, hazardCount: 4, newMechanic: 'Shield Bean', practiceNote: 'First Shield Bean patrols alone ahead—jump over or use Spin Kick / Special to break its front guard.' },
+  3: { enemyCount: 5, enemyHp: 87, fireRateSec: 1.43, hazardCount: 4, newMechanic: 'Shield Bean', practiceNote: 'First Shield Bean patrols alone ahead—jump over or use your weapon or hero move to break its front guard.' },
   4: { enemyCount: 6, enemyHp: 101, fireRateSec: 1.32, hazardCount: 5 },
   5: { enemyCount: 6, enemyHp: 116, fireRateSec: 1.22, hazardCount: 6, bossType: 'mini', newMechanic: 'Heavy Gunner & Mini-Boss', practiceNote: 'A single Heavy Gunner spawns before the plaza so you can learn its double-shot rhythm before Iron Enforcer.' },
   6: { enemyCount: 8, enemyHp: 135, fireRateSec: 1.14, hazardCount: 7 },
