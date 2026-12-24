@@ -186,6 +186,21 @@
       "timestamp": "2026-11-16T14:15:00Z"
     },
     {
+      "id": "run_fa9accd8",
+      "playerName": "Arctic Guest",
+      "yetiName": "Guest Hero",
+      "yetiStage": "Frost Cub",
+      "score": 1470,
+      "wellDrops": 4,
+      "frostGems": 0,
+      "survivalSeconds": 165,
+      "mode": "solo",
+      "gameMode": "car_racing",
+      "mapId": "glacier_well",
+      "txDigest": "0xd70402bde02e3212f92f48844a53da77f5f86fe1f64f106d5d3b0e0adadd5a76",
+      "timestamp": "2026-12-21T20:54:20.252Z"
+    },
+    {
       "id": "run_seed_2",
       "playerName": "WalrusNora",
       "yetiName": "Frostbite",
@@ -210,10 +225,40 @@
       "mode": "tunnel",
       "txDigest": "0x4d42ef2bb087999c4915e6084d442d27a920ac94adac8f3eb7e4ca83a14da4f7",
       "timestamp": "2026-11-16T12:10:00Z"
+    },
+    {
+      "id": "run_53d1a2ab",
+      "playerName": "Arctic Guest",
+      "yetiName": "Guest Hero",
+      "yetiStage": "Frost Cub",
+      "score": 740,
+      "wellDrops": 3,
+      "frostGems": 0,
+      "survivalSeconds": 44,
+      "mode": "solo",
+      "gameMode": "car_racing",
+      "mapId": "glacier_well",
+      "txDigest": "0x95be50f630871c80307707e97b94a4369a33331d39f09124dfc1a6e5ff9f4497",
+      "timestamp": "2026-12-21T20:40:57.417Z"
+    },
+    {
+      "id": "run_979fa017",
+      "playerName": "Arctic Guest",
+      "yetiName": "Guest Hero",
+      "yetiStage": "Frost Cub",
+      "score": 390,
+      "wellDrops": 3,
+      "frostGems": 0,
+      "survivalSeconds": 165,
+      "mode": "solo",
+      "gameMode": "car_racing",
+      "mapId": "glacier_well",
+      "txDigest": "0xdc64da11144e74f438893358d1ce7f09f9145a33181adf398b0ef0fdb682c4b1",
+      "timestamp": "2026-12-21T20:43:59.844Z"
     }
   ],
   "wellImpact": {
-    "totalDropsCollected": 2761,
+    "totalDropsCollected": 2771,
     "dropsPerWellMilestone": 1000,
     "wellsFunded": 2,
     "activeContributors": 149

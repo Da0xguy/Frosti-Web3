@@ -10,8 +10,7 @@ import { PROGRESSION_GAME_KEYS } from './levelConfigs';
 /**
  * Data-driven character roster for Yeti Flurry Rush.
  * Fan-made, original stylized designs inspired by the Sui ecosystem.
- * Adding a new character only requires appending a config object here and
- * registering its 3D builder in src/three/rosterModels.ts.
+ * Adding a new character only requires appending a config object here.
  */
 export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
   {
@@ -61,20 +60,20 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
     name: 'Walrus',
     species: 'Vault Pinniped',
     role: 'Tank',
-    theme: 'Deep-ocean blue, teal armor & storage-vault motifs',
+    theme: 'Mint hide, crew tee, black beanie & shades',
     description:
-      'Armored heavyweight guardian with curved ivory tusks and deep-ocean vault plates. Built to soak brutal hits and control crowds.',
+      'Unbothered heavyweight with long ivory tusks, dark shades and a beanie he never takes off. Built to soak brutal hits and control crowds.',
     model: {
       archetype: 'walrus',
       spriteStyle: 'vault_walrus',
       lazyKey: 'walrus',
     },
     colors: {
-      primaryHex: '#0f4c64',
+      primaryHex: '#83d9c9',
       secondaryHex: '#14b8a6',
       accentHex: '#2dd4bf',
       emissiveHex: '#5eead4',
-      skinHex: '#296b82',
+      skinHex: '#b5ede2',
       rimHex: '#99f6e4',
     },
     stats: { speed: 46, health: 96, power: 78, defense: 95 },
@@ -90,8 +89,8 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
     },
     unlockCondition: {
       type: 'progress',
-      label: 'Clear Frostwell Quest Ch. 4 or 350 coins',
-      game: 'frostwell3d',
+      label: 'Clear Shadow Bean Level 4 or 350 coins',
+      game: 'beanRaid2d',
       level: 4,
       coinCost: 350,
     },
@@ -111,7 +110,7 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
     name: 'Ika',
     species: 'Neon Squid',
     role: 'Agile',
-    theme: 'Ultraviolet purple, obsidian ink & neon cyan',
+    theme: 'Crimson mantle, white crest & rose glow',
     description:
       'Blazingly fast cephalopod infiltrator with animated tentacles. Fragile hull, lethal burst mobility, and deceptive clone tricks.',
     model: {
@@ -120,16 +119,16 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
       lazyKey: 'ika',
     },
     colors: {
-      primaryHex: '#6d28d9',
-      secondaryHex: '#c084fc',
-      accentHex: '#e879f9',
-      emissiveHex: '#f0abfc',
-      skinHex: '#8b5cf6',
-      rimHex: '#22d3ee',
+      primaryHex: '#ee2f5b',
+      secondaryHex: '#fb7185',
+      accentHex: '#ff7aa2',
+      emissiveHex: '#fda4c0',
+      skinHex: '#f8567c',
+      rimHex: '#ffe4ec',
     },
     stats: { speed: 96, health: 48, power: 76, defense: 44 },
     abilities: {
-      primary: { name: 'Ink Dart', description: 'Rapid violet dart fired with razor-low recoil.' },
+      primary: { name: 'Ink Dart', description: 'Rapid rose dart fired with razor-low recoil.' },
       secondary: { name: 'Tentacle Whip', description: 'Fast sweeping lash with wide arc reach.' },
       special: {
         name: 'Split Signature',
@@ -140,9 +139,9 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
     },
     unlockCondition: {
       type: 'progress',
-      label: 'Clear Buggy 3D Level 5 or 350 coins',
-      game: 'buggy3d',
-      level: 5,
+      label: 'Clear Frost Station Level 3 or 350 coins',
+      game: 'roomEscape2d',
+      level: 3,
       coinCost: 350,
     },
     nftRequired: {
@@ -170,7 +169,7 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
       lazyKey: 'sui_droplet',
     },
     colors: {
-      primaryHex: '#0ea5e9',
+      primaryHex: '#4da2ff',
       secondaryHex: '#bae6fd',
       accentHex: '#38bdf8',
       emissiveHex: '#7dd3fc',
@@ -224,7 +223,7 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
       secondaryHex: '#0d9488',
       accentHex: '#f59e0b',
       emissiveHex: '#fde68a',
-      skinHex: '#5eead4',
+      skinHex: '#2fb8a8',
       rimHex: '#fef3c7',
     },
     stats: { speed: 58, health: 86, power: 62, defense: 96 },
@@ -240,7 +239,7 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
     },
     unlockCondition: {
       type: 'progress',
-      label: 'Clear Room Escape 2D Level 5 or 400 coins',
+      label: 'Clear Frost Station Level 5 or 400 coins',
       game: 'roomEscape2d',
       level: 5,
       coinCost: 400,
@@ -270,7 +269,7 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
       lazyKey: 'cetus',
     },
     colors: {
-      primaryHex: '#1e3a8a',
+      primaryHex: '#2d5bc4',
       secondaryHex: '#06b6d4',
       accentHex: '#10b981',
       emissiveHex: '#34d399',
@@ -290,7 +289,7 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
     },
     unlockCondition: {
       type: 'progress',
-      label: 'Clear Bean Raid 2D Level 5 or 500 coins',
+      label: 'Clear Shadow Bean Level 5 or 500 coins',
       game: 'beanRaid2d',
       level: 5,
       coinCost: 500,
@@ -340,7 +339,7 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
     },
     unlockCondition: {
       type: 'progress',
-      label: 'Clear Glacier Run 2D Level 5 or 300 coins',
+      label: 'Clear Glacier Run Level 5 or 300 coins',
       game: 'glacierRun2d',
       level: 5,
       coinCost: 300,
@@ -371,8 +370,8 @@ export const CHARACTER_ROSTER: RosterCharacterConfig[] = [
       lazyKey: 'node_x',
     },
     colors: {
-      primaryHex: '#334155',
-      secondaryHex: '#cbd5e1',
+      primaryHex: '#475569',
+      secondaryHex: '#b8c2dc',
       accentHex: '#22d3ee',
       emissiveHex: '#38bdf8',
       skinHex: '#0f172a',

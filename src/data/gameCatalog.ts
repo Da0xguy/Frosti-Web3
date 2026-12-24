@@ -29,25 +29,25 @@ export const RACE_BOUNDS = {
 export const GAME_MODES: GameModeSpec[] = [
   {
     id: 'frostwell_quest',
-    dimension: '3D',
+    dimension: '2D',
     name: 'Frostwell Quest',
-    shortLabel: 'Frostwell 3D',
-    subtitle: 'Isometric Snowy Village · 8 Quests · Puzzles · Boss & Beacon',
+    shortLabel: 'Frostwell',
+    subtitle: 'Sword and blaster adventure · 10 quests · 2 bosses',
     description:
-      'Explore Frostwell Village, Whispering Pines, Mirror Lake, Crystal Hollow, Howling Pass, and the Ruined Watchtower. Talk to villagers, craft gear, solve ice puzzles, defeat the Frost Guardian, and light the beacon.',
-    controlsSummary: 'WASD / Tap-to-Move · E Interact · Space Hero Ability · J Attack · T Torch · Q Quest Log · I Inventory',
+      'Help the villagers of Frostwell across ten side-scrolling quests. Light hearths, mend the bridge, bring Pip home and climb the watchtower, with a blade in one hand and a blaster in the other.',
+    controlsSummary: 'A / D Move · W Jump (x2) · U Blade Combo · J Blaster · Space Dash · O Blade Storm · I Bullet Storm · E Use',
     supportsTunnel: false,
   },
   {
     id: 'car_racing',
-    dimension: '3D',
+    dimension: '2D',
     name: 'Snow Drifter Racing',
-    shortLabel: 'Buggy 3D',
-    subtitle: '3-Lap Beach Buggy Circuit · 4 Checkpoints · Track Power-Ups',
+    shortLabel: 'Snow Drifter',
+    subtitle: '10 circuits · Ramps, flips and crevasses · 2 boss rivals',
     description:
-      'Tear down sweeping Beach-Buggy style coastal sweepers, canyon hairpins, and alpine straightaways. Hit Checkpoints 1–4, boost pads, and track power-up orbs over 3 laps.',
-    controlsSummary: 'W / Up Throttle · A / D Steer · S / Down Brake · Space Nitro Boost',
-    supportsTunnel: true,
+      'Race the crew in snow buggies over ten side-view circuits. Switch lanes, launch off ramps, flip for boost, and knock rivals aside with ice blades and a frost cannon.',
+    controlsSummary: 'A / D Brake and Gas · W / S Lanes · K Hop and Flip · Space Nitro · J Cannon · U Blade · L Blade Storm',
+    supportsTunnel: false,
   },
   {
     id: 'shooting',
@@ -64,7 +64,7 @@ export const GAME_MODES: GameModeSpec[] = [
     id: 'stickman_wrestling',
     dimension: '2D',
     name: 'Shadow Bean: Level Raid',
-    shortLabel: 'Bean Raid 2D',
+    shortLabel: 'Bean Raid',
     subtitle: 'Killer Bean Action · Twin Pistols · Slow-Mo Dive · Exit Gate',
     description:
       'Blast and gun-fu your way across 3 fortified compound stages as Lofi Bean! Fire twin pistols, dive in slow-motion over enemy tracers, shatter explosive barrels, and reach the Extraction Gate.',
@@ -75,7 +75,7 @@ export const GAME_MODES: GameModeSpec[] = [
     id: 'stickman_brawl',
     dimension: '2D',
     name: 'Frost Station Escape',
-    shortLabel: 'Room Escape 2D',
+    shortLabel: 'Room Escape',
     subtitle: 'Side-View Mystery · Search Rooms · Find Clues · Unlock Doors',
     description:
       'Explore interconnected station rooms in a side-view 2D cutaway! Search Cafeteria, Medbay, Lab, Reactor & Electrical for hidden Clues to unlock sealed doors, dodge vent Imposters, and escape through the Airlock.',
@@ -86,7 +86,7 @@ export const GAME_MODES: GameModeSpec[] = [
     id: 'stickman_run',
     dimension: '2D',
     name: 'Stickman Glacier Run',
-    shortLabel: 'Glacier Run 2D',
+    shortLabel: 'Glacier Run',
     subtitle: 'Fast 2D Platform Runner · Slide · Double Jump · Blasts',
     description:
       'Sprint as 2D Stickman Lofi across crumbling frozen cliffs, slide under icicle volleys, shatter ice crates with snowballs, and rack up Glacial Drops & Combo multipliers.',
@@ -94,6 +94,9 @@ export const GAME_MODES: GameModeSpec[] = [
     supportsTunnel: false,
   },
 ];
+
+/** Modes with a playable build in the app; the 3D entries remain for old runs and saves. */
+export const PLAYABLE_GAME_MODES = GAME_MODES.filter((g) => g.dimension === '2D');
 
 export function getGameModeSpec(id?: GameModeId): GameModeSpec {
   return GAME_MODES.find((g) => g.id === id) || GAME_MODES[0];
@@ -119,7 +122,7 @@ export const PLAYABLE_CHARACTERS: PlayableCharacterSpec[] = [
     title: 'Tank · Tusk Slam',
     species: 'Vault Pinniped',
     description:
-      'Deep-ocean blue/teal armored tank with curved ivory tusks, high health/defense, and Tusk Slam shockwave.',
+      'Mint heavyweight in a crew tee, beanie and shades, with long ivory tusks and a Tusk Slam shockwave.',
     defaultHat: 'hat_none',
     defaultScarf: 'scarf_none',
     defaultOutfit: 'outfit_none',
@@ -132,7 +135,7 @@ export const PLAYABLE_CHARACTERS: PlayableCharacterSpec[] = [
     title: 'Agile · Split Signature',
     species: 'Neon Squid',
     description:
-      'Fast ultraviolet squid infiltrator with animated tentacles. Spawns 2 decoy clones with Split Signature.',
+      'Fast crimson squid infiltrator with animated tentacles. Spawns 2 decoy clones with Split Signature.',
     defaultHat: 'hat_none',
     defaultScarf: 'scarf_none',
     defaultOutfit: 'outfit_none',
@@ -531,6 +534,14 @@ export function resolveCharacterPalette(
     accentHex: customColors.accentHex || base.accentHex,
     outfitHex: customColors.outfitHex,
   };
+}
+
+/** World region a level belongs to, judged by its theme. */
+export function getMapIdForTheme(themeId?: string): MapId {
+  if (themeId === 'volcanic_vents' || themeId === 'monarch_citadel') return 'volcanic_springs';
+  if (themeId === 'aurora_ridge' || themeId === 'storm_canyon' || themeId === 'dawn_village') return 'aurora_summit';
+  if (themeId === 'orbital_space' || themeId === 'neon_arcade') return 'orbital_rift';
+  return 'glacier_well';
 }
 
 export function getMapSpec(id?: MapId): ArenaMapSpec {
@@ -1400,7 +1411,7 @@ export const CAREER_QUESTS: CareerQuest[] = [
   {
     id: 'quest_well_guardian',
     title: 'Glacial Drop Collector',
-    description: 'Gather 25 Glacial Drops across any 3D or 2D Lofi Arcade runs.',
+    description: 'Gather 25 Glacial Drops across any Lofi Arcade runs.',
     metric: 'wellDrops',
     target: 25,
     rewardGems: 25,

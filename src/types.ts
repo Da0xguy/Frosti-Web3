@@ -1,3 +1,4 @@
+import type { JourneyState } from './data/journey';
 export type NavTab = 'home' | 'arena' | 'yeti' | 'leaderboard' | 'docs';
 
 export type YetiStage = 'Frost Cub' | 'Glacier Runner' | 'Blizzard Guardian' | 'Apex Lofi';
@@ -463,11 +464,11 @@ export type LevelId =
 export type LevelKind = 'regular' | 'boss' | 'bonus' | 'endless' | 'daily';
 
 export type StrategicPowerUpKind = 'shield' | 'rage' | 'magnet' | 'heal';
-export type PowerUp2DKind = StrategicPowerUpKind | 'slow_mo' | 'mega_shot';
+export type PowerUp2DKind = StrategicPowerUpKind | 'slow_mo' | 'mega_shot' | 'frost_blade' | 'triple_shot';
 
 export interface PowerUpPlacement {
   id: string;
-  kind: StrategicPowerUpKind;
+  kind: PowerUp2DKind;
   /** Normalized arena/track coordinate 0..1 (mapped cleanly to each game's world bounds). */
   nx: number;
   ny: number;
@@ -609,6 +610,8 @@ export interface LevelConfig {
   practiceSection?: boolean;
   clueSteps?: number;
   healthPickups?: number;
+  /** Row of the 2D difficulty tables this level plays at (1..10) */
+  specLevel?: number;
   /** Star rating targets */
   parTimeSec: number;
   targetCollectibles: number;
@@ -694,6 +697,7 @@ export interface PlayerProgressDoc {
     score: number;
   };
   frostwellQuest?: FrostwellSaveState;
+  journey?: JourneyState;
 }
 
 export interface LevelCompletionMetrics {
@@ -728,3 +732,33 @@ export interface LevelLeaderboardEntry {
   dailyDate?: string;
 }
 
+
+/** PlayerProfile object as stored by the Move contract. */
+export interface OnChainProfile {
+  objectId: string;
+  walletAddress: string;
+  displayName: string;
+  characterId: string;
+  yetiName: string;
+  colorway: string;
+  customColorsJson: string;
+  equipped: Record<CosmeticSlot, string>;
+  level: number;
+  xp: number;
+  frostGems: number;
+  wellDropsContributed: number;
+  highScore: number;
+  runsCompleted: number;
+  walrusBlobId: string;
+  walrusUrl: string;
+  updatedAtMs: number;
+}
+
+export interface WalletChainInfo {
+  address: string;
+  /** False until a deployed package ID is set. */
+  configured: boolean;
+  online: boolean;
+  balanceMist: string | null;
+  profile: OnChainProfile | null;
+}

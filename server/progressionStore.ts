@@ -23,6 +23,7 @@ import {
   isLevelUnlocked,
   validateLevelCompletionBounds,
 } from '../src/data/levelConfigs';
+import { applyRunToJourney, readJourney } from '../src/data/journey';
 import {
   CHARACTER_ROSTER,
   ROSTER_IDS,
@@ -57,6 +58,7 @@ interface NonceEntry {
 }
 
 const nonceStore = new Map<string, NonceEntry>();
+const lastRunAt = new Map<string, number>();
 
 function seedInitialLeaderboards(): LevelLeaderboardEntry[] {
   const today = getTodayUtcDateString();
@@ -195,6 +197,7 @@ function normalizePlayerDoc(wallet: string, raw?: Partial<PlayerProgressDoc>): P
       lastDate: typeof raw.dailyChallenge?.lastDate === 'string' ? raw.dailyChallenge.lastDate : '',
       score: Math.max(0, Math.floor(Number(raw.dailyChallenge?.score) || 0)),
     },
+    journey: readJourney(raw.journey),
   };
 }
 
@@ -632,6 +635,49 @@ export function registerProgressionRoutes(app: express.Express): void {
     });
   });
 
+  // 4b. POST /progress/run — missions, streak, mastery and records for any finished run
+  app.post('/progress/run', requireWalletAuth, (req: AuthedRequest, res) => {
+    const addr = req.walletAddress!;
+    const body = (req.body || {}) as Record<string, unknown>;
+    const game = String(body.game) as ProgressionGameKey;
+    const level = String(body.level) as LevelId;
+    if (!PROGRESSION_GAME_KEYS.includes(game) || !VALID_LEVEL_IDS.has(level)) {
+      return res.status(400).json({ error: 'Invalid game or level.' });
+    }
+    const player = getOrCreatePlayer(addr);
+    const num = (key: string, max: number) => Math.max(0, Math.min(max, Math.round(Number(body[key]) || 0)));
+    const config = getLevelConfig(game, level);
+    // Runs cannot be reported faster than they can be played
+    const timeSec = num('timeSec', 3600);
+    const now = Date.now();
+    const sinceLast = (now - (lastRunAt.get(addr) ?? 0)) / 1000;
+    if (timeSec > sinceLast + 5) return res.status(429).json({ error: 'That run was reported too soon.' });
+    lastRunAt.set(addr, now);
+
+    const won = body.won === true;
+    const { player: next, report } = applyRunToJourney(
+      player,
+      {
+        game,
+        level,
+        hero: toRosterCharacterId(String(body.hero)),
+        won,
+        stars: won ? num('stars', 3) : 0,
+        score: num('score', config.maxPlausibleScore),
+        coins: num('coins', 400),
+        knockouts: num('knockouts', 60),
+        smashed: num('smashed', 80),
+        timeSec,
+        hpPct: num('hpPct', 100),
+      },
+      getTodayUtcDateString()
+    );
+    next.lastLogin = new Date().toISOString();
+    playersDb.players[addr] = next;
+    savePlayersDb(playersDb);
+    return res.json({ player: next, report });
+  });
+
   // 5. POST /progress/sync-guest — merge guest localStorage progress into cloud doc on login
   app.post('/progress/sync-guest', requireWalletAuth, (req: AuthedRequest, res) => {
     const addr = req.walletAddress!;
@@ -653,6 +699,7 @@ export function registerProgressionRoutes(app: express.Express): void {
         if (!rec || typeof rec !== 'object') continue;
         const safeScore = Math.max(0, Math.round(Number(rec.bestScore) || 0));
         const safeTime = Math.max(1, Number(rec.bestTime) || 1);
+        const coinTarget = getLevelConfig(gameKey, lid as LevelId).targetCollectibles;
         const resMerge = applySingleCompletion(
           player,
           gameKey,
@@ -660,15 +707,24 @@ export function registerProgressionRoutes(app: express.Express): void {
           {
             score: safeScore,
             timeSec: safeTime,
-            hpPct: rec.stars >= 3 ? 90 : rec.stars === 2 ? 60 : 30,
-            collectiblesFound: rec.stars >= 3 ? 20 : 10,
-            collectiblesTotal: 20,
+            // Rebuilt so the merged record keeps the stars it already had
+            hpPct: rec.stars >= 2 ? 100 : 0,
+            collectiblesFound: Math.ceil(coinTarget * (rec.stars >= 3 ? 1 : rec.stars === 2 ? 0.6 : 0)),
+            collectiblesTotal: coinTarget,
           },
           { skipLeaderboard: false }
         );
         if (resMerge.ok) mergedCount += 1;
       }
     }
+
+    // Streaks and mastery built before signing in come along; coins do not
+    const mine = readJourney(player.journey);
+    const theirs = readJourney(guest.journey);
+    if (theirs.streak.last > mine.streak.last) mine.streak = theirs.streak;
+    if (theirs.day.date > mine.day.date) mine.day = theirs.day;
+    for (const id of ROSTER_IDS) mine.heroes[id] = Math.max(mine.heroes[id] ?? 0, Math.min(3200, theirs.heroes[id] ?? 0));
+    player.journey = mine;
 
     if (typeof guest.selectedYeti === 'string' && guest.selectedYeti) {
       player.selectedYeti = guest.selectedYeti.slice(0, 32);

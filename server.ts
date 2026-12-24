@@ -1,3 +1,4 @@
+import './server/env';
 import express from 'express';
 import http from 'http';
 import fs from 'fs';
@@ -43,6 +44,7 @@ import {
   resolveArenaObstacleCollision,
 } from './src/data/gameCatalog';
 import { registerProgressionRoutes } from './server/progressionStore';
+import { heroFromChain, readOnChainProfile, readWallet, toWalletAddress } from './server/chainProfile';
 
 const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -1176,6 +1178,37 @@ async function startServer() {
     res.json({ yeti: normalizeYeti(yeti) });
   });
 
+  // Everything a connected wallet needs: balance, on-chain profile and playable hero
+  app.get('/api/profile/:address', async (req, res) => {
+    const address = toWalletAddress(req.params.address);
+    if (!address) return res.status(400).json({ error: 'Not a valid Sui address' });
+    try {
+      const wallet = await readWallet(address);
+      let yeti = state.yetis[address] ? normalizeYeti(state.yetis[address]) : null;
+      let source: 'server' | 'chain' | null = yeti ? 'server' : null;
+      if (wallet.profile) {
+        if (!yeti) {
+          yeti = normalizeYeti(heroFromChain(wallet.profile));
+          source = 'chain';
+        }
+        yeti.blockchain = {
+          ...yeti.blockchain!,
+          profileObjectId: wallet.profile.objectId,
+          walrusBlobId: wallet.profile.walrusBlobId || yeti.blockchain?.walrusBlobId,
+          walrusUrl: wallet.profile.walrusUrl || yeti.blockchain?.walrusUrl,
+          lastSyncedAt: new Date(wallet.profile.updatedAtMs).toISOString(),
+          onChainVerified: true,
+        };
+        state.yetis[address] = yeti;
+        saveState(state);
+      }
+      res.json({ wallet, yeti, source });
+    } catch (error) {
+      console.error('Profile lookup failed.', error);
+      res.status(500).json({ error: 'Could not load this profile. Try again.' });
+    }
+  });
+
   app.post('/api/yeti/mint', (req, res) => {
     const { ownerAddress, yetiName, authMethod, colorway, characterId, customColors, outfit } =
       (req.body || {}) as {
@@ -1241,9 +1274,8 @@ async function startServer() {
       network: 'sui:testnet',
       stateRootHash: computeServerStateRoot(yeti),
       lastTxDigest: digest,
-      profileObjectId: objectId,
       lastSyncedAt: new Date().toISOString(),
-      onChainVerified: true,
+      onChainVerified: false,
     };
 
     state.yetis[address] = yeti;
@@ -1253,7 +1285,7 @@ async function startServer() {
     res.json({ yeti, receipt });
   });
 
-  app.post('/api/yeti/evolve', (req, res) => {
+  app.post('/api/yeti/evolve', async (req, res) => {
     const {
       ownerAddress,
       action,
@@ -1282,7 +1314,7 @@ async function startServer() {
       colorway?: YetiColorId;
       characterId?: CharacterId;
       customColors?: CustomCharacterColors | null;
-      blockchain?: Partial<BlockchainSyncState>;
+      blockchain?: Partial<BlockchainSyncState> & { txDigest?: string };
       questId?: string;
     };
 
@@ -1347,16 +1379,24 @@ async function startServer() {
         : 'player_profile::reset_custom_palette';
     } else if (action === 'sync_blockchain' && blockchain) {
       const rootHash = blockchain.stateRootHash || computeServerStateRoot(yeti);
+      // Trust the contract, not the browser, about what is on chain
+      const wallet = toWalletAddress(ownerAddress);
+      let anchored: Awaited<ReturnType<typeof readOnChainProfile>> = null;
+      for (let attempt = 0; wallet && attempt < (blockchain.txDigest ? 5 : 1); attempt++) {
+        if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 800));
+        anchored = await readOnChainProfile(wallet).catch(() => null);
+        if (anchored && (!blockchain.walrusBlobId || anchored.walrusBlobId === blockchain.walrusBlobId)) break;
+      }
       yeti.blockchain = {
         network: 'sui:testnet',
         walrusBlobId: blockchain.walrusBlobId || yeti.blockchain?.walrusBlobId,
         walrusUrl: blockchain.walrusUrl || yeti.blockchain?.walrusUrl,
-        lastTxDigest: blockchain.lastTxDigest || yeti.blockchain?.lastTxDigest,
-        profileObjectId: blockchain.profileObjectId || yeti.blockchain?.profileObjectId || yeti.objectId,
+        lastTxDigest: blockchain.txDigest || blockchain.lastTxDigest || yeti.blockchain?.lastTxDigest,
+        profileObjectId: anchored?.objectId,
         walletSignature: blockchain.walletSignature || yeti.blockchain?.walletSignature,
         stateRootHash: rootHash,
         lastSyncedAt: blockchain.lastSyncedAt || new Date().toISOString(),
-        onChainVerified: Boolean(blockchain.onChainVerified ?? true),
+        onChainVerified: Boolean(anchored),
       };
       yeti.version += 1;
       ptbAction = blockchain.walrusBlobId

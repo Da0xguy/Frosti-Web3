@@ -1,9 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowBigUp,
   ArrowDown,
-  ArrowLeft,
-  ArrowRight,
-  ArrowUp,
   Crosshair,
   Droplets,
   Flame,
@@ -22,9 +20,12 @@ import {
   RotateCcw,
   Shield,
   SlidersHorizontal,
+  Sword,
+  Swords,
   Timer,
   Volume2,
   VolumeX,
+  Wind,
   X,
   Zap,
 } from 'lucide-react';
@@ -44,14 +45,18 @@ import type {
   YetiObject,
 } from '../types';
 import {
-  ARENA_MAPS,
-  GAME_MODES,
+  PLAYABLE_GAME_MODES,
   getGameModeSpec,
-  getMapModeDetails,
+  getMapIdForTheme,
   getMapSpec,
   YETI_COLORWAYS,
 } from '../data/gameCatalog';
 import { soundEngine } from '../lib/sound';
+import { StrikeFx } from '../lib/strikeFx';
+import { RecordWatch } from './RunRewards';
+import { getBestScore, masteryCharge } from '../data/journey';
+import { useJourney } from '../lib/journeyContext';
+import { TouchControls, type TouchButton } from './TouchControls';
 import {
   ARCHETYPE_PROFILES,
   NPC_CONFIG,
@@ -63,20 +68,18 @@ import {
 } from '../lib/npcManager';
 import { NpcDebugOverlay } from './NpcDebugOverlay';
 import {
-  drawArcticOutpostParallax,
   drawExtractionBunker,
   drawPowerUpIcon,
   drawRaidObstacle2D,
-  drawRaidParallaxBuildings,
   drawRaidPlatformSupports,
   drawRunnerHazard2D,
-  drawRunnerPlatformFoundations,
   drawStationHazard2D,
   drawStationRoomArchitecture,
   drawStickmanCharacter,
   type StickmanPose,
 } from '../lib/stickmanRenderer';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
+import { GameScene } from './GameScene';
 import { LevelSelectOverlay } from './LevelSelectOverlay';
 import { LevelCompleteOverlay } from './LevelCompleteOverlay';
 import { SaveStatusBadge } from './SaveStatusBadge';
@@ -84,6 +87,7 @@ import {
   computeLevelStars,
   getLevelConfig,
   getNextRegularLevelId,
+  getTodayUtcDateString,
   isLevelUnlocked,
   toProgressionGameKey,
 } from '../data/levelConfigs';
@@ -101,17 +105,89 @@ import {
   toRosterCharacterId,
 } from '../data/characterRoster';
 import { GAME_FEEL } from '../three/gameFeel';
+import {
+  PLATFORMER,
+  accelerateX,
+  accelerateY,
+  ease,
+  getLevelPhysics,
+  isLaserLive,
+  windGust,
+  type LevelPhysics,
+} from '../lib/platformerPhysics';
+import {
+  RAID_FLOOR_Y,
+  RunCourse,
+  buildRaidMap,
+  buildStationMap,
+  ladderCrosses,
+  type RunHazardKind,
+  type StationLadderSpec,
+  type StationMap,
+} from '../lib/stageMaps';
+import {
+  drawGust,
+  drawLampPost,
+  drawNightVeil,
+  drawRaidGround,
+  drawRunnerLedges,
+  drawStageBackdrop,
+  withAlpha,
+} from '../lib/stageBackdrops';
+import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
+import {
+  getBeanRaidLevelSpec,
+  getGlacierRunLevelSpec,
+  getRoomEscapeLevelSpec,
+} from '../data/difficultyCurves2D';
 import { BEAN_RAID_2D_CONFIG } from '../data/beanRaid2dConfig';
 import { ROOM_ESCAPE_2D_CONFIG } from '../data/roomEscape2dConfig';
 import { GLACIER_RUN_2D_CONFIG } from '../data/glacierRun2dConfig';
+
+/** Sword combo, both weapon specials and the timed weapon upgrades. */
+const freshArms = () => ({
+  step: 0,
+  chainUntil: 0,
+  live: false,
+  swung: false,
+  queued: false,
+  hits: new Set<object>(),
+  stormLeft: 0,
+  stormTick: 0,
+  shotsLeft: 0,
+  shotTick: 0,
+  frostUntil: 0,
+  tripleUntil: 0,
+});
+const WEAPON_SPECIAL_COST = 50;
+
+/** Shots read as streaks of light rather than dots. */
+function drawTracer(ctx: CanvasRenderingContext2D, pr: { x: number; y: number; vx: number; vy: number; radius: number; color: string; owner: string }): void {
+  const v = Math.hypot(pr.vx, pr.vy) || 1;
+  const len = pr.owner === 'player' ? 26 + pr.radius * 3 : 14 + pr.radius * 2;
+  const tx = pr.x - (pr.vx / v) * len;
+  const ty = pr.y - (pr.vy / v) * len;
+  const g = ctx.createLinearGradient(tx, ty, pr.x, pr.y);
+  g.addColorStop(0, withAlpha(pr.color, 0));
+  g.addColorStop(1, pr.color);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = g;
+  ctx.lineWidth = pr.radius * 1.35;
+  ctx.beginPath();
+  ctx.moveTo(tx, ty);
+  ctx.lineTo(pr.x, pr.y);
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(pr.x, pr.y, pr.radius * 0.55, 0, Math.PI * 2);
+  ctx.fill();
+}
 
 interface StickmanArcadeCanvasProps {
   yeti: YetiObject | null;
   playerName: string;
   selectedGameMode: GameModeId;
   onChangeGameMode: (mode: GameModeId) => void;
-  selectedMapId: MapId;
-  onChangeMapId: (mapId: MapId) => void;
   selectedColorway: YetiColorId;
   onChangeColorway: (c: YetiColorId) => void;
   selectedCharacterId?: CharacterId;
@@ -135,7 +211,7 @@ type ArcadePhase = 'MENU' | 'BRIEFING' | 'COUNTDOWN' | 'PLAYING' | 'PAUSED' | 'G
 
 const CANVAS_W = 1200;
 const CANVAS_H = 675;
-const RAID_FLOOR = 565;
+const RAID_FLOOR = RAID_FLOOR_Y;
 
 // Side-View 3-Deck Station Map Constants (12-Room Cutaway Facility Escape)
 const STATION_W = 2520;
@@ -146,18 +222,13 @@ const AIRLOCK_POD_Y = 1420;
 const DECK1_FLOOR = 460;
 const DECK2_FLOOR = 940;
 const DECK3_FLOOR = 1420;
+const RUNNER_HOME_X = 240;
+const CLIMB_SPEED = 250;
 
 function getTwoDConfig(mode: GameModeId) {
   if (mode === 'stickman_wrestling') return BEAN_RAID_2D_CONFIG;
   if (mode === 'stickman_brawl') return ROOM_ESCAPE_2D_CONFIG;
   return GLACIER_RUN_2D_CONFIG;
-}
-
-function deterministicUnit(seed: number, sequence: number): number {
-  let value = (seed >>> 0) ^ Math.imul(sequence + 1, 0x45d9f3b);
-  value = Math.imul(value ^ (value >>> 16), 0x45d9f3b);
-  value = Math.imul(value ^ (value >>> 16), 0x45d9f3b);
-  return ((value ^ (value >>> 16)) >>> 0) / 4294967296;
 }
 
 interface StationRoom {
@@ -170,36 +241,6 @@ interface StationRoom {
   floorY: number;
   floor: string;
   accent: string;
-}
-
-interface WallRect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-  doorId?: 'wing_b' | 'airlock';
-}
-
-interface StationLadder {
-  id: string;
-  x: number;
-  topY: number;
-  bottomY: number;
-  airlockGated?: boolean;
-}
-
-interface StationCatwalk {
-  x: number;
-  y: number;
-  w: number;
-}
-
-interface StationEdge {
-  to: string;
-  doorX: number;
-  doorY: number;
-  isLadder?: boolean;
-  requires?: 'wing_b' | 'airlock';
 }
 
 const STATION_ROOMS: StationRoom[] = [
@@ -217,26 +258,8 @@ const STATION_ROOMS: StationRoom[] = [
   { id: 'airlock', name: 'AIRLOCK EXIT', x: 1880, y: 1020, w: 560, h: 400, floorY: 1420, floor: '#0d2b30', accent: '#34d399' },
 ];
 
-const STATION_LADDERS: StationLadder[] = [
-  { id: 'lad_west', x: 350, topY: 190, bottomY: 1420 },
-  { id: 'lad_hub', x: 950, topY: 190, bottomY: 1420 },
-  { id: 'lad_reactor', x: 1550, topY: 190, bottomY: 1420 },
-  { id: 'lad_east', x: 2160, topY: 190, bottomY: 1420, airlockGated: true },
-];
-
-const STATION_CATWALKS: StationCatwalk[] = [
-  { x: 135, y: 310, w: 195 },
-  { x: 760, y: 310, w: 195 },
-  { x: 1365, y: 310, w: 195 },
-  { x: 1965, y: 310, w: 195 },
-  { x: 145, y: 785, w: 195 },
-  { x: 755, y: 785, w: 195 },
-  { x: 1360, y: 785, w: 195 },
-  { x: 1965, y: 785, w: 195 },
-  { x: 145, y: 1265, w: 195 },
-  { x: 760, y: 1265, w: 195 },
-  { x: 1360, y: 1265, w: 195 },
-];
+/** Ladders, ledges, walls and routes of the station map currently in play. */
+let stationMap: StationMap = buildStationMap(1);
 
 // Ground-level floor vents on Deck 1 (460), Deck 2 (940), Deck 3 (1420)
 const STATION_VENTS = [
@@ -248,109 +271,6 @@ const STATION_VENTS = [
   { id: 'v_stor', x: 140, y: 1420, room: 'storage' },
   { id: 'v_oxy', x: 1745, y: 1420, room: 'oxygen' },
 ];
-
-// Side-View Deck Floor Slabs (with ladder shafts) & Vertical Bulkheads (with 160px ground doorways)
-const STATION_WALLS: WallRect[] = [
-  // Outer Hull (2520x1540)
-  { x: 40, y: 40, w: 2440, h: 40 },
-  { x: 40, y: 1420, w: 2440, h: 80 },
-  { x: 40, y: 80, w: 40, h: 1340 },
-  { x: 2440, y: 80, w: 40, h: 1340 },
-
-  // Vertical Divider 1 (x: 620..680) with ground doorways (300..460, 780..940, 1260..1420)
-  { x: 620, y: 80, w: 60, h: 220 },
-  { x: 620, y: 540, w: 60, h: 240 },
-  { x: 620, y: 1020, w: 60, h: 240 },
-
-  // Vertical Divider 2 (x: 1220..1280) with ground doorways (300..460, 780..940, 1260..1420)
-  { x: 1220, y: 80, w: 60, h: 220 },
-  { x: 1220, y: 540, w: 60, h: 240 },
-  { x: 1220, y: 1020, w: 60, h: 240 },
-
-  // Vertical Divider 3 (x: 1820..1880): East Wing Blast Doors ('wing_b') & Airlock Door ('airlock')
-  { x: 1820, y: 80, w: 60, h: 220 },
-  { x: 1820, y: 300, w: 60, h: 160, doorId: 'wing_b' },
-  { x: 1820, y: 540, w: 60, h: 240 },
-  { x: 1820, y: 780, w: 60, h: 160, doorId: 'wing_b' },
-  { x: 1820, y: 1020, w: 60, h: 240 },
-  { x: 1820, y: 1260, w: 60, h: 160, doorId: 'airlock' },
-
-  // Deck 1 Floor Slab (y: 460..540) broken only at Ladder Shafts (295..405, 895..1005, 1495..1605, 2105..2215)
-  { x: 80, y: 460, w: 215, h: 80 },
-  { x: 405, y: 460, w: 490, h: 80 },
-  { x: 1005, y: 460, w: 490, h: 80 },
-  { x: 1605, y: 460, w: 500, h: 80 },
-  { x: 2215, y: 460, w: 225, h: 80 },
-
-  // Deck 2 Floor Slab (y: 940..1020) broken at Ladder Shafts + gated Airlock Shaft Hatch (2105..2215)
-  { x: 80, y: 940, w: 215, h: 80 },
-  { x: 405, y: 940, w: 490, h: 80 },
-  { x: 1005, y: 940, w: 490, h: 80 },
-  { x: 1605, y: 940, w: 500, h: 80 },
-  { x: 2105, y: 940, w: 110, h: 80, doorId: 'airlock' },
-  { x: 2215, y: 940, w: 225, h: 80 },
-];
-
-const STATION_GRAPH: Record<string, StationEdge[]> = {
-  cryo_bay: [
-    { to: 'medbay', doorX: 650, doorY: 460 },
-    { to: 'quarters', doorX: 350, doorY: 940, isLadder: true },
-  ],
-  medbay: [
-    { to: 'cryo_bay', doorX: 650, doorY: 460 },
-    { to: 'lab', doorX: 1250, doorY: 460 },
-    { to: 'cafeteria', doorX: 950, doorY: 940, isLadder: true },
-  ],
-  lab: [
-    { to: 'medbay', doorX: 1250, doorY: 460 },
-    { to: 'electrical', doorX: 1850, doorY: 460, requires: 'wing_b' },
-    { to: 'reactor', doorX: 1550, doorY: 940, isLadder: true },
-  ],
-  electrical: [
-    { to: 'lab', doorX: 1850, doorY: 460, requires: 'wing_b' },
-    { to: 'security', doorX: 2160, doorY: 940, isLadder: true },
-  ],
-  quarters: [
-    { to: 'cryo_bay', doorX: 350, doorY: 460, isLadder: true },
-    { to: 'cafeteria', doorX: 650, doorY: 940 },
-    { to: 'storage', doorX: 350, doorY: 1420, isLadder: true },
-  ],
-  cafeteria: [
-    { to: 'medbay', doorX: 950, doorY: 460, isLadder: true },
-    { to: 'quarters', doorX: 650, doorY: 940 },
-    { to: 'reactor', doorX: 1250, doorY: 940 },
-    { to: 'comms', doorX: 950, doorY: 1420, isLadder: true },
-  ],
-  reactor: [
-    { to: 'lab', doorX: 1550, doorY: 460, isLadder: true },
-    { to: 'cafeteria', doorX: 1250, doorY: 940 },
-    { to: 'security', doorX: 1850, doorY: 940, requires: 'wing_b' },
-    { to: 'oxygen', doorX: 1550, doorY: 1420, isLadder: true },
-  ],
-  security: [
-    { to: 'electrical', doorX: 2160, doorY: 460, isLadder: true },
-    { to: 'reactor', doorX: 1850, doorY: 940, requires: 'wing_b' },
-    { to: 'airlock', doorX: 2160, doorY: 1420, isLadder: true, requires: 'airlock' },
-  ],
-  storage: [
-    { to: 'quarters', doorX: 350, doorY: 940, isLadder: true },
-    { to: 'comms', doorX: 650, doorY: 1420 },
-  ],
-  comms: [
-    { to: 'cafeteria', doorX: 950, doorY: 940, isLadder: true },
-    { to: 'storage', doorX: 650, doorY: 1420 },
-    { to: 'oxygen', doorX: 1250, doorY: 1420 },
-  ],
-  oxygen: [
-    { to: 'reactor', doorX: 1550, doorY: 940, isLadder: true },
-    { to: 'comms', doorX: 1250, doorY: 1420 },
-    { to: 'airlock', doorX: 1850, doorY: 1420, requires: 'airlock' },
-  ],
-  airlock: [
-    { to: 'oxygen', doorX: 1850, doorY: 1420, requires: 'airlock' },
-    { to: 'security', doorX: 2160, doorY: 940, isLadder: true, requires: 'airlock' },
-  ],
-};
 
 function getStationRoomAt(x: number, y: number): StationRoom {
   const probeY = y - 16;
@@ -385,7 +305,7 @@ function getNextStationWaypoint(
   const queue: { id: string; firstDoor?: { x: number; y: number; isLadder: boolean } }[] = [{ id: startRoom.id }];
   while (queue.length > 0) {
     const cur = queue.shift()!;
-    const edges = STATION_GRAPH[cur.id] || [];
+    const edges = stationMap.graph[cur.id] || [];
     for (const edge of edges) {
       if (edge.requires === 'wing_b' && !wingBOpen) continue;
       if (edge.requires === 'airlock' && !airlockOpen) continue;
@@ -488,6 +408,14 @@ interface FighterEntity {
   supportCd?: number;
   bossPhase?: 1 | 2 | 3;
   knockResist?: number;
+  damage?: number;
+  fireRate?: number;
+  jumpHeld?: boolean;
+  downHeld?: boolean;
+  climbing?: boolean;
+  climbLockUntil?: number;
+  climbTargetY?: number;
+  lastX?: number;
 }
 
 interface RaidPlatform {
@@ -533,10 +461,11 @@ interface StationHazard {
   x: number;
   y: number;
   radius: number;
-  kind: 'cryo_spill' | 'shock_wire' | 'cargo_block' | 'sabotage_mine';
+  kind: 'cryo_spill' | 'shock_wire' | 'cargo_block' | 'sabotage_mine' | 'sweep_laser';
   hp: number;
   maxHp: number;
   cooldownUntil?: number;
+  baseX?: number;
 }
 
 interface Pickup2D {
@@ -544,7 +473,7 @@ interface Pickup2D {
   x: number;
   y: number;
   vy: number;
-  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet' | 'slow_mo' | 'mega_shot';
+  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet' | 'slow_mo' | 'mega_shot' | 'frost_blade' | 'triple_shot';
   strategic?: boolean;
   respawnSeconds?: number;
   respawnAt?: number;
@@ -607,266 +536,16 @@ interface RunnerHazard {
   landed?: boolean;
 }
 
-function getMapBackdropColors(mapId: MapId) {
-  if (mapId === 'volcanic_springs') {
-    return {
-      skyTop: '#160b14',
-      skyBot: '#3b1518',
-      ridgeFar: '#271219',
-      ridgeNear: '#431a1c',
-      floorFill: '#241418',
-      floorTrim: '#fb923c',
-      accent: '#fb923c',
-      particle: '#fdba74',
-    };
-  }
-  if (mapId === 'aurora_summit') {
-    return {
-      skyTop: '#071426',
-      skyBot: '#102f44',
-      ridgeFar: '#0c243b',
-      ridgeNear: '#133a54',
-      floorFill: '#0e283e',
-      floorTrim: '#2dd4bf',
-      accent: '#2dd4bf',
-      particle: '#a5f3fc',
-    };
-  }
-  if (mapId === 'orbital_rift') {
-    return {
-      skyTop: '#030510',
-      skyBot: '#131636',
-      ridgeFar: '#0c0f29',
-      ridgeNear: '#1b1f47',
-      floorFill: '#111633',
-      floorTrim: '#818cf8',
-      accent: '#818cf8',
-      particle: '#c7d2fe',
-    };
-  }
+function createEnemy(base: Partial<FighterEntity> & { x: number; y: number }): FighterEntity {
+  const hp = base.hp ?? 60;
   return {
-    skyTop: '#061224',
-    skyBot: '#0f2d4f',
-    ridgeFar: '#0c213c',
-    ridgeNear: '#13365e',
-    floorFill: '#123154',
-    floorTrim: '#38bdf8',
-    accent: '#38bdf8',
-    particle: '#bae6fd',
-  };
-}
-
-function buildRaidStage(stage: number, colorwayForBoss: YetiColorId, gruntCountOverride?: number) {
-  const levelEndX = 4150 + (stage - 1) * 650;
-  const platforms: RaidPlatform[] = [];
-  const barrels: RaidBarrel[] = [];
-  const obstacles: RaidObstacle[] = [];
-  const enemies: FighterEntity[] = [];
-  const pickups: Pickup2D[] = [];
-
-  for (let x = 520; x < levelEndX - 420; x += 480) {
-    const h = 425 - ((Math.floor(x / 480) % 2) * 85);
-    const w = 230 + (Math.floor(x / 300) % 2) * 60;
-    platforms.push({ x, y: h, w });
-
-    if (Math.random() < 0.75) {
-      barrels.push({
-        id: `br_${stage}_${x}`,
-        x: x + w * 0.55,
-        y: Math.random() < 0.45 ? h : RAID_FLOOR,
-        hp: 25,
-      });
-    }
-
-    const obsRoll = Math.floor(x / 480) % 3;
-    if (obsRoll === 0) {
-      obstacles.push({
-        id: `ro_${stage}_${x}`,
-        x: x + 90,
-        y: RAID_FLOOR,
-        targetY: RAID_FLOOR,
-        vy: 0,
-        w: 30,
-        h: 92,
-        kind: 'laser_barrier',
-        hp: 50,
-        maxHp: 50,
-      });
-    } else if (obsRoll === 1) {
-      obstacles.push({
-        id: `ro_${stage}_${x}`,
-        x: x + w * 0.3,
-        y: RAID_FLOOR,
-        targetY: RAID_FLOOR,
-        vy: 0,
-        w: 56,
-        h: 54,
-        kind: 'airdrop_crate',
-        hp: 45,
-        maxHp: 45,
-      });
-    } else {
-      obstacles.push({
-        id: `ro_${stage}_${x}`,
-        x: x + 135,
-        y: RAID_FLOOR,
-        targetY: RAID_FLOOR,
-        vy: 0,
-        w: 36,
-        h: 16,
-        kind: 'cryo_mine',
-        hp: 20,
-        maxHp: 20,
-      });
-    }
-
-    const puKinds: Pickup2D['kind'][] = ['drop', 'gem', 'medkit', 'shield', 'rage', 'magnet'];
-    pickups.push({
-      id: `rpk_${stage}_${x}`,
-      x: x + w * 0.4,
-      y: h - 32,
-      vy: 0,
-      kind: puKinds[Math.floor(x / 480) % puKinds.length],
-    });
-  }
-
-  const gruntCount = Math.max(3, gruntCountOverride ?? 6 + stage * 2);
-  for (let i = 0; i < gruntCount; i++) {
-    const ex = 640 + i * ((levelEndX - 1050) / gruntCount);
-    const onPlat = i % 3 === 1;
-    const ey = onPlat ? 425 : RAID_FLOOR;
-    enemies.push({
-      x: ex,
-      y: ey,
-      vx: 0,
-      vy: 0,
-      facing: -1,
-      hp: 48 + stage * 14,
-      maxHp: 48 + stage * 14,
-      pose: 'idle',
-      actionTimer: 0,
-      actionDuration: 0.25,
-      dashTimer: 0,
-      dashCooldown: 0,
-      coyoteTimer: 0,
-      jumpBufferTimer: 0,
-      hitCooldown: 0,
-      invulnTimer: 0,
-      flashTimer: 0,
-      grounded: true,
-      jumpsLeft: 1,
-      stamina: 100,
-      finisher: 0,
-      shieldUntil: 0,
-      rageUntil: 0,
-      magnetUntil: 0,
-      dropThroughUntil: 0,
-      stunnedUntil: 0,
-      ropeBoostUntil: 0,
-      hasHitCurrentSwing: false,
-      name: i % 2 === 0 ? 'Syndicate Hitman' : 'Bean Enforcer',
-      stroke: i % 2 === 0 ? '#fb7185' : '#fb923c',
-      accent: '#facc15',
-      speed: 185 + stage * 22,
-      aggro: 0.78 + stage * 0.08,
-      aiCooldown: 0.7 + (i % 3) * 0.25,
-      patrolMinX: ex - 160,
-      patrolMaxX: ex + 160,
-    });
-  }
-
-  // Hard Multi-Phase End-of-Level Syndicate Boss guarding Extraction Bunker
-  enemies.push({
-    x: levelEndX - 280,
-    y: RAID_FLOOR,
-    vx: 0,
-    vy: 0,
-    facing: -1,
-    hp: 280 + stage * 80,
-    maxHp: 280 + stage * 80,
-    pose: 'guard',
-    actionTimer: 0,
-    actionDuration: 0.35,
-    dashTimer: 0,
-    dashCooldown: 0,
-    coyoteTimer: 0,
-    jumpBufferTimer: 0,
-    hitCooldown: 0,
-    invulnTimer: 0,
-    flashTimer: 0,
-    grounded: true,
-    jumpsLeft: 1,
-    stamina: 100,
-    finisher: 0,
-    shieldUntil: 0,
-    rageUntil: 0,
-    magnetUntil: 0,
-    dropThroughUntil: 0,
-    stunnedUntil: 0,
-    ropeBoostUntil: 0,
-    hasHitCurrentSwing: false,
-    isBoss: true,
-    name: stage === 3 ? 'Shadow Bean Overlord' : `Gate Warlord Lv.${stage}`,
-    stroke: '#f43f5e',
-    accent: '#fde047',
-    colorway: colorwayForBoss,
-    speed: 245 + stage * 22,
-    aggro: 0.98,
-    aiCooldown: 0.65,
-    bossPhaseCd: 2.2,
-    bossState: 'idle',
-    summonedHalf: false,
-    patrolMinX: levelEndX - 620,
-    patrolMaxX: levelEndX - 110,
-  });
-
-  return { levelEndX, platforms, barrels, obstacles, enemies, pickups };
-}
-
-function buildEscapeSector(sector: number, roomCount = 4 + sector) {
-  // Grounded & Catwalk-mounted clues across the 3 side-view station decks (floors 460, 940, 1420)
-  const clueTemplates: { x: number; y: number; room: string; label: string }[] = [
-    { x: 245, y: 424, room: 'CRYO BAY', label: 'Biometric Cryo Key' },
-    { x: 1465, y: 902, room: 'REACTOR CORE', label: 'Core Override Code' },
-    { x: 1095, y: 1382, room: 'COMMS ARRAY', label: 'Encrypted Uplink Chip' },
-    { x: 240, y: 1228, room: 'STORAGE BAY', label: 'Cargo Vault Pass' },
-    { x: 2305, y: 424, room: 'ELECTRICAL', label: 'High-Volt Breaker Key' },
-    { x: 1465, y: 274, room: 'RESEARCH LAB', label: 'Cryo Access Pad' },
-    { x: 2040, y: 748, room: 'SECURITY HUB', label: 'Warden Override Seal' },
-    { x: 1690, y: 1382, room: 'OXYGEN PLANT', label: 'Atmos Purge Token' },
-  ];
-  const cluesNeeded = Math.max(2, Math.min(8, roomCount));
-  const clues: EscapeClue[] = clueTemplates.slice(0, cluesNeeded).map((c, idx) => ({
-    id: `clue_${sector}_${idx}`,
-    x: c.x,
-    y: c.y,
-    room: c.room,
-    label: c.label,
-    collected: false,
-    scanProgress: 0,
-  }));
-
-  // Grounded Imposter spawns standing on Deck 1 (460), Deck 2 (940), Deck 3 (1420)
-  const imposterSpawns = [
-    { x: 430, y: DECK1_FLOOR, name: 'Red Imposter' },
-    { x: 1680, y: DECK1_FLOOR, name: 'Vent Stalker' },
-    { x: 1660, y: DECK2_FLOOR, name: 'Reactor Phantom' },
-    { x: 1080, y: DECK3_FLOOR, name: 'Comms Saboteur' },
-    { x: 420, y: DECK3_FLOOR, name: 'Cargo Lurker' },
-    { x: 2240, y: DECK1_FLOOR, name: 'Volt Assassin' },
-    { x: 2290, y: DECK2_FLOOR, name: 'Security Enforcer' },
-  ];
-  const impCount = Math.min(imposterSpawns.length, 4 + sector); // 5, 6, 7 imposters
-  const imposters: FighterEntity[] = imposterSpawns.slice(0, impCount).map((sp, idx) => ({
-    x: sp.x,
-    y: sp.y,
     vx: 0,
     vy: 0,
     knockVx: 0,
     knockVy: 0,
-    facing: idx % 2 === 0 ? -1 : 1,
-    hp: 105 + sector * 22,
-    maxHp: 105 + sector * 22,
+    facing: -1,
+    hp,
+    maxHp: hp,
     pose: 'idle',
     actionTimer: 0,
     actionDuration: 0.25,
@@ -888,98 +567,145 @@ function buildEscapeSector(sector: number, roomCount = 4 + sector) {
     stunnedUntil: 0,
     ropeBoostUntil: 0,
     hasHitCurrentSwing: false,
-    name: sp.name,
-    stroke: '#ef4444',
-    accent: '#fb7185',
-    speed: 172 + sector * 18 + (idx % 3) * 8,
-    aggro: 0.85,
-    aiCooldown: 0.8 + (idx % 3) * 0.25,
-    bossPhaseCd: 3.5 + idx * 0.7,
-    ventCooldown: 8 + idx * 2.5,
-  }));
-
-  // Hard End-of-Level Boss guarding the Airlock Escape Shuttle on Deck 3 (y = 1420)
-  imposters.push({
-    x: 2045,
-    y: DECK3_FLOOR,
-    vx: 0,
-    vy: 0,
-    knockVx: 0,
-    knockVy: 0,
-    facing: -1,
-    hp: 340 + sector * 110,
-    maxHp: 340 + sector * 110,
-    pose: 'idle',
-    actionTimer: 0,
-    actionDuration: 0.3,
-    dashTimer: 0,
-    dashCooldown: 0,
-    coyoteTimer: 0,
-    jumpBufferTimer: 0,
-    hitCooldown: 0,
-    invulnTimer: 0,
-    flashTimer: 0,
-    grounded: true,
-    jumpsLeft: 1,
-    stamina: 100,
-    finisher: 0,
-    shieldUntil: 0,
-    rageUntil: 0,
-    magnetUntil: 0,
-    dropThroughUntil: 0,
-    stunnedUntil: 0,
-    ropeBoostUntil: 0,
-    hasHitCurrentSwing: false,
-    isBoss: true,
-    name: sector === 3 ? 'Apex Imposter Overlord' : `Airlock Warden Lv.${sector}`,
-    stroke: '#f43f5e',
-    accent: '#fde047',
-    speed: 210 + sector * 18,
-    aggro: 0.98,
-    aiCooldown: 1.0,
-    bossPhaseCd: 2.5,
-    summonedHalf: false,
-    ventCooldown: 999,
-  });
-
-  // Grounded Side-View Obstacles & Traps anchored on Deck 1 (460), Deck 2 (940), Deck 3 (1420)
-  const hazards: StationHazard[] = [
-    { id: `sh_1_${sector}`, x: 525, y: DECK1_FLOOR, radius: 42, kind: 'cryo_spill', hp: 99, maxHp: 99 },
-    { id: `sh_2_${sector}`, x: 1125, y: DECK1_FLOOR, radius: 24, kind: 'cargo_block', hp: 50, maxHp: 50 },
-    { id: `sh_3_${sector}`, x: 1715, y: DECK1_FLOOR, radius: 30, kind: 'shock_wire', hp: 99, maxHp: 99 },
-    { id: `sh_4_${sector}`, x: 2080, y: DECK1_FLOOR, radius: 30, kind: 'shock_wire', hp: 99, maxHp: 99 },
-    { id: `sh_5_${sector}`, x: 435, y: DECK2_FLOOR, radius: 42, kind: 'cryo_spill', hp: 99, maxHp: 99 },
-    { id: `sh_6_${sector}`, x: 1335, y: DECK2_FLOOR, radius: 24, kind: 'cargo_block', hp: 50, maxHp: 50 },
-    { id: `sh_7_${sector}`, x: 1690, y: DECK2_FLOOR, radius: 20, kind: 'sabotage_mine', hp: 20, maxHp: 20 },
-    { id: `sh_8_${sector}`, x: 2050, y: DECK2_FLOOR, radius: 20, kind: 'sabotage_mine', hp: 20, maxHp: 20 },
-    { id: `sh_9_${sector}`, x: 555, y: DECK3_FLOOR, radius: 24, kind: 'cargo_block', hp: 50, maxHp: 50 },
-    { id: `sh_10_${sector}`, x: 1120, y: DECK3_FLOOR, radius: 42, kind: 'cryo_spill', hp: 99, maxHp: 99 },
-    { id: `sh_11_${sector}`, x: 1665, y: DECK3_FLOOR, radius: 30, kind: 'shock_wire', hp: 99, maxHp: 99 },
-    { id: `sh_12_${sector}`, x: 1965, y: DECK3_FLOOR, radius: 20, kind: 'sabotage_mine', hp: 20, maxHp: 20 },
-  ];
-
-  // Grounded & Catwalk Pickups
-  const pickups: Pickup2D[] = [
-    { id: `ep_1_${sector}`, x: 760, y: DECK2_FLOOR - 28, vy: 0, kind: 'drop' },
-    { id: `ep_2_${sector}`, x: 225, y: 282, vy: 0, kind: 'shield' },
-    { id: `ep_3_${sector}`, x: 880, y: DECK1_FLOOR - 28, vy: 0, kind: 'medkit' },
-    { id: `ep_4_${sector}`, x: 1475, y: DECK1_FLOOR - 28, vy: 0, kind: 'gem' },
-    { id: `ep_5_${sector}`, x: 2060, y: 282, vy: 0, kind: 'rage' },
-    { id: `ep_6_${sector}`, x: 225, y: 757, vy: 0, kind: 'magnet' },
-    { id: `ep_7_${sector}`, x: 1485, y: DECK3_FLOOR - 28, vy: 0, kind: 'shield' },
-    { id: `ep_8_${sector}`, x: 2060, y: 757, vy: 0, kind: 'medkit' },
-  ];
-
-  return { clues, imposters, hazards, pickups };
+    accent: '#facc15',
+    ...base,
+  };
 }
+
+const coinRow = (prefix: string, coins: { x: number; y: number }[]): Pickup2D[] =>
+  coins.map((c, i) => ({ id: `${prefix}_${i}`, x: c.x, y: c.y, vy: 0, kind: i % 4 === 3 ? 'gem' : 'drop' }));
+
+function buildRaidStage(lvl: LevelConfig, specLevel: number, withBoss: boolean) {
+  const spec = getBeanRaidLevelSpec(specLevel);
+  const safe = lvl.kind === 'bonus';
+  const map = buildRaidMap(specLevel, withBoss);
+  const enemies: FighterEntity[] = safe
+    ? []
+    : map.foes.map((foe, i) => {
+        const ledge = map.platforms.find((pl) => foe.y === pl.y && foe.x >= pl.x && foe.x <= pl.x + pl.w);
+        const type = lvl.unlockedEnemyTypes[Math.floor((i * lvl.unlockedEnemyTypes.length) / map.foes.length)] ?? 'guard bean';
+        return createEnemy({
+          ...foe,
+          hp: spec.enemyHp,
+          speed: spec.enemySpeed,
+          damage: spec.enemyDamage,
+          fireRate: spec.fireRateSec,
+          name: type.replace(/_/g, ' '),
+          stroke: i % 2 === 0 ? '#fb7185' : '#fb923c',
+          aiCooldown: 0.7 + (i % 3) * 0.25,
+          // Guards hold their ledge instead of walking off it
+          patrolMinX: ledge ? ledge.x + 16 : foe.x - 240,
+          patrolMaxX: ledge ? ledge.x + ledge.w - 16 : foe.x + 240,
+        });
+      });
+  if (withBoss) {
+    enemies.push(
+      createEnemy({
+        x: map.endX - 280,
+        y: RAID_FLOOR,
+        hp: lvl.boss?.maxHp ?? 280 + specLevel * 26,
+        speed: 220 + specLevel * 7,
+        damage: spec.enemyDamage + 3,
+        pose: 'guard',
+        isBoss: true,
+        name: lvl.boss?.name ?? 'Gate Warlord',
+        stroke: '#f43f5e',
+        accent: '#fde047',
+        aiCooldown: 0.65,
+        bossPhaseCd: 2.2,
+        bossState: 'idle',
+        patrolMinX: map.endX - 660,
+        patrolMaxX: map.endX - 110,
+      })
+    );
+  }
+  return {
+    levelEndX: map.endX,
+    platforms: map.platforms as RaidPlatform[],
+    barrels: map.barrels.map((b, i): RaidBarrel => ({ id: `br_${i}`, ...b, hp: 25 })),
+    obstacles: safe
+      ? []
+      : map.obstacles.map((o, i): RaidObstacle => ({ id: `ro_${i}`, ...o, targetY: o.y, vy: 0, maxHp: o.hp })),
+    enemies,
+    pickups: coinRow('rc', map.coins),
+  };
+}
+
+function buildEscapeSector(lvl: LevelConfig, specLevel: number, withBoss: boolean) {
+  const spec = getRoomEscapeLevelSpec(specLevel);
+  const safe = lvl.kind === 'bonus';
+  const map = buildStationMap(specLevel);
+  stationMap = map;
+  const names = ['Red Imposter', 'Vent Stalker', 'Comms Saboteur', 'Cargo Lurker', 'Volt Assassin', 'Reactor Phantom'];
+  const imposters: FighterEntity[] = safe
+    ? []
+    : map.foes.map((foe, i) =>
+        createEnemy({
+          ...foe,
+          facing: i % 2 === 0 ? -1 : 1,
+          hp: spec.imposterHp,
+          speed: spec.imposterSpeed + (i % 3) * 8,
+          damage: spec.imposterDamage,
+          fireRate: Math.max(1.05, 2.1 - specLevel * 0.1),
+          name: names[i % names.length],
+          stroke: '#ef4444',
+          accent: '#fb7185',
+          aiCooldown: 0.8 + (i % 3) * 0.25,
+          bossPhaseCd: 3.5 + i * 0.7,
+          ventCooldown: 8 + i * 2.5,
+        })
+      );
+  if (withBoss) {
+    imposters.push(
+      createEnemy({
+        x: 2045,
+        y: DECK3_FLOOR,
+        hp: lvl.boss?.maxHp ?? 320 + specLevel * 30,
+        speed: 190 + specLevel * 7,
+        damage: spec.imposterDamage + 2,
+        isBoss: true,
+        name: lvl.boss?.name ?? 'Airlock Warden',
+        stroke: '#f43f5e',
+        accent: '#fde047',
+        aiCooldown: 1,
+        bossPhaseCd: 2.5,
+        ventCooldown: 999,
+      })
+    );
+  }
+  return {
+    start: map.start,
+    clues: map.clues.map((c, i): EscapeClue => ({ id: `clue_${i}`, ...c, collected: false, scanProgress: 0 })),
+    imposters,
+    hazards: safe
+      ? []
+      : map.hazards.map((h, i): StationHazard => {
+          const hp = h.kind === 'cargo_block' ? 50 : h.kind === 'sabotage_mine' ? 20 : 99;
+          return { id: `sh_${i}`, ...h, hp, maxHp: hp, baseX: h.x };
+        }),
+    pickups: coinRow('ec', map.coins),
+  };
+}
+
+/** Keeps a pickup out of the bulkheads between rooms. */
+const clearOfBulkheads = (x: number): number => {
+  for (const wall of [620, 1220, 1820]) if (x > wall - 40 && x < wall + 100) return wall + 110;
+  return Math.max(130, Math.min(STATION_W - 180, x));
+};
+
+const RUN_HAZARDS: Record<RunHazardKind, { w: number; h: number; hp: number; lift: number }> = {
+  spike: { w: 38, h: 36, hp: 99, lift: 0 },
+  icicle: { w: 58, h: 48, hp: 99, lift: 54 },
+  crate: { w: 44, h: 48, hp: 1, lift: 0 },
+  falling_boulder: { w: 44, h: 44, hp: 2, lift: 0 },
+  sludge: { w: 92, h: 14, hp: 99, lift: 0 },
+};
 
 export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   yeti,
   playerName,
   selectedGameMode,
   onChangeGameMode,
-  selectedMapId,
-  onChangeMapId,
   selectedColorway,
   onChangeColorway,
   selectedCharacterId = 'lofi_yeti',
@@ -1008,8 +734,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
   const [phase, setPhase] = useState<ArcadePhase>('MENU');
   const [countdown, setCountdown] = useState(3);
-  const [menuStep, setMenuStep] = useState<'game' | 'map' | 'level'>('game');
+  const [menuStep, setMenuStep] = useState<'game' | 'level'>('game');
   const [selectedLevelId, setSelectedLevelId] = useState<LevelId>('1');
+  const { doc: journeyDoc, quickStart, quickStartHandled, finishRun, clearReport, shareChallenge } = useJourney();
+  const journeyDocRef = useRef(journeyDoc);
+  journeyDocRef.current = journeyDoc;
+  const [bestToBeat, setBestToBeat] = useState(0);
   const activeLevelRef = useRef<LevelConfig | null>(null);
   const [levelCompleteData, setLevelCompleteData] = useState<{
     level: LevelConfig;
@@ -1035,8 +765,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     prefs: mobilePrefs,
     updatePrefs: updateMobilePrefs,
   } = useMobileViewportPrefs();
-  const [dpadKnob, setDpadKnob] = useState({ x: 0, y: 0 });
-  const [dpadDirs, setDpadDirs] = useState({ left: false, right: false, up: false, down: false });
   const [muted, setMuted] = useState(soundEngine.muted);
   const [claimStatus, setClaimStatus] = useState<'idle' | 'claiming' | 'claimed'>('idle');
   const [summary, setSummary] = useState<RunSummary | null>(null);
@@ -1059,6 +787,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     rageLeft: 0,
     magnetLeft: 0,
     slowMoLeft: 0,
+    frostLeft: 0,
+    tripleLeft: 0,
     storedSpecial: null as 'slow_mo' | 'mega_shot' | null,
     cluesFound: 0,
     cluesTotal: 3,
@@ -1072,7 +802,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
   const keysRef = useRef<Record<string, boolean>>({});
   const holdActionsRef = useRef<{ jab: boolean }>({ jab: false });
-  const dpadPointerIdRef = useRef<number | null>(null);
+  const armsRef = useRef(freshArms());
+  const fxRef = useRef<StrikeFx | null>(null);
+  fxRef.current ??= new StrikeFx();
   const canvasJumpPointersRef = useRef<Set<number>>(new Set());
   const canvasSlidePointersRef = useRef<Set<number>>(new Set());
   const overlayTouchModeRef = useRef(false);
@@ -1085,7 +817,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const activeFullscreen = isFullscreen || isTheaterFullscreen;
   const isPortraitBlocked =
     phase === 'PLAYING' && isMobileDevice && isPortrait && mobilePrefs.requireLandscape;
-  const isMobileInGame = isMobileDevice && (phase === 'PLAYING' || phase === 'PAUSED');
+  const isMobileInGame = isMobileDevice && phase !== 'MENU';
   const dockControlsBelow = isTouchUI && !isMobileInGame && !activeFullscreen && !isLandscapeMobile;
   overlayTouchModeRef.current = Boolean(isTouchUI && (isMobileInGame || activeFullscreen || isLandscapeMobile));
   portraitBlockedRef.current = isPortraitBlocked;
@@ -1094,8 +826,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   autoFireRef.current = mobilePrefs.autoFire;
 
   useEffect(() => {
-    onPlayingStateChange?.(phase === 'PLAYING' || phase === 'PAUSED');
-  }, [phase, onPlayingStateChange]);
+    onPlayingStateChange?.(phase === 'PLAYING' || phase === 'PAUSED' || (isMobileDevice && phase !== 'MENU'));
+  }, [isMobileDevice, phase, onPlayingStateChange]);
 
   useEffect(() => {
     return () => {
@@ -1196,7 +928,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     runnerHeavyCd: number;
     runnerSpeed: number;
     runnerScroll: number;
-    runnerPlatformOrdinal: number;
+    runCourse: RunCourse | null;
+    runSegment: number;
+    physics: LevelPhysics;
     checkpoint: { x: number; y: number; runnerScroll: number } | null;
     checkpointRespawnAvailable: boolean;
     checkpointProgress: number;
@@ -1287,11 +1021,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   };
 
   const initMatchState = useCallback(
-    (mode: GameModeId, mapId: MapId, levelOverride?: LevelId, immediate = false) => {
+    (mode: GameModeId, levelOverride?: LevelId, immediate = false) => {
       const chosenLvlId = levelOverride || selectedLevelId;
       if (levelOverride) setSelectedLevelId(levelOverride);
       const lvl = getLevelConfig(toProgressionGameKey(mode), chosenLvlId);
       activeLevelRef.current = lvl;
+      const mapId = getMapIdForTheme(lvl.theme?.id);
       setLevelCompleteData(null);
 
       const ambientFlakes = Array.from({ length: 42 }, () => ({
@@ -1310,135 +1045,88 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       let stationHazards: StationHazard[] = [];
       let pickups: Pickup2D[] = [];
       let levelEndX = 4150;
-      let runnerPlatforms: RunnerPlatform[] = [];
+      const runnerPlatforms: RunnerPlatform[] = [];
 
-      const scaleFactor = lvl.stageLengthMult ?? 1;
-      const hpMult = lvl.enemyHpMult ?? 1;
-      const dmgMult = lvl.enemySpeedMult ?? 1;
+      let runCourse: RunCourse | null = null;
+      const specLevel = lvl.specLevel ?? 1;
+      const strategic = (place: (pu: (typeof lvl.powerUps)[number]) => { x: number; y: number }): Pickup2D[] =>
+        (lvl.powerUps2D ?? lvl.powerUps).map((pu) => ({
+          id: pu.id,
+          ...place(pu as (typeof lvl.powerUps)[number]),
+          vy: 0,
+          kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
+          strategic: true,
+          respawnSeconds: pu.respawnSeconds,
+        }));
 
       if (mode === 'stickman_wrestling') {
-        const stageNum = lvl.kind === 'boss' ? 3 : lvl.kind === 'daily' ? 2 : Math.max(1, Math.min(3, Math.ceil((lvl.order || 1) / 3)));
-        const bossCol: YetiColorId = lvl.kind === 'boss' ? 'golden_frost' : stageNum === 2 ? 'aurora_violet' : 'sunset_ember';
-        const built = buildRaidStage(stageNum, bossCol, lvl.enemyCount);
-        levelEndX = Math.max(2600, Math.round(built.levelEndX * Math.min(1.4, scaleFactor)));
+        const built = buildRaidStage(lvl, specLevel, lvl.kind === 'boss');
+        levelEndX = built.levelEndX;
         raidPlatforms = built.platforms;
         raidBarrels = built.barrels;
         raidObstacles = built.obstacles;
-        const stageEnemies = lvl.kind === 'boss'
-          ? built.enemies
-          : built.enemies.filter((enemy) => !enemy.isBoss);
-        enemies = lvl.kind === 'bonus'
-          ? []
-          : stageEnemies.map((en, enemyIndex) => {
-              const newMax = Math.round(en.maxHp * (en.isBoss && lvl.boss ? lvl.boss.maxHp / Math.max(1, en.maxHp) : hpMult));
-              const tierName = lvl.unlockedEnemyTypes[Math.min(lvl.unlockedEnemyTypes.length - 1, Math.floor(enemyIndex / 3))];
-              return {
-                ...en,
-                hp: newMax,
-                maxHp: newMax,
-                name: en.isBoss && lvl.boss ? lvl.boss.name : tierName.replace(/_/g, ' '),
-                speed: Math.round((en.speed || 135) * dmgMult),
-                aiCooldown: (en.aiCooldown || 1) / Math.max(0.5, lvl.spawnRateMult),
-              };
-            });
-        // Hand-placed strategic power-ups from level config
-        const stratPickups: Pickup2D[] = (lvl.powerUps2D ?? lvl.powerUps).map((pu) => ({
-          id: pu.id,
-          x: Math.max(260, Math.min(levelEndX - 240, Math.round(pu.nx * levelEndX))),
-          y: pu.riskySidePath ? RAID_FLOOR - 140 : RAID_FLOOR - 32,
-          vy: 0,
-          kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
-          strategic: true,
-          respawnSeconds: pu.respawnSeconds,
-        }));
-        const extraCoins: Pickup2D[] = lvl.kind === 'bonus'
-          ? Array.from({ length: 24 }, (_, idx) => ({
-              id: `bonus_raid_${idx}`,
-              x: 340 + idx * Math.round((levelEndX - 600) / 24),
-              y: RAID_FLOOR - 38 - (idx % 3) * 48,
-              vy: 0,
-              kind: idx % 4 === 0 ? 'gem' : 'drop',
-            }))
-          : built.pickups.filter((pk) => pk.kind === 'drop' || pk.kind === 'gem');
-        pickups = [...stratPickups, ...extraCoins];
+        enemies = built.enemies;
+        pickups = [
+          ...strategic((pu) => ({
+            x: Math.max(260, Math.min(levelEndX - 240, Math.round(pu.nx * levelEndX))),
+            y: pu.riskySidePath ? 150 : RAID_FLOOR - 32,
+          })),
+          ...built.pickups,
+          ...(lvl.kind === 'bonus'
+            ? coinRow('bonus', Array.from({ length: 24 }, (_, i) => ({
+                x: 340 + i * Math.round((levelEndX - 600) / 24),
+                y: RAID_FLOOR - 38,
+              })))
+            : []),
+        ];
         player = makeInitialFighter(true, 160, RAID_FLOOR);
       } else if (mode === 'stickman_brawl') {
-        const sectorNum = Math.max(1, Math.min(3, Math.ceil((lvl.order || 1) / 3)));
-        const built = buildEscapeSector(sectorNum, lvl.roomCount ?? 4 + sectorNum);
-        const clueTarget = Math.max(
-          2,
-          Math.min(built.clues.length, lvl.roomCount ?? lvl.clueSteps ?? 3)
-        );
-        escapeClues = built.clues.slice(0, clueTarget);
-        stationHazards = lvl.kind === 'bonus'
-          ? []
-          : built.hazards.map((hazard) => ({
-              ...hazard,
-              radius: Math.round(hazard.radius * (lvl.hazardDensity ?? 1)),
-            }));
-        const sectorEnemies = lvl.kind === 'boss'
-          ? built.imposters
-          : built.imposters.filter((enemy) => !enemy.isBoss);
-        enemies = lvl.kind === 'bonus'
-          ? []
-          : sectorEnemies.map((en) => {
-              const newMax = Math.round(en.maxHp * (en.isBoss && lvl.boss ? lvl.boss.maxHp / Math.max(1, en.maxHp) : hpMult));
-              return {
-                ...en,
-                hp: newMax,
-                maxHp: newMax,
-                name: en.isBoss && lvl.boss ? lvl.boss.name : en.name,
-                speed: Math.round((en.speed || 135) * (lvl.enemySpeedMult ?? 1)),
-                aiCooldown: (en.aiCooldown || 1) / Math.max(0.5, lvl.spawnRateMult),
-              };
-            });
-        const stratPickups: Pickup2D[] = (lvl.powerUps2D ?? lvl.powerUps).map((pu) => ({
-          id: pu.id,
-          x: Math.max(160, Math.min(STATION_W - 180, Math.round(pu.nx * STATION_W))),
-          y: (pu.ny < 0.34 ? DECK1_FLOOR : pu.ny < 0.67 ? DECK2_FLOOR : DECK3_FLOOR) - 30,
-          vy: 0,
-          kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
-          strategic: true,
-          respawnSeconds: pu.respawnSeconds,
-        }));
-        const extraCoins: Pickup2D[] = lvl.kind === 'bonus'
-          ? Array.from({ length: 30 }, (_, idx) => ({
-              id: `bonus_escape_${idx}`,
-              x: 120 + idx * 78,
-              y: (idx % 3 === 0 ? DECK1_FLOOR : idx % 3 === 1 ? DECK2_FLOOR : DECK3_FLOOR) - 30,
-              vy: 0,
-              kind: idx % 5 === 0 ? 'gem' as const : 'drop' as const,
-            }))
-          : built.pickups.filter((pk) => pk.kind === 'drop' || pk.kind === 'gem');
-        pickups = [...stratPickups, ...extraCoins];
-        player = makeInitialFighter(true, 930, DECK2_FLOOR);
-      } else {
-        player = makeInitialFighter(true, 240, 470);
-        const targetDistance = Math.round((lvl.stageLengthMult ?? 1) * 900 * 16);
-        levelEndX = targetDistance;
-        runnerPlatforms = [
-          { x: 0, y: 470, w: 680 },
-          { x: 760, y: 440, w: 460 },
-          { x: 1300, y: 390, w: 360 },
-          { x: 1740, y: 470, w: 540 },
+        const built = buildEscapeSector(lvl, specLevel, lvl.kind === 'boss');
+        escapeClues = built.clues;
+        stationHazards = built.hazards;
+        enemies = built.imposters;
+        pickups = [
+          ...strategic((pu) => ({
+            x: clearOfBulkheads(Math.round(pu.nx * STATION_W)),
+            y: (pu.ny < 0.34 ? DECK1_FLOOR : pu.ny < 0.67 ? DECK2_FLOOR : DECK3_FLOOR) - 30,
+          })),
+          ...built.pickups,
+          ...(lvl.kind === 'bonus'
+            ? coinRow('bonus', Array.from({ length: 30 }, (_, i) => ({
+                x: clearOfBulkheads(120 + i * 78),
+                y: [DECK1_FLOOR, DECK2_FLOOR, DECK3_FLOOR][i % 3] - 30,
+              })))
+            : []),
         ];
-        pickups = (lvl.powerUps2D ?? lvl.powerUps).map((pu) => ({
-          id: pu.id,
-          x: player.x + targetDistance * pu.nx,
-          y: Math.max(270, 470 - pu.ny * 180),
-          vy: 0,
-          kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
-          strategic: true,
-          respawnSeconds: pu.respawnSeconds,
-        }));
+        player = makeInitialFighter(true, built.start.x, built.start.y);
+      } else {
+        player = makeInitialFighter(true, RUNNER_HOME_X, 470);
+        runCourse = new RunCourse(
+          specLevel,
+          lvl.dailySeed ?? lvl.layoutSeed ?? 5000 + specLevel,
+          lvl.kind === 'bonus',
+          lvl.kind === 'endless'
+        );
+        levelEndX = runCourse.finishX;
+        const course = runCourse;
+        pickups = strategic((pu) => {
+          const x = Math.max(700, pu.nx * course.finishX);
+          const seg = course.segmentAt(x) ?? course.segments.find((s) => s.x > x) ?? course.segments[0];
+          return { x: Math.max(seg.x + 50, Math.min(seg.x + seg.w - 50, x)), y: seg.y - (pu.riskySidePath ? 128 : 48) };
+        });
       }
 
       const heroMults = getCharacterStatMultipliers(activeCharacterIdRef.current);
       const scaledMaxHp = Math.round(100 * heroMults.maxHpMult);
       player.maxHp = scaledMaxHp;
       player.hp = scaledMaxHp;
+      player.finisher += masteryCharge(journeyDocRef.current.journey?.heroes[toRosterCharacterId(activeCharacterIdRef.current)] ?? 0);
+      setBestToBeat(getBestScore(journeyDocRef.current, toProgressionGameKey(mode), chosenLvlId, getTodayUtcDateString()));
+      clearReport();
       decoyClones2DRef.current = [];
       chainLaser2DRef.current = [];
+      armsRef.current = freshArms();
+      fxRef.current?.clear();
 
       const totalTime = lvl.timeLimitSec || (mode === 'stickman_wrestling' ? 210 : mode === 'stickman_brawl' ? 260 : 180);
 
@@ -1456,7 +1144,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         knockouts: 0,
         combo: 0,
         comboTimer: 0,
-        waveOrBout: lvl.kind === 'endless' ? 1 : Math.max(1, lvl.order || 1),
+        waveOrBout: lvl.kind === 'endless' ? 1 : specLevel,
         shake: 0,
         hitStopUntil: 0,
         cameraX: mode === 'stickman_brawl' ? Math.max(0, Math.min(STATION_W - CANVAS_W, player.x - CANVAS_W * 0.5)) : 0,
@@ -1467,9 +1155,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         pickupSpawnTimer: 4.5,
         airdropCooldown: lvl.kind === 'bonus' ? 999 : 3.6,
         runnerHeavyCd: 0,
-        runnerSpeed: Math.round(370 * (0.94 + Math.min(0.4, (lvl.order || 1) * 0.03))),
+        runnerSpeed: 180,
         runnerScroll: 0,
-        runnerPlatformOrdinal: 4,
+        runCourse,
+        runSegment: 0,
+        physics: getLevelPhysics(lvl),
         checkpoint: null,
         checkpointRespawnAvailable: false,
         checkpointProgress: 0,
@@ -1500,15 +1190,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       keysRef.current = {};
       holdActionsRef.current.jab = false;
-      dpadPointerIdRef.current = null;
       canvasJumpPointersRef.current.clear();
-      setDpadKnob({ x: 0, y: 0 });
-      setDpadDirs({ left: false, right: false, up: false, down: false });
       setSummary(null);
       setClaimStatus('idle');
       setPhase(immediate ? 'PLAYING' : 'BRIEFING');
     },
-    [selectedColorway, selectedLevelId]
+    [clearReport, selectedColorway, selectedLevelId]
   );
 
   const finishMatch = useCallback((victory: boolean) => {
@@ -1562,6 +1249,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           : lvl?.title || `Stage ${st.waveOrBout}`,
     };
     setSummary(runSum);
+    const run = {
+      game: toProgressionGameKey(st.mode), level: lvl?.id ?? ('1' as LevelId), won, stars: 0, score: cleanScore, coins: collectiblesFound,
+      knockouts: st.knockouts, smashed: st.cratesSmashed, timeSec: timeSeconds, hpPct: healthLeftPct,
+    };
 
     if (lvl && won) {
       const stars = Math.max(
@@ -1611,6 +1302,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ? { ...prev, coinsEarned: res.coinsEarned, unlockedNext: res.unlockedNext }
               : prev
           );
+          finishRun({ ...run, stars });
         });
       }
       return;
@@ -1619,7 +1311,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     st.phase = 'GAME_OVER';
     setPhase('GAME_OVER');
     soundEngine.playRoundEnd(won);
-  }, [onLevelComplete]);
+    finishRun(run);
+  }, [finishRun, onLevelComplete]);
 
   const enterFullscreenSafe = useCallback(async () => {
     const el = containerRef.current;
@@ -1671,18 +1364,26 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       } else {
         void enterFullscreenSafe();
       }
-      initMatchState(selectedGameMode, selectedMapId, levelOverride);
+      initMatchState(selectedGameMode, levelOverride);
     },
-    [enterFullscreenSafe, initMatchState, isMobileDevice, selectedGameMode, selectedMapId]
+    [enterFullscreenSafe, initMatchState, isMobileDevice, selectedGameMode]
   );
 
   useEffect(() => {
     if (!autoLaunchMode) return;
-    setMenuStep(autoLaunchMode === 'choose_map' ? 'map' : 'game');
+    setMenuStep(autoLaunchMode === 'choose_map' ? 'level' : 'game');
     setPhase('MENU');
     if (stateRef.current) stateRef.current.phase = 'MENU';
     onAutoLaunchHandled();
   }, [autoLaunchMode, onAutoLaunchHandled]);
+
+  // "Play now", missions and challenge links skip the menus
+  useEffect(() => {
+    if (!quickStart || quickStart.mode !== selectedGameMode) return;
+    const seen = Object.keys(journeyDocRef.current.progress[toProgressionGameKey(selectedGameMode)]?.levels ?? {}).length > 0;
+    initMatchState(selectedGameMode, quickStart.level, seen);
+    quickStartHandled();
+  }, [initMatchState, quickStart, quickStartHandled, selectedGameMode]);
 
   const collectEscapeClue = useCallback((clue: EscapeClue) => {
     const st = stateRef.current;
@@ -1721,13 +1422,83 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     }
   }, []);
 
+  const launchJump = (p: FighterEntity, first: boolean) => {
+    const mp = getCharacterMotionProfile(activeCharacterIdRef.current);
+    p.vy = -(first ? PLATFORMER.jumpSpeed : PLATFORMER.airJumpSpeed);
+    p.grounded = false;
+    p.coyoteTimer = 0;
+    p.jumpBufferTimer = 0;
+    p.jumpsLeft = first ? 1 : 0;
+    p.jumpHeld = true;
+    p.dashTimer = 0;
+    if (p.actionTimer <= 0) p.pose = 'jump';
+    p.squashX = 1 - 0.15 * mp.squashMult;
+    p.squashY = 1 + 0.2 * mp.squashMult;
+    p.squashVelX = 0;
+    p.squashVelY = 0;
+    soundEngine.playDash();
+    spawnParticles(p.x, p.y, '#bae6fd', first ? 6 : 10, 120);
+  };
+
   // Responsive Action Triggers
   const triggerAction = useCallback(
-    (action: 'jump' | 'jab' | 'heavy' | 'special' | 'powerup' | 'dash' | 'interact' | 'wave') => {
+    (action: 'jump' | 'jab' | 'heavy' | 'special' | 'powerup' | 'dash' | 'interact' | 'wave' | 'blade' | 'storm' | 'barrage') => {
       const st = stateRef.current;
       if (!st || st.phase !== 'PLAYING') return;
       const p = st.player;
       const now = performance.now();
+      const arms = armsRef.current;
+
+      /** Flash, report, recoil and the spread upgrade for the shot just fired. */
+      const recoil = () => {
+        const shot = st.projectiles[st.projectiles.length - 1];
+        const triple = now < arms.tripleUntil;
+        if (triple) {
+          for (const side of [-1, 1]) st.projectiles.push({ ...shot, vy: shot.vy + side * 190, color: '#fb7185' });
+        }
+        fxRef.current?.muzzle(p.x + p.facing * 56, shot.y, p.facing > 0 ? 0 : Math.PI, '#fbbf24', triple ? 1.35 : 1);
+        if (st.mode !== 'stickman_run' && p.grounded) p.vx -= p.facing * 30;
+        soundEngine.playGunshot(triple ? 'burst' : 'pistol');
+      };
+
+      if (action === 'blade') {
+        if (p.climbing || arms.stormLeft > 0) return;
+        if (arms.live || (p.pose.startsWith('slash') && p.actionTimer > 0.05)) {
+          arms.queued = true;
+          return;
+        }
+        arms.step = now < arms.chainUntil ? (arms.step % 3) + 1 : 1;
+        arms.live = true;
+        arms.swung = false;
+        arms.queued = false;
+        arms.hits.clear();
+        p.pose = (['slash1', 'slash2', 'slash3'] as const)[arms.step - 1];
+        p.actionDuration = p.actionTimer = [0.27, 0.27, 0.4][arms.step - 1];
+        arms.chainUntil = now + p.actionDuration * 1000 + 340;
+        if (st.mode !== 'stickman_run') p.vx = p.facing * Math.max(Math.abs(p.vx) * 0.6, arms.step === 3 ? 330 : 200);
+        soundEngine.playSlash(arms.step);
+        return;
+      }
+      if (action === 'storm' || action === 'barrage') {
+        if (arms.stormLeft > 0 || arms.shotsLeft > 0 || p.climbing) return;
+        if (p.finisher < WEAPON_SPECIAL_COST) {
+          showBanner('Special charging', `${Math.round(p.finisher)}% of ${WEAPON_SPECIAL_COST}%. Landing hits fills it.`, '#cbd5e1', 900);
+          return;
+        }
+        p.finisher -= WEAPON_SPECIAL_COST;
+        if (action === 'storm') {
+          arms.stormLeft = 0.85;
+          arms.stormTick = 0;
+          p.invulnTimer = Math.max(p.invulnTimer, 1.05);
+          soundEngine.playSlam();
+          showBanner('Blade storm', undefined, '#7dd3fc', 900);
+        } else {
+          arms.shotsLeft = 14;
+          arms.shotTick = 0;
+          showBanner('Bullet storm', undefined, '#fbbf24', 900);
+        }
+        return;
+      }
 
       if (action === 'powerup') {
         if (!st.storedSpecial) {
@@ -1860,24 +1631,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       // === SIDE-VIEW MULTI-DECK ESCAPE ACTIONS ===
       if (st.mode === 'stickman_brawl') {
         if (action === 'jump') {
-          const onLadder = STATION_LADDERS.some(
-            (lad) => Math.abs(p.x - lad.x) < 40 && p.y >= lad.topY && p.y <= lad.bottomY + 12
+          // W climbs whenever there is ladder left above the player
+          const onLadder = stationMap.ladders.some(
+            (lad) => Math.abs(p.x - lad.x) < 34 && p.y > lad.topY + 8 && p.y <= lad.bottomY + 12
           );
-          if (onLadder) return;
+          if (p.climbing || (onLadder && now >= (p.climbLockUntil ?? 0))) return;
           if (p.grounded || p.coyoteTimer > 0 || p.jumpsLeft > 0) {
-            const isFirst = p.grounded || p.coyoteTimer > 0;
-            p.vy = isFirst ? -595 : -515;
-            p.grounded = false;
-            p.coyoteTimer = 0;
-            p.jumpsLeft = isFirst ? 1 : 0;
-            p.pose = 'jump';
-            const mp = getCharacterMotionProfile(activeCharacterIdRef.current);
-            p.squashX = 1 - 0.14 * mp.squashMult;
-            p.squashY = 1 + 0.18 * mp.squashMult;
-            p.squashVelX = 0;
-            p.squashVelY = 0;
-            soundEngine.playDash();
-            spawnParticles(p.x, p.y, '#bae6fd', 5, 110);
+            launchJump(p, p.grounded || p.coyoteTimer > 0);
           } else {
             p.jumpBufferTimer = getTwoDConfig(st.mode).movement.jumpBufferSeconds;
           }
@@ -1886,6 +1646,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
         if (action === 'dash') {
           if (p.stamina < 20 || p.dashCooldown > 0) return;
+          p.climbing = false;
+          p.climbLockUntil = now + 300;
           p.stamina = Math.max(0, p.stamina - 22);
           p.dashTimer = 0.22;
           p.dashCooldown = 0.45;
@@ -1938,7 +1700,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             stunOnly: isHeavy,
             life: isHeavy ? 0.78 : 0.65,
           });
-          soundEngine.playThrow();
+          recoil();
         }
         return;
       }
@@ -1946,20 +1708,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       // === JUMP (Killer Bean Raid & Glacier Run) ===
       if (action === 'jump') {
         if (p.grounded || p.coyoteTimer > 0 || p.jumpsLeft > 0) {
-          const isFirstJump = p.grounded || p.coyoteTimer > 0;
-          p.vy = isFirstJump ? -645 : -565;
-          p.grounded = false;
-          p.coyoteTimer = 0;
-          p.jumpsLeft = isFirstJump ? 1 : 0;
-          p.dashTimer = 0;
-          p.pose = 'jump';
-          const mp = getCharacterMotionProfile(activeCharacterIdRef.current);
-          p.squashX = 1 - 0.15 * mp.squashMult;
-          p.squashY = 1 + 0.2 * mp.squashMult;
-          p.squashVelX = 0;
-          p.squashVelY = 0;
-          soundEngine.playDash();
-          spawnParticles(p.x, p.y, '#bae6fd', 6, 120);
+          launchJump(p, p.grounded || p.coyoteTimer > 0);
         } else {
           p.jumpBufferTimer = getTwoDConfig(st.mode).movement.jumpBufferSeconds;
         }
@@ -2030,7 +1779,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             radius: 10,
             damage: 28,
           });
-          soundEngine.playThrow();
+          recoil();
         }
         return;
       }
@@ -2064,7 +1813,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           radius: 7,
           damage: now < p.rageUntil ? 32 : 22,
         });
-        soundEngine.playThrow();
+        recoil();
       } else if (action === 'heavy') {
         if (p.actionTimer > 0.08) return;
         p.pose = 'heavy';
@@ -2219,19 +1968,17 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
   const releaseJumpCut = useCallback(() => {
     const st = stateRef.current;
-    if (st && st.player.vy < -220) {
-      st.player.vy *= 0.64;
-    }
+    if (!st || !st.player.jumpHeld) return;
+    // One cut per jump: tapping the key again cannot kill the rise twice
+    st.player.jumpHeld = false;
+    if (st.player.vy < -180) st.player.vy *= PLATFORMER.jumpReleaseMult;
   }, []);
 
   const resetTouchInputs = useCallback(() => {
     keysRef.current = {};
     holdActionsRef.current.jab = false;
-    dpadPointerIdRef.current = null;
     canvasJumpPointersRef.current.clear();
     canvasSlidePointersRef.current.clear();
-    setDpadKnob({ x: 0, y: 0 });
-    setDpadDirs({ left: false, right: false, up: false, down: false });
   }, []);
 
   useEffect(() => {
@@ -2252,6 +1999,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       document.removeEventListener('visibilitychange', onVis);
     };
   }, [resetTouchInputs]);
+
+  const musicOn = phase === 'COUNTDOWN' || phase === 'PLAYING';
+  useEffect(() => {
+    if (!musicOn) return;
+    soundEngine.startMusic(activeLevelRef.current?.theme?.musicTag ?? 'alpine_dawn', selectedGameMode === 'stickman_brawl' ? 'calm' : 'drive');
+    return () => soundEngine.stopMusic();
+  }, [musicOn, selectedGameMode]);
 
   // Keyboard Listeners
   useEffect(() => {
@@ -2282,6 +2036,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       else if (k === 'j') triggerAction('jab');
       else if (k === 'k') triggerAction('heavy');
       else if (k === 'l') triggerAction('special');
+      else if (k === 'u') triggerAction('blade');
+      else if (k === 'o') triggerAction('storm');
+      else if (k === 'i') triggerAction('barrage');
       else if (k === 'q') triggerAction('powerup');
       else if (k === ' ') triggerAction('dash');
       else if (k === 'e') triggerAction('interact');
@@ -2320,6 +2077,116 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     let lastTs = performance.now();
     let hudSyncAcc = 0;
 
+    /** Brings course pieces on stage as the camera reaches them. */
+    const streamCourse = (st: NonNullable<typeof stateRef.current>) => {
+      const course = st.runCourse;
+      if (!course) return;
+      course.extendTo(st.runnerScroll + CANVAS_W + 1200);
+      while (
+        st.runSegment < course.segments.length &&
+        course.segments[st.runSegment].x - st.runnerScroll < CANVAS_W + 420
+      ) {
+        const seg = course.segments[st.runSegment];
+        const x = seg.x - st.runnerScroll;
+        st.runnerPlatforms.push({
+          x, y: seg.y, w: seg.w, baseY: seg.y, moving: seg.moving, crumbling: seg.crumbling, movePhase: seg.phase,
+        });
+        seg.hazards.forEach((hz, i) => {
+          const shape = RUN_HAZARDS[hz.kind];
+          const falls = hz.kind === 'falling_boulder';
+          st.runnerHazards.push({
+            id: `hz_${st.runSegment}_${i}`,
+            x: hz.x - st.runnerScroll - shape.w / 2,
+            y: falls ? -30 : seg.y - shape.lift,
+            w: shape.w,
+            h: shape.h,
+            kind: hz.kind,
+            hp: shape.hp,
+            vy: 0,
+            targetY: seg.y,
+            landed: falls ? false : undefined,
+          });
+        });
+        // Coins only appear once, so a respawn cannot farm them
+        seg.coins.forEach((c, i) => {
+          st.pickups.push({
+            id: `rp_${st.runSegment}_${i}`, x: c.x - st.runnerScroll, y: c.y, vy: 0, kind: c.gem ? 'gem' : 'drop',
+          });
+        });
+        seg.coins = [];
+        st.runSegment += 1;
+      }
+    };
+
+    /** Puts the runner on solid ground at or just past a point on the course. */
+    const placeRunner = (st: NonNullable<typeof stateRef.current>, worldX: number) => {
+      const course = st.runCourse;
+      if (!course) return;
+      course.extendTo(worldX + 1600);
+      const seg = course.segments.find((s) => s.x + s.w > worldX + 150) ?? course.segments[0];
+      const standX = Math.max(seg.x + 70, Math.min(worldX, seg.x + seg.w - 200));
+      const scroll = Math.max(0, standX - RUNNER_HOME_X);
+      const shift = st.runnerScroll - scroll;
+      st.pickups.forEach((pk) => { pk.x += shift; });
+      st.runnerScroll = scroll;
+      st.runnerPlatforms = [];
+      st.runnerHazards = [];
+      st.runSegment = Math.max(0, course.segments.findIndex((s) => s.x + s.w > scroll - 100));
+      streamCourse(st);
+      st.runnerHazards = st.runnerHazards.filter((hz) => hz.x > RUNNER_HOME_X + 380);
+      const p = st.player;
+      p.x = RUNNER_HOME_X;
+      p.y = seg.y - 70;
+      p.vx = 0;
+      p.vy = 0;
+      p.grounded = false;
+      p.jumpsLeft = 2;
+      st.runnerSpeed *= 0.55;
+    };
+
+    const setMovePose = (p: FighterEntity, sliding: boolean) => {
+      const cm = GAME_FEEL.characterMotion;
+      if (!p.grounded) {
+        p.pose = Math.abs(p.vy) < cm.apexVyThreshold ? 'apex' : p.vy < 0 ? 'jump' : 'fall';
+      } else if (sliding) p.pose = 'slide';
+      else if ((p.landingTimer ?? 0) > 0.08 && (p.landImpactStrength ?? 0) > 0.6 && Math.abs(p.vx) < 120) p.pose = 'land';
+      else if ((p.skidTimer ?? 0) > 0) p.pose = 'skid';
+      else p.pose = Math.abs(p.vx) > 40 ? 'run' : 'idle';
+    };
+
+    /** Horizontal movement and gravity shared by the raid and the station. */
+    const driveOnFoot = (
+      st: NonNullable<typeof stateRef.current>,
+      dir: number,
+      maxSpeed: number,
+      dt: number,
+      sliding: boolean
+    ) => {
+      const p = st.player;
+      const tuning = getTwoDConfig(st.mode).movement;
+      const prof = getCharacterMotionProfile(activeCharacterIdRef.current);
+      const staggered = p.pose === 'hurt' && p.actionTimer > 0;
+      const push = staggered ? 0 : dir;
+      const reversing =
+        p.grounded && push !== 0 && Math.sign(push) !== Math.sign(p.vx) &&
+        Math.abs(p.vx) > maxSpeed * GAME_FEEL.characterMotion.skidMinSpeedRatio;
+      if (reversing) {
+        p.skidTimer = 0.1;
+        if (Math.random() < dt * 30) spawnParticles(p.x - Math.sign(p.vx) * 10, p.y - 2, '#cbd5e1', 1, 65);
+      }
+      p.vx = accelerateX(p.vx, push * maxSpeed * (sliding ? 0.45 : p.actionTimer > 0 ? 0.85 : 1), dt, {
+        grounded: p.grounded,
+        accel: tuning.acceleration * 140 * prof.accelMult * (sliding ? 0.4 : 1),
+        friction: tuning.friction * 150 * prof.decelMult * (sliding || staggered ? 0.4 : 1),
+        airControl: prof.airControlMult,
+        grip: st.physics.grip,
+      });
+      p.vx += windGust(st.elapsed) * st.physics.windStrength * (p.grounded ? 420 : 1150) * dt;
+      if (push !== 0) p.facing = push > 0 ? 1 : -1;
+      if (p.actionTimer <= 0) setMovePose(p, sliding && p.grounded);
+      p.vy = accelerateY(p.vy, dt, st.physics.gravityMult, sliding && !p.grounded);
+    };
+
     const handlePlayerDamage = (dmg: number, knockX: number, knockY = 0) => {
       const st = stateRef.current;
       if (!st) return;
@@ -2355,13 +2222,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (p.hp <= 0) {
         if (st.checkpoint && st.checkpointRespawnAvailable) {
           st.checkpointRespawnAvailable = false;
-          if (st.mode === 'stickman_run') {
-            const rollbackDistance = Math.max(0, st.runnerScroll - st.checkpoint.runnerScroll);
-            st.runnerScroll = st.checkpoint.runnerScroll;
-            st.runnerPlatforms.forEach((platform) => { platform.x += rollbackDistance; });
-            st.runnerHazards.forEach((hazard) => { hazard.x += rollbackDistance; });
-            st.pickups.forEach((pickup) => { pickup.x += rollbackDistance; });
-          }
           p.x = st.checkpoint.x;
           p.y = st.checkpoint.y;
           p.vx = 0;
@@ -2369,6 +2229,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           p.hp = Math.max(1, Math.ceil(p.maxHp * 0.5));
           p.grounded = true;
           p.jumpsLeft = 2;
+          p.climbing = false;
+          if (st.mode === 'stickman_run') placeRunner(st, st.checkpoint.runnerScroll + RUNNER_HOME_X);
           p.invulnTimer = 1.8;
           p.pose = 'hurt';
           p.actionTimer = 0.35;
@@ -2415,12 +2277,186 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       st.score += 30 + st.combo * 5;
       st.player.finisher = Math.min(100, st.player.finisher + 18);
       st.shake = Math.max(st.shake, 6);
-      spawnParticles(e.x, e.y - 46, '#7dd3fc', 10, 210);
+      const heavy = dealt >= 38;
+      const dir = Math.sign(knockX) || st.player.facing;
+      fxRef.current?.impact(e.x - dir * 12, e.y - 50, dir, heavy ? '#fde68a' : '#e0f2fe', heavy ? 1.1 : 0.5);
+      fxRef.current?.label(e.x, e.y - 118, String(dealt), heavy ? '#fde047' : '#ffffff', heavy ? 26 : 19);
     };
 
-    const spawnDropBurst = (x: number, y: number, count: number, _includePowerUp = false) => {
+    /** One pass of the blade: foes, breakable scenery and incoming shots. */
+    const sweepBlade = (st: NonNullable<typeof stateRef.current>, reach: number, damage: number, heavy: boolean, around: boolean) => {
+      const p = st.player;
+      const { hits } = armsRef.current;
+      const within = (x: number, y: number, half: number) => {
+        const dx = (x - p.x) * p.facing;
+        return (around ? Math.abs(dx) < reach + half : dx > -30 - half && dx < reach + half) && Math.abs(y - (p.y - 45)) < 84;
+      };
+      let struck = false;
+      for (const e of [...st.enemies]) {
+        if (e.hp <= 0 || hits.has(e) || !within(e.x, e.y - 45, 20)) continue;
+        hits.add(e);
+        struck = true;
+        const guarded = e.isBoss && e.bossState === 'guard' && !heavy;
+        damageEnemy(e, guarded ? damage * 0.5 : damage, p.facing * (heavy ? 390 : 170), heavy ? -260 : -40);
+        if (heavy) st.hitStopUntil = Math.max(st.hitStopUntil, performance.now() + 85);
+      }
+      const chip = (x: number, y: number, color: string) => {
+        struck = true;
+        fxRef.current?.impact(x, y, p.facing, color, 0.6);
+      };
+      if (st.mode === 'stickman_wrestling') {
+        for (const obs of st.raidObstacles) {
+          if (hits.has(obs) || !within(obs.x, obs.y - obs.h / 2, obs.w / 2)) continue;
+          hits.add(obs);
+          obs.hp -= damage * 1.4;
+          chip(obs.x, obs.y - obs.h / 2, '#fbbf24');
+        }
+        for (const br of [...st.raidBarrels]) {
+          if (hits.has(br) || !within(br.x, br.y - 25, 18)) continue;
+          hits.add(br);
+          br.hp -= damage * 1.4;
+          chip(br.x, br.y - 25, '#fb923c');
+          if (br.hp > 0) continue;
+          st.raidBarrels.splice(st.raidBarrels.indexOf(br), 1);
+          st.cratesSmashed += 1;
+          st.score += 90;
+          st.shake = 14;
+          soundEngine.playExplosion();
+          fxRef.current?.shards(br.x, br.y - 24, '#fb923c', 18, 380);
+          fxRef.current?.ring(br.x, br.y - 24, 170, '#fdba74', 0.4);
+          spawnDropBurst(br.x, br.y, 2, true);
+          for (const e of st.enemies) {
+            if (Math.hypot(e.x - br.x, e.y - br.y) < 190) damageEnemy(e, 75, (e.x >= br.x ? 1 : -1) * 320, -240);
+          }
+        }
+      } else if (st.mode === 'stickman_brawl') {
+        for (const hz of [...st.stationHazards]) {
+          if ((hz.kind !== 'cargo_block' && hz.kind !== 'sabotage_mine') || hits.has(hz) || !within(hz.x, hz.y - hz.radius * 0.8, hz.radius)) continue;
+          hits.add(hz);
+          hz.hp -= damage * 1.4;
+          chip(hz.x, hz.y - hz.radius * 0.8, '#fb923c');
+          if (hz.kind === 'sabotage_mine' && hz.hp <= 0) {
+            st.stationHazards.splice(st.stationHazards.indexOf(hz), 1);
+            st.score += 35;
+            soundEngine.playExplosion();
+          }
+        }
+      } else {
+        for (const hz of [...st.runnerHazards]) {
+          if ((hz.kind !== 'crate' && hz.kind !== 'falling_boulder') || !within(hz.x + hz.w / 2, hz.y - hz.h / 2, hz.w / 2 + 24)) continue;
+          st.runnerHazards.splice(st.runnerHazards.indexOf(hz), 1);
+          st.cratesSmashed += 1;
+          st.drops += 2;
+          st.score += 65;
+          p.finisher = Math.min(100, p.finisher + 9);
+          chip(hz.x + hz.w / 2, hz.y - hz.h / 2, '#bae6fd');
+          fxRef.current?.shards(hz.x + hz.w / 2, hz.y - hz.h / 2, '#fbbf24', 12, 320);
+          soundEngine.playIceShatter();
+        }
+      }
+      for (const pr of st.projectiles) {
+        if (pr.owner !== 'enemy' || Math.hypot(pr.x - p.x, pr.y - (p.y - 48)) > reach + 18) continue;
+        pr.owner = 'player';
+        pr.vx = p.facing * Math.max(760, Math.abs(pr.vx) * 1.4);
+        pr.vy = 0;
+        pr.color = '#e0f2fe';
+        pr.damage = 32;
+        p.finisher = Math.min(100, p.finisher + 7);
+        fxRef.current?.impact(pr.x, pr.y, p.facing, '#ffffff', 0.6);
+        fxRef.current?.label(pr.x, pr.y - 26, 'Parry', '#e0f2fe', 18);
+        soundEngine.playClash();
+      }
+      if (struck) soundEngine.playBladeHit(heavy);
+    };
+
+    const stepArms = (st: NonNullable<typeof stateRef.current>, dt: number) => {
+      const arms = armsRef.current;
+      const p = st.player;
+      const now = performance.now();
+      const frost = now < arms.frostUntil;
+      const reach = frost ? 146 : 108;
+      const steel = frost ? '#38bdf8' : getRosterCharacter(toRosterCharacterId(activeCharacterIdRef.current)).colors.accentHex;
+
+      if (arms.stormLeft > 0) {
+        arms.stormLeft -= dt;
+        arms.stormTick -= dt;
+        p.pose = 'spin';
+        if (st.mode !== 'stickman_run') p.vx = p.facing * 470;
+        if (arms.stormTick <= 0) {
+          arms.stormTick = 0.14;
+          p.actionTimer = p.actionDuration = 0.28;
+          arms.hits.clear();
+          fxRef.current?.slash(p.x, p.y - 56, p.facing, 4, steel, reach + 26, () => [p.x, p.y - 56]);
+          soundEngine.playSlash(3);
+          sweepBlade(st, reach + 26, 22, false, true);
+        }
+        if (arms.stormLeft <= 0) {
+          p.actionTimer = 0;
+          arms.step = 2;
+          arms.chainUntil = now + 400;
+          arms.live = false;
+          triggerAction('blade');
+        }
+        return;
+      }
+
+      if (arms.live) {
+        // Getting hit or jumping into another move drops the swing
+        if (!p.pose.startsWith('slash') || p.actionTimer <= 0) arms.live = false;
+        else {
+          const t = 1 - p.actionTimer / p.actionDuration;
+          if (t > 0.2) {
+            if (!arms.swung) {
+              arms.swung = true;
+              const f = p.facing;
+              fxRef.current?.slash(p.x, p.y - 58, f, arms.step, steel, reach * 0.94, () => [p.x + f * 12, p.y - 58]);
+              if (frost && arms.step === 3) {
+                st.projectiles.push({
+                  x: p.x + f * 60, y: p.y - 52, vx: f * 760, vy: 0, owner: 'player', color: '#7dd3fc', radius: 20, damage: 30, piercing: true, life: 0.6,
+                });
+              }
+            }
+            sweepBlade(st, reach, [22, 25, 42][arms.step - 1] * (frost ? 1.45 : 1), arms.step === 3, false);
+            if (t > 0.58) arms.live = false;
+          }
+        }
+      } else if (arms.queued && p.actionTimer <= 0.05) {
+        arms.queued = false;
+        p.actionTimer = 0;
+        triggerAction('blade');
+      }
+
+      if (arms.shotsLeft > 0) {
+        arms.shotTick -= dt;
+        if (arms.shotTick <= 0) {
+          arms.shotTick = 0.055;
+          arms.shotsLeft -= 1;
+          p.pose = 'jab';
+          p.actionTimer = p.actionDuration = 0.12;
+          const spread = (Math.random() - 0.5) * 300;
+          st.projectiles.push({
+            x: p.x + p.facing * 30, y: p.y - 52, vx: p.facing * 1020, vy: spread, owner: 'player',
+            color: arms.shotsLeft % 2 ? '#fde047' : '#7dd3fc', radius: 8, damage: 17, life: st.mode === 'stickman_brawl' ? 0.6 : undefined,
+          });
+          fxRef.current?.muzzle(p.x + p.facing * 56, p.y - 52, p.facing > 0 ? spread / 1020 : Math.PI - spread / 1020, '#fbbf24', 1.2);
+          st.shake = Math.max(st.shake, 3.5);
+          if (st.mode !== 'stickman_run' && p.grounded) p.vx -= p.facing * 14;
+          soundEngine.playGunshot('burst');
+        }
+      }
+    };
+
+    const spawnDropBurst = (x: number, y: number, count: number, includePowerUp = false) => {
       const st = stateRef.current;
       if (!st) return;
+      if (includePowerUp && Math.random() < 0.28) {
+        const hurt = st.player.hp < st.player.maxHp * 0.5;
+        const kinds: Pickup2D['kind'][] = hurt ? ['medkit', 'shield'] : ['frost_blade', 'triple_shot', 'rage', 'shield'];
+        st.pickups.push({
+          id: `pw_${Math.random().toString(36).slice(2, 8)}`, x, y: y - 40, vy: -200, strategic: true,
+          kind: kinds[Math.floor(Math.random() * kinds.length)],
+        });
+      }
       for (let i = 0; i < count; i++) {
         st.pickups.push({
           id: `pk_${Math.random().toString(36).slice(2, 8)}`,
@@ -2453,7 +2489,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const airlockOpen = cluesFound >= st.escapeClues.length;
       const topY = feetY - 60;
 
-      for (const w of STATION_WALLS) {
+      for (const w of stationMap.walls) {
         if (w.doorId === 'wing_b' && wingBOpen) continue;
         if (w.doorId === 'airlock' && airlockOpen) continue;
         if (
@@ -2466,7 +2502,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
       }
       if (!ignoreFloorGrates) {
-        for (const lad of STATION_LADDERS) {
+        for (const lad of stationMap.ladders) {
           if (lad.airlockGated && !airlockOpen) continue;
           if (Math.abs(cx - lad.x) < 55) {
             if (
@@ -2499,7 +2535,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const cluesFound = st.escapeClues.filter((c) => c.collected).length;
       const wingBOpen = cluesFound >= WING_B_CLUES_REQUIRED;
       const airlockOpen = cluesFound >= st.escapeClues.length;
-      for (const w of STATION_WALLS) {
+      for (const w of stationMap.walls) {
         if (w.doorId === 'wing_b' && wingBOpen) continue;
         if (w.doorId === 'airlock' && airlockOpen) continue;
         if (
@@ -2543,9 +2579,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       x: number,
       feetY: number,
       st: NonNullable<typeof stateRef.current>
-    ): StationLadder | null => {
+    ): StationLadderSpec | null => {
       const airlockOpen = st.escapeClues.filter((c) => c.collected).length >= st.escapeClues.length;
-      for (const lad of STATION_LADDERS) {
+      for (const lad of stationMap.ladders) {
         if (Math.abs(x - lad.x) < 40) {
           const maxBottom = lad.airlockGated && !airlockOpen ? DECK2_FLOOR : lad.bottomY;
           if (feetY >= lad.topY && feetY <= maxBottom + 10) {
@@ -2588,9 +2624,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       if (isClimbing) {
         const lad = isOverLadderShaft(ent.x, candY, st);
-        const maxBottom = lad && lad.airlockGated && !airlockOpen ? DECK2_FLOOR : DECK3_FLOOR;
-        ent.y = Math.max(195, Math.min(maxBottom, candY));
-        ent.x += ((lad ? lad.x : ent.x) - ent.x) * 0.25;
+        const maxBottom = lad ? (lad.airlockGated && !airlockOpen ? DECK2_FLOOR : lad.bottomY) : DECK3_FLOOR;
+        ent.y = Math.max(lad ? lad.topY : 190, Math.min(maxBottom, candY));
+        ent.x += ((lad ? lad.x : ent.x) - ent.x) * 0.3;
         return { blockedX, hitFloor: ent.y >= maxBottom };
       }
 
@@ -2598,15 +2634,30 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         // Falling or walking along decks / shafts / catwalks
         ent.y = candY;
         // 1. Check Deck 1 (460) and Deck 2 (940) slabs + safety grates across shafts
-        const overShaft = STATION_LADDERS.find((l) => Math.abs(ent.x - l.x) < 46);
-        const canFallDownShaft = Boolean(overShaft && dropThroughCatwalks);
+        const shaftAt = (floorY: number) =>
+          stationMap.ladders.find((l) => Math.abs(ent.x - l.x) < 46 && ladderCrosses(l, floorY));
+        const deck2Shaft = shaftAt(DECK2_FLOOR);
+        const fallsDeck1 = Boolean(dropThroughCatwalks && shaftAt(DECK1_FLOOR));
+        const fallsDeck2 = Boolean(dropThroughCatwalks && deck2Shaft && (!deck2Shaft.airlockGated || airlockOpen));
 
-        if (!canFallDownShaft && prevY <= DECK1_FLOOR + 14 && ent.y >= DECK1_FLOOR && ent.y < DECK1_FLOOR + 52) {
+        // Cargo crates can be stood on
+        for (const hz of st.stationHazards) {
+          if (hz.kind !== 'cargo_block' || hz.hp <= 0) continue;
+          const half = hz.radius * 0.82;
+          const top = hz.y - half * 2;
+          if (Math.abs(ent.x - hz.x) < half + halfW && prevY <= top + 8 && ent.y >= top) {
+            ent.y = top;
+            ent.vy = 0;
+            return { blockedX, hitFloor: true };
+          }
+        }
+
+        if (!fallsDeck1 && prevY <= DECK1_FLOOR + 14 && ent.y >= DECK1_FLOOR && ent.y < DECK1_FLOOR + 52) {
           ent.y = DECK1_FLOOR;
           ent.vy = 0;
           hitFloor = true;
         } else if (
-          (!canFallDownShaft || (overShaft?.airlockGated && !airlockOpen)) &&
+          !fallsDeck2 &&
           prevY <= DECK2_FLOOR + 14 &&
           ent.y >= DECK2_FLOOR &&
           ent.y < DECK2_FLOOR + 52
@@ -2622,7 +2673,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
         // 2. Check One-Way Catwalks unless dropping through
         if (!hitFloor && !dropThroughCatwalks) {
-          for (const cw of STATION_CATWALKS) {
+          for (const cw of stationMap.catwalks) {
             if (ent.x >= cw.x - 10 && ent.x <= cw.x + cw.w + 10) {
               if (prevY <= cw.y + 12 && ent.y >= cw.y) {
                 ent.y = cw.y;
@@ -2732,48 +2783,21 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         const sliding = Boolean(keys['s'] || keys['arrowdown']);
         const moveDir = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
 
-        if (sliding && p.grounded) {
-          p.dropThroughUntil = now + 180;
-        }
+        // Tap S to drop off a ledge; holding it slides instead of falling through every floor
+        if (sliding && !p.downHeld && p.grounded && p.y < RAID_FLOOR - 1) p.dropThroughUntil = now + 170;
+        p.downHeld = sliding;
 
         const playerSlowed = now < (p.slowUntil || 0);
         const maxSpeed = 375 * characterSpeedMult * (now < p.rageUntil ? 1.2 : 1) * (playerSlowed ? 0.56 : 1);
+        if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
         if (p.dashTimer > 0) {
           p.vx *= Math.pow(0.24, dt);
+          p.vy = accelerateY(p.vy, dt, st.physics.gravityMult);
           p.pose = 'slide';
-          if (Math.random() < 0.7) spawnParticles(p.x, p.y - 36, '#38bdf8', 1, 60);
+          if (Math.random() < dt * 42) spawnParticles(p.x, p.y - 36, '#38bdf8', 1, 60);
         } else {
-          if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
-          const targetVx = moveDir * maxSpeed * (p.actionTimer > 0 ? 0.8 : 1);
-          const isReversing =
-            p.grounded &&
-            moveDir !== 0 &&
-            Math.sign(moveDir) !== Math.sign(p.vx) &&
-            Math.abs(p.vx) > maxSpeed * GAME_FEEL.characterMotion.skidMinSpeedRatio;
-          if (isReversing) {
-            p.skidTimer = 0.14;
-            if (Math.random() < 0.55) spawnParticles(p.x - Math.sign(p.vx) * 10, p.y - 2, '#cbd5e1', 1, 65);
-          }
-          const rate = p.grounded
-            ? moveDir !== 0
-              ? movementTuning.acceleration * motionProf.accelMult * (isReversing ? 1.25 : 1)
-              : movementTuning.friction * motionProf.decelMult
-            : (moveDir !== 0 ? movementTuning.acceleration : movementTuning.friction * 0.5) * motionProf.airControlMult;
-          p.vx += (targetVx - p.vx) * Math.min(1, dt * rate);
-          if (moveDir !== 0) p.facing = moveDir > 0 ? 1 : -1;
-          if (p.actionTimer <= 0) {
-            if (sliding && p.grounded) p.pose = 'slide';
-            else if (!p.grounded) {
-              p.pose = Math.abs(p.vy) < GAME_FEEL.characterMotion.apexVyThreshold ? 'apex' : p.vy < 0 ? 'jump' : 'fall';
-            } else if ((p.landingTimer ?? 0) > 0.08 && (p.landImpactStrength ?? 0) > 0.45) p.pose = 'land';
-            else if ((p.skidTimer ?? 0) > 0) p.pose = 'skid';
-            else if (Math.abs(p.vx) > 45) p.pose = 'run';
-            else p.pose = 'idle';
-          }
+          driveOnFoot(st, moveDir, maxSpeed, dt, sliding);
         }
-
-        if (sliding && !p.grounded) p.vy += 880 * dt;
-        p.vy += 1560 * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
 
@@ -2781,7 +2805,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         p.grounded = false;
         if (p.vy >= 0 && now > p.dropThroughUntil) {
           for (const pl of st.raidPlatforms) {
-            if (p.x >= pl.x && p.x <= pl.x + pl.w && p.y >= pl.y && p.y - p.vy * dt <= pl.y + 22) {
+            if (p.x >= pl.x - 10 && p.x <= pl.x + pl.w + 10 && p.y >= pl.y && p.y - p.vy * dt <= pl.y + 6) {
               p.y = pl.y;
               p.vy = 0;
               p.grounded = true;
@@ -2870,6 +2894,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               p.y > obs.y - obs.h + 6 &&
               p.y - 72 < obs.y &&
               p.dashTimer <= 0 &&
+              (!st.physics.pulsingLasers || isLaserLive(st.elapsed, obs.x)) &&
               (obs.hitCooldown || 0) <= 0
             ) {
               obs.hitCooldown = 0.75;
@@ -2910,13 +2935,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
         }
 
-        if (p.grounded && p.jumpBufferTimer > 0) {
-          p.jumpBufferTimer = 0;
-          p.vy = -645;
-          p.grounded = false;
-          p.jumpsLeft = 1;
-          soundEngine.playDash();
-        }
+        if (p.grounded && p.jumpBufferTimer > 0) launchJump(p, true);
 
         p.x = Math.max(45, Math.min(st.levelEndX + 40, p.x));
         const deadZone = GAME_FEEL.characterMotion.cameraDeadZone2D;
@@ -2935,7 +2954,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           0,
           Math.min(st.levelEndX - CANVAS_W + 170, p.camAnchorX + p.camLeadX - 360)
         );
-        st.cameraX += (targetCamX - st.cameraX) * Math.min(1, dt * 8.5);
+        st.cameraX += (targetCamX - st.cameraX) * ease(8.5, dt);
 
         // Close-range Spin Kick Hitbox (K) — hits enemies, obstacles, and explosive barrels!
         if (p.pose === 'heavy' && !p.hasHitCurrentSwing && p.actionTimer < p.actionDuration * 0.78) {
@@ -2987,7 +3006,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         // Enemy Syndicate AI & Tough Multi-Phase Gate Boss (archetypes, state machine, telegraphs, separation, cap)
         const eDt = dt * slowFactor;
         const raidAiStart = performance.now();
-        const raidLvlOrder = activeLevelRef.current?.order ?? st.waveOrBout;
+        const raidLvlOrder = activeLevelRef.current?.specLevel ?? st.waveOrBout;
         const raidBucket = Math.floor(st.elapsed * 60);
         let activeRaidAi = 0;
         for (let i = st.enemies.length - 1; i >= 0; i--) {
@@ -3125,7 +3144,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 e.aiState = 'idle';
               }
             }
-            e.facing = dx >= 0 ? 1 : -1;
+            if (Math.abs(dx) > 14) e.facing = dx >= 0 ? 1 : -1;
 
             // Resolve pending attack wind-up telegraph
             if ((e.windupTimer ?? 0) > 0) {
@@ -3177,7 +3196,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   e.pose = 'jab';
                   e.actionTimer = 0.24;
                   e.actionDuration = 0.24;
-                  e.aiCooldown = e.isBoss ? (bossPhase === 3 ? 0.62 : 0.78) : 1.35;
+                  e.aiCooldown = e.isBoss ? (bossPhase === 3 ? 0.62 : 0.78) : e.fireRate ?? 1.35;
                   st.projectiles.push({
                     x: e.x + e.facing * 24,
                     y: e.y - 54,
@@ -3186,7 +3205,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                     owner: 'enemy',
                     color: prof.accentHex,
                     radius: 7,
-                    damage: e.isBoss ? 15 : 10,
+                    damage: e.damage ?? 10,
                   });
                   soundEngine.playThrow();
                 }
@@ -3248,7 +3267,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 }
                 desiredVx += sepX;
               }
-              e.vx = e.vx * 0.72 + desiredVx * 0.28;
+              e.vx += (desiredVx - e.vx) * ease(12, eDt);
 
               // Support medic heals nearby wounded allies
               if (arch === 'support') {
@@ -3271,7 +3290,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 e.windupTimer = e.isBoss ? 0.34 : Math.min(0.4, prof.windupSec * 0.72);
                 e.windupKind = 'shot';
                 e.aiState = 'attack';
-                e.aiCooldown = e.isBoss ? 1.15 : 1.75;
+                e.aiCooldown = e.isBoss ? 1.15 : (e.fireRate ?? 1.35) + 0.4;
               }
             }
           } else {
@@ -3281,7 +3300,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
 
           const wasEnemyAirborne = !e.grounded;
-          e.vy += 1560 * eDt;
+          e.vy = accelerateY(e.vy, eDt, st.physics.gravityMult);
           e.x += e.vx * eDt;
           e.y += e.vy * eDt;
           if (e.y >= RAID_FLOOR) {
@@ -3331,7 +3350,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
           }
           if (e.patrolMinX !== undefined && e.patrolMaxX !== undefined) {
-            e.x = Math.max(e.patrolMinX, Math.min(e.patrolMaxX, e.x));
+            const held = Math.max(e.patrolMinX, Math.min(e.patrolMaxX, e.x));
+            if (held !== e.x) {
+              e.x = held;
+              e.vx = 0;
+            }
           }
 
           // Enemy Contact Check (Frost Shield deflects contact for 10s)
@@ -3343,7 +3366,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               spawnParticles(p.x, p.y - 42, '#38bdf8', 10, 180);
               soundEngine.playDash();
             } else if (p.dashTimer <= 0) {
-              handlePlayerDamage(e.isBoss ? 16 : 12, pushDir * 230);
+              handlePlayerDamage((e.damage ?? 10) + 2, pushDir * 230);
             }
           }
         }
@@ -3362,9 +3385,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             if (activeLevelRef.current?.kind === 'endless') {
               st.waveOrBout += 1;
               const nextStage = buildRaidStage(
-                Math.min(3, st.waveOrBout),
-                st.waveOrBout % 2 === 0 ? 'aurora_violet' : 'golden_frost',
-                Math.min(24, activeLevelRef.current.enemyCount + st.waveOrBout)
+                activeLevelRef.current,
+                Math.min(10, (activeLevelRef.current.specLevel ?? 5) + st.waveOrBout - 1),
+                st.waveOrBout % 2 === 0
               );
               st.levelEndX = nextStage.levelEndX;
               st.raidPlatforms = nextStage.platforms;
@@ -3381,33 +3404,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               p.slowUntil = 0;
               st.cameraX = 0;
               refillPlayerFullLife(`ENDLESS WAVE ${st.waveOrBout}`, 'Extraction cleared · next wave incoming.');
-            } else if (activeLevelRef.current || st.waveOrBout >= 3) {
+            } else {
               finishMatch(true);
               return;
-            } else {
-              st.waveOrBout += 1;
-              const nextStage = buildRaidStage(
-                st.waveOrBout,
-                st.waveOrBout === 2 ? 'aurora_violet' : 'golden_frost'
-              );
-              st.levelEndX = nextStage.levelEndX;
-              st.raidPlatforms = nextStage.platforms;
-              st.raidBarrels = nextStage.barrels;
-              st.raidObstacles = nextStage.obstacles;
-              st.airdropCooldown = 2.6;
-              st.enemies = nextStage.enemies;
-              st.pickups = nextStage.pickups;
-              st.projectiles = [];
-              p.x = 160;
-              p.y = RAID_FLOOR;
-              p.vx = 0;
-              p.vy = 0;
-              p.slowUntil = 0;
-              st.cameraX = 0;
-              refillPlayerFullLife(
-                `STAGE ${st.waveOrBout}: ${st.waveOrBout === 3 ? 'FINAL HQ RAID' : 'SKYBRIDGE ASSAULT'}!`,
-                'EXIT CLEARED · FULL HP RESTORED!'
-              );
             }
           }
         }
@@ -3420,54 +3419,55 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         const dx = (moveRight ? 1 : 0) - (moveLeft ? 1 : 0);
 
         const activeLadder = isOverLadderShaft(p.x, p.y, st);
-        const climbing = Boolean(activeLadder && (moveUp || (moveDown && p.y < DECK3_FLOOR - 4)));
-
         const playerSlowed = now < (p.slowUntil || 0);
         const maxSpeed = 315 * characterSpeedMult * (now < p.rageUntil ? 1.24 : 1) * (playerSlowed ? 0.54 : 1);
+        const ladderFloor =
+          activeLadder?.airlockGated && st.escapeClues.some((c) => !c.collected)
+            ? DECK2_FLOOR
+            : activeLadder?.bottomY ?? DECK3_FLOOR;
 
-        if (moveDown && p.grounded && !activeLadder) {
-          p.dropThroughUntil = now + 220;
+        // Grab a ladder with W/S and stay on it until stepping off or reaching the bottom
+        if (!activeLadder || p.dashTimer > 0) p.climbing = false;
+        else if (!p.climbing && now >= (p.climbLockUntil ?? 0) && Math.abs(p.x - activeLadder.x) < 34) {
+          const goesUp = moveUp && p.y > activeLadder.topY + 8 && (p.grounded || p.vy > -120);
+          const goesDown = moveDown && p.y < ladderFloor - 6;
+          if (goesUp || goesDown) {
+            p.climbing = true;
+            p.dropThroughUntil = 0;
+            p.actionTimer = 0;
+          }
         }
+        if (p.climbing && dx !== 0 && !moveUp && !moveDown) {
+          for (const deck of [DECK1_FLOOR, DECK2_FLOOR, DECK3_FLOOR]) {
+            if (p.y > deck && p.y < deck + 16) p.y = deck;
+          }
+          if (!collidesStationWall(p.x + dx * 46, p.y, 16, st)) {
+            p.climbing = false;
+            p.climbLockUntil = now + 260;
+            p.vx = dx * 200;
+            p.vy = 0;
+          }
+        }
+        const climbing = Boolean(p.climbing);
 
+        if (moveDown && !p.downHeld && p.grounded && !climbing) p.dropThroughUntil = now + 170;
+        p.downHeld = moveDown;
+
+        if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
         if (p.dashTimer > 0) {
           p.vx *= Math.pow(0.2, dt);
+          p.vy = accelerateY(p.vy, dt, st.physics.gravityMult);
           p.pose = 'slide';
-          if (Math.random() < 0.65) spawnParticles(p.x, p.y - 34, '#2dd4bf', 1, 55);
+          if (Math.random() < dt * 40) spawnParticles(p.x, p.y - 34, '#2dd4bf', 1, 55);
         } else if (climbing) {
-          if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
-          p.vx = dx * 110 * characterSpeedMult;
-          p.vy = moveUp ? -285 * characterSpeedMult : moveDown ? 295 * characterSpeedMult : 0;
-          if (dx !== 0) p.facing = dx > 0 ? 1 : -1;
-          p.grounded = false;
+          const dir = (moveDown ? 1 : 0) - (moveUp ? 1 : 0);
+          p.vx = 0;
+          p.vy += (dir * CLIMB_SPEED * characterSpeedMult * (playerSlowed ? 0.6 : 1) - p.vy) * ease(18, dt);
           p.jumpsLeft = 1;
-          if (p.actionTimer <= 0) p.pose = 'run';
+          p.runPhase = (p.runPhase ?? 0) + (Math.abs(p.vy) / 62) * Math.PI * dt;
+          if (p.actionTimer <= 0) p.pose = 'climb';
         } else {
-          if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
-          const isReversing =
-            p.grounded &&
-            dx !== 0 &&
-            Math.sign(dx) !== Math.sign(p.vx) &&
-            Math.abs(p.vx) > maxSpeed * GAME_FEEL.characterMotion.skidMinSpeedRatio;
-          if (isReversing) {
-            p.skidTimer = 0.14;
-            if (Math.random() < 0.5) spawnParticles(p.x - Math.sign(p.vx) * 10, p.y - 2, '#94a3b8', 1, 55);
-          }
-          const rate = p.grounded
-            ? dx !== 0
-              ? movementTuning.acceleration * motionProf.accelMult * (isReversing ? 1.2 : 1)
-              : movementTuning.friction * motionProf.decelMult
-            : (dx !== 0 ? movementTuning.acceleration : movementTuning.friction * 0.45) * motionProf.airControlMult;
-          p.vx += (dx * maxSpeed - p.vx) * Math.min(1, dt * rate);
-          if (dx !== 0) p.facing = dx > 0 ? 1 : -1;
-          p.vy += 1380 * dt;
-          if (p.actionTimer <= 0) {
-            if (!p.grounded) {
-              p.pose = Math.abs(p.vy) < GAME_FEEL.characterMotion.apexVyThreshold ? 'apex' : p.vy < 0 ? 'jump' : 'fall';
-            } else if ((p.landingTimer ?? 0) > 0.08 && (p.landImpactStrength ?? 0) > 0.45) p.pose = 'land';
-            else if ((p.skidTimer ?? 0) > 0) p.pose = 'skid';
-            else if (Math.abs(p.vx) > 35) p.pose = 'run';
-            else p.pose = 'idle';
-          }
+          driveOnFoot(st, dx, maxSpeed, dt, false);
         }
 
         const wasGrounded = p.grounded;
@@ -3477,20 +3477,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           p.vy * dt,
           16,
           climbing,
-          Boolean(moveDown || now < p.dropThroughUntil),
+          now < p.dropThroughUntil,
           st
         );
-        p.grounded = pStep.hitFloor && !climbing;
+        if (climbing && pStep.hitFloor) p.climbing = false;
+        if (pStep.blockedX) p.vx = 0;
+        p.grounded = pStep.hitFloor;
         if (p.grounded) {
           p.jumpsLeft = 2;
           p.coyoteTimer = movementTuning.coyoteSeconds;
-          if (p.jumpBufferTimer > 0) {
-            p.jumpBufferTimer = 0;
-            p.vy = -595;
-            p.grounded = false;
-            p.jumpsLeft = 1;
-            soundEngine.playDash();
-          }
+          if (p.jumpBufferTimer > 0) launchJump(p, true);
         } else if (wasGrounded && p.vy >= 0) {
           p.coyoteTimer = movementTuning.coyoteSeconds;
         }
@@ -3507,7 +3503,17 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
           const sameDeck = Math.abs(p.y - hz.y) < 32;
           const hDistX = Math.abs(p.x - hz.x);
-          if (hz.kind === 'cryo_spill' && sameDeck && hDistX < hz.radius + 8) {
+          if (hz.kind === 'sweep_laser') {
+            hz.x = (hz.baseX ?? hz.x) + Math.sin(st.elapsed * 1.15 + (hz.baseX ?? 0)) * hz.radius;
+            if (
+              Math.abs(p.x - hz.x) < 24 && p.y > hz.y - 74 && p.y <= hz.y + 8 &&
+              p.dashTimer <= 0 && now >= (hz.cooldownUntil || 0)
+            ) {
+              hz.cooldownUntil = now + 900;
+              handlePlayerDamage(14, (p.x >= hz.x ? 1 : -1) * 230, -220);
+              showBanner('SWEEPING LASER!', undefined, '#fb7185', 850);
+            }
+          } else if (hz.kind === 'cryo_spill' && sameDeck && hDistX < hz.radius + 8) {
             if (now >= p.shieldUntil) {
               p.slowUntil = Math.max(p.slowUntil || 0, now + 1400);
             }
@@ -3542,8 +3548,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         p.camLeadX = (p.camLeadX ?? 0) + (desiredLead - (p.camLeadX ?? 0)) * Math.min(1, dt * GAME_FEEL.characterMotion.cameraLookAheadRate);
         const targetCamX = Math.max(0, Math.min(STATION_W - CANVAS_W, p.camAnchorX + p.camLeadX - CANVAS_W * 0.45));
         const targetCamY = Math.max(0, Math.min(STATION_H - CANVAS_H, p.y - CANVAS_H * 0.65));
-        st.cameraX += (targetCamX - st.cameraX) * Math.min(1, dt * 8);
-        st.cameraY += (targetCamY - st.cameraY) * Math.min(1, dt * 7);
+        st.cameraX += (targetCamX - st.cameraX) * ease(8, dt);
+        st.cameraY += (targetCamY - st.cameraY) * ease(7, dt);
 
         const cluesFoundNow = st.escapeClues.filter((c) => c.collected).length;
         const wingBOpen = cluesFoundNow >= WING_B_CLUES_REQUIRED;
@@ -3615,7 +3621,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           if (stunned) {
             imp.pose = 'hurt';
             imp.vx = 0;
-            imp.vy += 1380 * dt;
+            imp.climbing = false;
+            imp.vy = accelerateY(imp.vy, dt, st.physics.gravityMult);
             stepSideViewStationEntity(imp, (imp.knockVx || 0) * dt, imp.vy * dt, 16, false, false, st);
             continue;
           }
@@ -3702,7 +3709,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 imp.actionTimer = 0.24;
                 imp.actionDuration = 0.24;
                 imp.facing = p.x >= imp.x ? 1 : -1;
-                for (const vySpread of st.waveOrBout >= 2 ? [-135, -60, 0, 60, 135] : [-100, 0, 100]) {
+                for (const vySpread of st.waveOrBout >= 8 ? [-135, -60, 0, 60, 135] : [-100, 0, 100]) {
                   st.projectiles.push({
                     x: imp.x + imp.facing * 24,
                     y: imp.y - 44,
@@ -3758,7 +3765,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 targetX = wp.x;
                 targetY = wp.y;
                 if ((imp.aiCooldown || 0) <= 0 && sameDeck && dist < 440 && dist > 64 && hasLoS) {
-                  imp.aiCooldown = Math.max(1.25, 2.15 - st.waveOrBout * 0.22);
+                  imp.aiCooldown = imp.fireRate ?? 1.6;
                   imp.pose = 'jab';
                   imp.actionTimer = 0.2;
                   imp.actionDuration = 0.2;
@@ -3766,12 +3773,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   st.projectiles.push({
                     x: imp.x + imp.facing * 20,
                     y: imp.y - 44,
-                    vx: imp.facing * (410 + st.waveOrBout * 28),
+                    vx: imp.facing * (400 + st.waveOrBout * 16),
                     vy: 0,
                     owner: 'enemy',
                     color: '#fb7185',
                     radius: 6.5,
-                    damage: 10 + st.waveOrBout * 2,
+                    damage: imp.damage ?? 12,
                     life: 1.25,
                   });
                   soundEngine.playThrow();
@@ -3802,7 +3809,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
               if (needNewPatrol) {
                 imp.aiCooldown = 2.6 + Math.random() * 1.8;
-                const edges = (STATION_GRAPH[impRoom.id] || []).filter(
+                const edges = (stationMap.graph[impRoom.id] || []).filter(
                   (e) =>
                     !(e.requires === 'wing_b' && !wingBOpen) &&
                     !(e.requires === 'airlock' && !allCluesCollected) &&
@@ -3856,10 +3863,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               const onTargetShaft = isOverLadderShaft(imp.x, imp.y, st);
 
               if (needDeckChange && onTargetShaft && Math.abs(targetX - imp.x) < 34) {
-                impClimbing = true;
-                impDropShaft = targetY > imp.y;
-                imp.vx = 0;
-                imp.vy = targetY > imp.y ? 205 : -205;
+                imp.climbing = true;
+                imp.climbTargetY = targetY;
               } else {
                 const dxMove = targetX - imp.x;
                 if (Math.abs(dxMove) > 10) {
@@ -3874,8 +3879,25 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
           }
 
+          // Finish a climb once started, so nobody dithers between two decks
+          if (imp.climbing) {
+            const goal = imp.climbTargetY ?? imp.y;
+            const left = goal - imp.y;
+            if (Math.abs(left) < 6 || !isOverLadderShaft(imp.x, imp.y, st)) {
+              imp.climbing = false;
+              if (Math.abs(left) < 6) imp.y = goal;
+              imp.vy = 0;
+            } else {
+              impClimbing = true;
+              impDropShaft = left > 0;
+              imp.vx = 0;
+              imp.vy = Math.sign(left) * 205;
+              imp.runPhase = (imp.runPhase ?? 0) + (205 / 62) * Math.PI * dt;
+            }
+          }
+
           if (!impClimbing) {
-            imp.vy += 1380 * dt;
+            imp.vy = accelerateY(imp.vy, dt, st.physics.gravityMult);
           }
 
           const prevX = imp.x;
@@ -3902,7 +3924,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           if (imp.actionTimer <= 0) {
             if (!imp.grounded && !impClimbing) imp.pose = imp.vy < 0 ? 'jump' : 'fall';
-            else if (impClimbing || Math.abs(imp.x - prevX) > 0.35) imp.pose = 'run';
+            else if (impClimbing) imp.pose = 'climb';
+            else if (Math.abs(imp.x - prevX) > 14 * dt) imp.pose = 'run';
             else imp.pose = 'idle';
           }
 
@@ -3921,7 +3944,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               imp.pose = 'jab';
               imp.actionTimer = 0.22;
               imp.actionDuration = 0.22;
-              handlePlayerDamage(imp.isBoss ? 22 : 18, pushDir * 250, -180);
+              handlePlayerDamage((imp.damage ?? 14) + 3, pushDir * 250, -180);
             }
           }
         }
@@ -3940,55 +3963,50 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             soundEngine.playBell(2);
             if (activeLevelRef.current?.kind === 'endless') {
               st.waveOrBout += 1;
-              const nextSec = buildEscapeSector(Math.min(3, st.waveOrBout), 4 + st.waveOrBout);
+              const nextSec = buildEscapeSector(
+                activeLevelRef.current,
+                Math.min(10, (activeLevelRef.current.specLevel ?? 5) + st.waveOrBout - 1),
+                st.waveOrBout % 2 === 0
+              );
               st.escapeClues = nextSec.clues;
               st.stationHazards = nextSec.hazards;
               st.enemies = nextSec.imposters;
               st.pickups = nextSec.pickups;
               st.projectiles = [];
-              p.x = 930;
-              p.y = DECK2_FLOOR;
+              p.x = nextSec.start.x;
+              p.y = nextSec.start.y;
               p.vx = 0;
               p.vy = 0;
+              p.climbing = false;
               p.slowUntil = 0;
               st.radarPingUntil = now + 2600;
               refillPlayerFullLife(`ENDLESS SECTOR ${st.waveOrBout}`, 'Airlock cleared · next sector incoming.');
-            } else if (activeLevelRef.current || st.waveOrBout >= 3) {
+            } else {
               finishMatch(true);
               return;
-            } else {
-              st.waveOrBout += 1;
-              const nextSec = buildEscapeSector(st.waveOrBout);
-              st.escapeClues = nextSec.clues;
-              st.stationHazards = nextSec.hazards;
-              st.enemies = nextSec.imposters;
-              st.pickups = nextSec.pickups;
-              st.projectiles = [];
-              p.x = 930;
-              p.y = DECK2_FLOOR;
-              p.vx = 0;
-              p.vy = 0;
-              p.slowUntil = 0;
-              st.radarPingUntil = now + 2600;
-              refillPlayerFullLife(
-                `SECTOR ${st.waveOrBout}: FIND ${st.escapeClues.length} CLUES!`,
-                'AIRLOCK CLEARED · FULL HP RESTORED!'
-              );
             }
           }
         }
       } else {
         // === MODE 3: STICKMAN GLACIER RUN (WITH DROPPED HAZARDS & END-OF-LEVEL BOSS) ===
         const playerSlowed = now < (p.slowUntil || 0);
-        const turbo = now < p.rageUntil ? 1.35 : 1;
-        st.runnerSpeed = Math.min(640, (370 + st.elapsed * 2.1) * characterSpeedMult * turbo * (playerSlowed ? 0.68 : 1));
+        const turbo = now < p.rageUntil ? 1.25 : 1;
+        const runSpec = getGlacierRunLevelSpec(activeLevelRef.current?.specLevel ?? 1);
+        // Speed builds over the course, and hits, slush and starts are eased instead of snapping
+        const pace = Math.min(1, (st.runnerScroll / Math.max(1, st.levelEndX)) * 1.15);
+        const targetSpeed = Math.min(
+          760,
+          (runSpec.baseSpeed + (runSpec.maxSpeed - runSpec.baseSpeed) * pace) *
+            characterSpeedMult * turbo * (playerSlowed ? 0.68 : 1)
+        );
+        st.runnerSpeed += (targetSpeed - st.runnerSpeed) * ease(targetSpeed > st.runnerSpeed ? 2.4 : 5, dt);
         st.runnerScroll += st.runnerSpeed * dt;
         st.score += st.runnerSpeed * dt * 0.04;
 
         const distMeters = Math.floor(st.runnerScroll / 16);
         const runnerBossAlive = st.enemies.some((e) => e.isBoss);
         const runnerLevel = activeLevelRef.current;
-        const baseTargetMeters = Math.round((runnerLevel?.stageLengthMult ?? 1) * 900);
+        const baseTargetMeters = runSpec.stageDistanceM;
         const targetMeters = baseTargetMeters + (runnerLevel?.kind === 'endless' ? (st.waveOrBout - 1) * 420 : 0);
         if (
           !runnerBossAlive &&
@@ -4046,7 +4064,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           runnerLevel &&
           runnerLevel.kind !== 'boss' &&
           runnerLevel.kind !== 'endless' &&
-          runnerLevel.kind !== 'bonus' &&
           distMeters >= targetMeters
         ) {
           finishMatch(true);
@@ -4086,15 +4103,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 `ENDLESS WAVE ${st.waveOrBout}`,
                 'Boss defeated · the next wave is approaching.'
               );
-            } else if (runnerLevel || st.waveOrBout >= 3) {
+            } else {
               finishMatch(true);
               return;
-            } else {
-              st.waveOrBout += 1;
-              refillPlayerFullLife(
-                `LEVEL ${st.waveOrBout} UNLOCKED!`,
-                'BOSS DEFEATED · FULL HP RESTORED!'
-              );
             }
             continue;
           }
@@ -4116,8 +4127,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 st.projectiles.push({
                   x: b.x - 28,
                   y: b.y - 48,
-                  vx: -(540 + (bPhase - 1) * 45),
+                  vx: -(480 + (bPhase - 1) * 45) * Math.max(1, runSpec.hazardSpeedMult),
                   vy: aimVy + fv,
+                  life: 3,
                   owner: 'enemy',
                   color: bPhase === 3 ? '#facc15' : '#f43f5e',
                   radius: 9,
@@ -4199,36 +4211,38 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         const sliding = Boolean(keys['s'] || keys['arrowdown']);
-        if (sliding && !p.grounded) p.vy += 1100 * dt;
-        p.pose = !p.grounded
-          ? Math.abs(p.vy) < GAME_FEEL.characterMotion.apexVyThreshold
-            ? 'apex'
-            : p.vy < 0
-            ? 'jump'
-            : 'fall'
-          : sliding
-          ? 'slide'
-          : (p.landingTimer ?? 0) > 0.08 && (p.landImpactStrength ?? 0) > 0.45
-          ? 'land'
-          : 'run';
-
-        p.vy += 1580 * dt;
-        p.y += p.vy * dt;
+        const drift = (keys['d'] || keys['arrowright'] ? 1 : 0) - (keys['a'] || keys['arrowleft'] ? 1 : 0);
 
         for (const plat of st.runnerPlatforms) {
           plat.x -= st.runnerSpeed * dt;
           if (plat.moving && plat.baseY !== undefined) {
-            plat.y =
-              plat.baseY +
-              Math.sin(st.elapsed * GLACIER_RUN_2D_CONFIG.platformMotion.cyclesPerSecond + (plat.movePhase || 0)) *
-                GLACIER_RUN_2D_CONFIG.platformMotion.amplitude;
+            const { cyclesPerSecond, amplitude } = GLACIER_RUN_2D_CONFIG.platformMotion;
+            const nextY = plat.baseY + Math.sin(st.elapsed * cyclesPerSecond + (plat.movePhase || 0)) * amplitude;
+            // Riders move with the lift, up and down
+            if (p.grounded && Math.abs(p.y - plat.y) < 2 && p.x >= plat.x - 14 && p.x <= plat.x + plat.w + 14) p.y = nextY;
+            plat.y = nextY;
           }
           if (plat.crumbleTimer !== undefined) plat.crumbleTimer -= dt;
         }
+
+        if (p.actionTimer > 0) p.actionTimer = Math.max(0, p.actionTimer - dt);
+        if (p.actionTimer <= 0) {
+          setMovePose(p, sliding && p.grounded);
+          if (p.pose === 'idle') p.pose = 'run';
+        }
+        // A spring holds the runner near the left; hits, gusts and A/D push against it
+        const homeX = RUNNER_HOME_X + drift * 95 + windGust(st.elapsed) * st.physics.windStrength * 120;
+        const spring = st.physics.grip < 1 ? 16 : 34;
+        p.vx += ((homeX - p.x) * spring - p.vx * 2 * Math.sqrt(spring)) * dt;
+        p.x = Math.max(70, Math.min(560, p.x + p.vx * dt));
+        p.vy = accelerateY(p.vy, dt, st.physics.gravityMult, sliding && !p.grounded);
+        p.y += p.vy * dt;
+
         for (const hz of st.runnerHazards) {
           hz.x -= st.runnerSpeed * dt;
-          if (hz.kind === 'falling_boulder' && !hz.landed) {
-            hz.vy = (hz.vy || 0) + 980 * dt;
+          // Boulders let go as the runner closes in, not while still off screen
+          if (hz.kind === 'falling_boulder' && !hz.landed && hz.x < p.x + st.runnerSpeed * 1.25) {
+            hz.vy = (hz.vy || 0) + 1150 * runSpec.hazardSpeedMult * dt;
             hz.y += hz.vy * dt;
             const ty = hz.targetY ?? 450;
             if (hz.y >= ty) {
@@ -4245,84 +4259,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         st.runnerPlatforms = st.runnerPlatforms.filter(
           (pl) => pl.x + pl.w > -120 && (pl.crumbleTimer === undefined || pl.crumbleTimer > 0)
         );
-        const lastPlat = st.runnerPlatforms[st.runnerPlatforms.length - 1];
-        if (lastPlat && lastPlat.x + lastPlat.w < CANVAS_W + 450) {
-          const platformOrdinal = st.runnerPlatformOrdinal++;
-          const runnerSeed = runnerLevel?.dailySeed ?? runnerLevel?.order ?? 1;
-          const gapRoll = deterministicUnit(runnerSeed, platformOrdinal * 7);
-          const heightRoll = deterministicUnit(runnerSeed, platformOrdinal * 7 + 1);
-          const widthRoll = deterministicUnit(runnerSeed, platformOrdinal * 7 + 2);
-          const gapFrequency = Math.max(0.5, runnerLevel?.gapFrequency ?? 1);
-          const gap = (runnerBossAlive ? 65 + gapRoll * 65 : 90 + gapRoll * 125) / gapFrequency;
-          const nx = lastPlat.x + lastPlat.w + gap;
-          const ny = runnerBossAlive
-            ? 455
-            : Math.max(310, Math.min(520, lastPlat.y + (heightRoll - 0.5) * 140));
-          const nw = runnerBossAlive ? 420 : 280 + widthRoll * 340;
-          const movingPlatformCount = runnerLevel?.movingPlatforms ?? 0;
-          const crumblingPlatformCount = runnerLevel?.crumblingPlatforms ?? 0;
-          const moving = platformOrdinal % 6 < movingPlatformCount;
-          const crumbling = platformOrdinal % 6 < crumblingPlatformCount;
-          st.runnerPlatforms.push({
-            x: nx,
-            y: ny,
-            w: nw,
-            moving,
-            baseY: ny,
-            movePhase: gapRoll * Math.PI * 2,
-            crumbling,
-          });
-
-          let coinIndex = 0;
-          for (let px = nx + 55; px < nx + nw - 55; px += 65) {
-            const coinRoll = deterministicUnit(runnerSeed, platformOrdinal * 101 + coinIndex);
-            if (coinRoll < 0.7) {
-              st.pickups.push({
-                id: `rp_${platformOrdinal}_${coinIndex}`,
-                x: px,
-                y: ny - 48 - (deterministicUnit(runnerSeed, platformOrdinal * 101 + coinIndex + 40) < 0.35 ? 55 : 0),
-                vy: 0,
-                kind: coinRoll > 0.52 ? 'gem' : 'drop',
-              });
-            }
-            coinIndex += 1;
-          }
-          const safeZoneRoll = deterministicUnit(runnerSeed, platformOrdinal * 17 + 3);
-          const hazardRoll = deterministicUnit(runnerSeed, platformOrdinal * 17 + 4);
-          const safeZoneChance = (runnerLevel?.safeZoneLengthMult ?? 1) * 0.28;
-          const hazardChance = Math.min(0.96, 0.3 + ((runnerLevel?.hazardDensity ?? 1) - 0.7) * 0.42);
-          if (!runnerBossAlive && nw > 260 && safeZoneRoll >= safeZoneChance && hazardRoll < hazardChance) {
-            const roll = deterministicUnit(runnerSeed, platformOrdinal * 17 + 5);
-            if (roll < 0.24) {
-              st.runnerHazards.push({ id: `hz_${platformOrdinal}`, x: nx + nw * 0.55, y: ny, w: 38, h: 36, kind: 'spike', hp: 99 });
-            } else if (roll < 0.46) {
-              st.runnerHazards.push({ id: `hz_${platformOrdinal}`, x: nx + nw * 0.52, y: ny - 54, w: 58, h: 48, kind: 'icicle', hp: 99 });
-            } else if (roll < 0.68) {
-              st.runnerHazards.push({ id: `hz_${platformOrdinal}`, x: nx + nw * 0.62, y: ny, w: 44, h: 48, kind: 'crate', hp: 1 });
-            } else if (roll < 0.85) {
-              st.runnerHazards.push({
-                id: `hz_${platformOrdinal}`,
-                x: nx + nw * 0.5,
-                y: -30,
-                w: 44,
-                h: 44,
-                kind: 'falling_boulder',
-                hp: 2,
-                vy: 30,
-                targetY: ny,
-                landed: false,
-              });
-            } else {
-              st.runnerHazards.push({ id: `hz_${platformOrdinal}`, x: nx + nw * 0.42, y: ny, w: 92, h: 14, kind: 'sludge', hp: 99 });
-            }
-          }
-        }
+        streamCourse(st);
 
         const wasGrounded = p.grounded;
         p.grounded = false;
         for (const pl of st.runnerPlatforms) {
           if (p.x >= pl.x - 14 && p.x <= pl.x + pl.w + 14 && p.vy >= 0) {
-            if (p.y >= pl.y && p.y - p.vy * dt <= pl.y + 20) {
+            if (p.y >= pl.y && p.y - p.vy * dt <= pl.y + 10) {
               p.y = pl.y;
               p.vy = 0;
               p.grounded = true;
@@ -4333,11 +4276,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 showBanner('CRUMBLING ICE!', 'Move before the ledge gives way.', '#fbbf24', 800);
               }
               if (p.jumpBufferTimer > 0) {
-                p.jumpBufferTimer = 0;
-                p.vy = -645 * (playerSlowed ? 0.9 : 1);
-                p.grounded = false;
-                p.jumpsLeft = 1;
-                soundEngine.playDash();
+                launchJump(p, true);
+                break;
               }
             }
           }
@@ -4353,13 +4293,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         if (p.y > CANVAS_H + 80) {
-          handlePlayerDamage(25, 0);
-          const safePlat = st.runnerPlatforms.find((pl) => pl.x + pl.w > 180) || st.runnerPlatforms[0];
-          if (p.y > CANVAS_H + 80 && safePlat) {
-            p.x = Math.max(180, Math.min(340, safePlat.x + 80));
-            p.y = safePlat.y - 120;
-            p.vy = 0;
-          }
+          const scrollBefore = st.runnerScroll;
+          // Nothing protects from a fall
+          p.invulnTimer = 0;
+          p.shieldUntil = 0;
+          handlePlayerDamage(36, 0);
+          if (p.hp <= 0) return;
+          // A checkpoint rescue has already moved the runner back
+          if (st.runnerScroll === scrollBefore) placeRunner(st, scrollBefore + p.x);
+          p.invulnTimer = Math.max(p.invulnTimer, 1.3);
         }
 
         const playerTop = p.y - (sliding ? 34 : 78);
@@ -4393,9 +4335,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         });
       }
 
+      stepArms(st, dt);
+
       // === PROJECTILES (Across All 3 Modes) ===
       for (let i = st.projectiles.length - 1; i >= 0; i--) {
         const pr = st.projectiles[i];
+        // A checkpoint respawn clears every shot midway through this loop
+        if (!pr) continue;
         const pDt = pr.owner === 'enemy' ? dt * slowFactor : dt;
         pr.x += pr.vx * pDt;
         pr.y += pr.vy * pDt;
@@ -4603,7 +4549,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               }
             }
           } else {
-            for (const cw of STATION_CATWALKS) {
+            for (const cw of stationMap.catwalks) {
               if (pk.vy >= 0 && pk.x >= cw.x && pk.x <= cw.x + cw.w && pk.y >= cw.y - 16 && pk.y - pk.vy * dt <= cw.y + 8) {
                 pk.y = cw.y - 16;
                 pk.vy = 0;
@@ -4650,7 +4596,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             p.magnetUntil = now + getTwoDConfig(st.mode).powerUpDurations.magnet * 1000;
             soundEngine.playPickup('power');
             showBanner(`DROP MAGNET (${getTwoDConfig(st.mode).powerUpDurations.magnet}s)`, undefined, '#c084fc', 900);
-          } else if (isStoredSpecial) {
+          } else if (pk.kind === 'frost_blade') {
+            armsRef.current.frostUntil = now + 10000;
+            soundEngine.playPickup('power');
+            showBanner('Frost blade (10s)', 'Longer reach, and the third cut throws ice', '#7dd3fc', 1300);
+          } else if (pk.kind === 'triple_shot') {
+            armsRef.current.tripleUntil = now + 10000;
+            soundEngine.playPickup('power');
+            showBanner('Triple shot (10s)', undefined, '#fb7185', 1100);
+          } else if (pk.kind === 'slow_mo' || pk.kind === 'mega_shot') {
             st.storedSpecial = pk.kind;
             soundEngine.playPickup('power');
             showBanner(
@@ -4675,7 +4629,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const stride2D = GAME_FEEL.characterMotion.strideLength2D * motionProf.strideMult;
       const stepSurface: 'snow' | 'ice' | 'metal' | 'stone' =
         st.mode === 'stickman_brawl' ? 'metal' : st.mode === 'stickman_run' ? 'snow' : 'stone';
-      if (p.grounded && p.pose === 'run' && horizSpeed > 25) {
+      const upperBodyOnly = p.pose === 'jab' || p.pose === 'hurt' || p.pose === 'wave';
+      if (p.grounded && (p.pose === 'run' || upperBodyOnly) && horizSpeed > 25) {
         const prevPhase = p.runPhase ?? 0;
         const nextPhase = prevPhase + (horizSpeed / stride2D) * Math.PI * 2 * dt;
         p.runPhase = nextPhase;
@@ -4688,7 +4643,18 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         p.lastStepSign = undefined;
       }
 
-      if (!groundedAtStepStart && p.grounded) {
+      // Enemy strides follow the ground they actually covered
+      if (st.mode !== 'stickman_run') {
+        for (const e of st.enemies) {
+          const moved = Math.abs(e.x - (e.lastX ?? e.x));
+          e.lastX = e.x;
+          if (e.pose === 'climb') continue;
+          e.runPhase = (e.runPhase ?? 0) + (moved / GAME_FEEL.characterMotion.strideLength2D) * Math.PI * 2;
+          if (e.pose === 'run' && moved < 12 * dt) e.pose = 'idle';
+        }
+      }
+
+      if (!groundedAtStepStart && p.grounded && preLandVy > 60) {
         const impactStrength = Math.max(0.25, Math.min(1, preLandVy / 680));
         p.landImpactStrength = impactStrength;
         p.landingTimer = getTwoDConfig(st.mode).presentation.landingSeconds * (0.75 + impactStrength * 0.65);
@@ -4740,21 +4706,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     const drawScene = (nowMs: number) => {
       const st = stateRef.current;
       const mode = st ? st.mode : selectedGameMode;
-      const mapId = st ? st.mapId : selectedMapId;
-      const basePal = getMapBackdropColors(mapId);
-      const lvlTheme = activeLevelRef.current?.theme;
-      const pal = lvlTheme
-        ? {
-            skyTop: lvlTheme.skyTopHex,
-            skyBot: lvlTheme.skyBotHex,
-            ridgeFar: lvlTheme.fogHex,
-            ridgeNear: lvlTheme.groundHex,
-            floorFill: lvlTheme.roadHex,
-            floorTrim: lvlTheme.accentHex,
-            accent: lvlTheme.accentHex,
-            particle: lvlTheme.particleHex,
-          }
-        : basePal;
+      const lvlTheme = activeLevelRef.current?.theme ?? LEVEL_THEMES.dawn_village;
+      const footing = (f: FighterEntity): 'planted' | 'running' | 'airborne' =>
+        !f.grounded ? 'airborne' : mode === 'stickman_run' || Math.abs(f.vx) > 40 ? 'running' : 'planted';
 
       ctx.save();
       ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
@@ -4768,7 +4722,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       if (mode === 'stickman_brawl') {
         // === SIDE-VIEW MULTI-ROOM STATION CUTAWAY ===
-        ctx.fillStyle = lvlTheme ? lvlTheme.skyTopHex : '#050d1a';
+        ctx.fillStyle = lvlTheme.skyTopHex;
         ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
         const camX = st ? st.cameraX : 330;
@@ -4787,6 +4741,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           wallShade.addColorStop(0.72, 'rgba(7, 18, 32, 0.02)');
           wallShade.addColorStop(1, 'rgba(3, 9, 18, 0.36)');
           ctx.fillStyle = wallShade;
+          ctx.fillRect(r.x, r.y, r.w, r.h);
+
+          // Outside light of the level's theme washes every room
+          const wash = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h);
+          wash.addColorStop(0, withAlpha(lvlTheme.skyBotHex, 0.62));
+          wash.addColorStop(1, withAlpha(lvlTheme.accentHex, 0.1));
+          ctx.fillStyle = wash;
           ctx.fillRect(r.x, r.y, r.w, r.h);
 
           ctx.fillStyle = 'rgba(148, 163, 184, 0.08)';
@@ -4841,7 +4802,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         drawStationRoomArchitecture(ctx, airlockOpen, nowMs * 0.001);
 
         // One-Way Elevated Mezzanine Catwalks
-        for (const cw of STATION_CATWALKS) {
+        for (const cw of stationMap.catwalks) {
           ctx.fillStyle = '#0f2744';
           ctx.fillRect(cw.x, cw.y, cw.w, 10);
           ctx.fillStyle = '#38bdf8';
@@ -4866,7 +4827,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         // Walls, Deck Floor Slabs & Locked/Unlocked Blast Doors
-        for (const w of STATION_WALLS) {
+        for (const w of stationMap.walls) {
           const isHorizontal = w.w > w.h;
           if (w.doorId === 'wing_b') {
             ctx.fillStyle = wingBOpen ? 'rgba(56, 189, 248, 0.14)' : 'rgba(245, 158, 11, 0.72)';
@@ -4910,7 +4871,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         // Vertical Inter-Deck Ladder Shafts (drawn over open floor gaps)
-        for (const lad of STATION_LADDERS) {
+        for (const lad of stationMap.ladders) {
           const maxB = lad.airlockGated && !airlockOpen ? DECK2_FLOOR : lad.bottomY;
           ctx.strokeStyle = '#94a3b8';
           ctx.lineWidth = 3;
@@ -4999,10 +4960,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           // Side-View Grounded Imposter Stickmen & Airlock Boss NPC (y = feetY)
           for (const imp of st.enemies) {
             drawStickmanCharacter(ctx, {
+              animKey: imp,
               x: imp.x,
               y: imp.y,
               facing: imp.facing,
               pose: imp.pose,
+              footing: footing(imp),
+              runPhase: imp.runPhase,
               animTime: st.elapsed + imp.x * 0.01,
               actionProgress: imp.actionDuration > 0 ? 1 - imp.actionTimer / imp.actionDuration : 0,
               scale: imp.isBoss ? 1.32 : 0.96,
@@ -5022,10 +4986,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           // Grounded Player Lofi Yeti Stickman (y = feetY)
           const p = st.player;
           drawStickmanCharacter(ctx, {
+            animKey: p,
             x: p.x,
             y: p.y,
             facing: p.facing,
             pose: p.pose,
+            footing: footing(p),
             landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
             runPhase: p.runPhase,
             squashX: p.squashX ?? 1,
@@ -5046,7 +5012,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             maxHp: p.maxHp,
             label: playerName,
             flashHit: p.flashTimer > 0,
-            weapon: 'scanner',
+            weapon: p.pose.startsWith('slash') || p.pose === 'spin' ? 'sword' : 'scanner',
           });
           // Dynamic 2D glow halo for active special abilities (decoy clones + chain laser)
           decoyClones2DRef.current = decoyClones2DRef.current.filter((d) => nowMs < d.expiresAt);
@@ -5054,6 +5020,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             ctx.save();
             ctx.globalAlpha = 0.52;
             drawStickmanCharacter(ctx, {
+              hideNameplate: true,
               x: dc.x,
               y: dc.y,
               facing: p.facing,
@@ -5123,15 +5090,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
 
           // Projectiles & Particles in Station World Space
-          for (const pr of st.projectiles) {
-            ctx.fillStyle = pr.color;
-            ctx.beginPath();
-            ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
+          for (const pr of st.projectiles) drawTracer(ctx, pr);
           for (const pt of st.particles) {
             ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
             ctx.fillStyle = pt.color;
@@ -5140,6 +5099,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             ctx.fill();
           }
           ctx.globalAlpha = 1;
+          fxRef.current?.draw(ctx);
         } else {
           // Menu preview actor standing on Deck 2 floor
           drawStickmanCharacter(ctx, {
@@ -5164,6 +5124,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         ctx.restore();
+
+        if (st) {
+          if (st.physics.darkness > 0) {
+            drawNightVeil(ctx, st.player.x - camX, st.player.y - 45 - camY, CANVAS_W, CANVAS_H, st.physics.darkness);
+          }
+          drawGust(ctx, windGust(st.elapsed) * st.physics.windStrength, CANVAS_W, CANVAS_H, nowMs * 0.001);
+        }
 
         // === SIDE-VIEW CUTAWAY MINI-MAP ===
         if (st) {
@@ -5193,7 +5160,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
           ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
           ctx.lineWidth = 1.4;
-          for (const lad of STATION_LADDERS) {
+          for (const lad of stationMap.ladders) {
             ctx.beginPath();
             ctx.moveTo(mmX + lad.x * sx, mmY + lad.topY * sy);
             ctx.lineTo(mmX + lad.x * sx, mmY + (lad.airlockGated && !airlockOpen ? DECK2_FLOOR : lad.bottomY) * sy);
@@ -5226,52 +5193,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           ctx.restore();
         }
       } else {
-        // === SIDE-SCROLLING BACKDROP (Killer Bean Raid & Glacier Run) ===
-        const sky = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-        sky.addColorStop(0, pal.skyTop);
-        sky.addColorStop(1, pal.skyBot);
-        ctx.fillStyle = sky;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
-
+        // === SIDE-SCROLLING BACKDROP (themed per level) ===
         const camX = st ? st.cameraX : 0;
         const scrollRef = st ? (mode === 'stickman_run' ? st.runnerScroll : camX) : nowMs * 0.04;
-
-        ctx.save();
-        ctx.strokeStyle = pal.accent;
-        ctx.globalAlpha = 0.16;
-        ctx.lineWidth = 34;
-        ctx.beginPath();
-        ctx.moveTo(0, 120);
-        for (let x = 0; x <= CANVAS_W; x += 80) {
-          ctx.lineTo(x, 115 + Math.sin((x + scrollRef * 0.15) * 0.008) * 38);
-        }
-        ctx.stroke();
-        ctx.restore();
-
-        ctx.fillStyle = pal.ridgeFar;
-        ctx.beginPath();
-        ctx.moveTo(0, CANVAS_H);
-        for (let x = 0; x <= CANVAS_W + 120; x += 140) {
-          const h = 230 + Math.sin((x + scrollRef * 0.18) * 0.011 + 1.4) * 60;
-          ctx.lineTo(x, h);
-        }
-        ctx.lineTo(CANVAS_W, CANVAS_H);
-        ctx.closePath();
-        ctx.fill();
-
-        ctx.fillStyle = pal.ridgeNear;
-        ctx.beginPath();
-        ctx.moveTo(0, CANVAS_H);
-        for (let x = 0; x <= CANVAS_W + 100; x += 110) {
-          const h = 320 + Math.cos((x + scrollRef * 0.35) * 0.014) * 52;
-          ctx.lineTo(x, h);
-        }
-        ctx.lineTo(CANVAS_W, CANVAS_H);
-        ctx.closePath();
-        ctx.fill();
+        drawStageBackdrop(
+          ctx, lvlTheme, scrollRef, CANVAS_W, CANVAS_H,
+          mode === 'stickman_run' ? 590 : RAID_FLOOR, nowMs * 0.001
+        );
 
         if (st) {
-          ctx.fillStyle = pal.particle;
+          ctx.fillStyle = lvlTheme.particleHex;
           for (const fl of st.ambientFlakes) {
             ctx.globalAlpha = 0.45;
             ctx.beginPath();
@@ -5282,39 +5213,26 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         if (mode === 'stickman_wrestling') {
-          // Parallax Skyline Towers & Syndicate Compound Buildings
-          drawRaidParallaxBuildings(ctx, camX, CANVAS_W, RAID_FLOOR, pal.accent, nowMs * 0.001);
-
           ctx.save();
           ctx.translate(-camX, 0);
-
-          // Warehouse Steel Columns & Spotlights
           const endX = st ? st.levelEndX : 4150;
-          for (let bx = 240; bx < endX; bx += 360) {
-            ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
-            ctx.fillRect(bx, 60, 26, RAID_FLOOR - 60);
-            ctx.fillStyle = 'rgba(251, 191, 36, 0.07)';
-            ctx.beginPath();
-            ctx.moveTo(bx + 13, 80);
-            ctx.lineTo(bx - 80, RAID_FLOOR);
-            ctx.lineTo(bx + 106, RAID_FLOOR);
-            ctx.closePath();
-            ctx.fill();
+          const firstLamp = Math.max(1, Math.floor((camX - 200) / 540));
+          for (let bx = firstLamp * 540; bx < Math.min(endX, camX + CANVAS_W + 100); bx += 540) {
+            drawLampPost(ctx, bx, RAID_FLOOR, lvlTheme.accentHex);
           }
-
-          // Compound Floor
-          ctx.fillStyle = pal.floorFill;
-          ctx.fillRect(0, RAID_FLOOR, endX + 400, CANVAS_H - RAID_FLOOR);
-          ctx.fillStyle = '#f59e0b';
-          ctx.fillRect(0, RAID_FLOOR, endX + 400, 6);
+          drawRaidGround(ctx, lvlTheme, Math.max(-40, camX - 40), Math.min(endX + 400, camX + CANVAS_W + 40), RAID_FLOOR, CANVAS_H + 20);
 
           if (st) {
             // Elevated Steel Catwalks with Truss Supports & Shipping Containers
-            drawRaidPlatformSupports(ctx, st.raidPlatforms, RAID_FLOOR, pal.floorTrim);
+            drawRaidPlatformSupports(ctx, st.raidPlatforms, RAID_FLOOR, lvlTheme.accentHex);
 
             // Dropped Raid Obstacles (Laser Barriers, Airdrop Crates, Cryo Mines)
             for (const obs of st.raidObstacles) {
+              const powered =
+                obs.kind !== 'laser_barrier' || !st.physics.pulsingLasers || isLaserLive(st.elapsed, obs.x);
+              ctx.globalAlpha = powered ? 1 : 0.22;
               drawRaidObstacle2D(ctx, obs, nowMs * 0.001);
+              ctx.globalAlpha = 1;
             }
 
             // Explosive Barrels
@@ -5370,10 +5288,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 ctx.restore();
               }
               drawStickmanCharacter(ctx, {
+                animKey: e,
                 x: e.x,
                 y: e.y,
                 facing: e.facing,
                 pose: e.pose,
+                footing: footing(e),
+                runPhase: e.runPhase,
                 animTime: st.elapsed + e.x * 0.01,
                 actionProgress: e.actionDuration > 0 ? 1 - e.actionTimer / e.actionDuration : 0,
                 scale: e.isBoss ? 1.38 : 1.08,
@@ -5392,10 +5313,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
             const p = st.player;
             drawStickmanCharacter(ctx, {
+              animKey: p,
               x: p.x,
               y: p.y,
               facing: p.facing,
               pose: p.pose,
+              footing: footing(p),
               landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
               runPhase: p.runPhase,
               squashX: p.squashX ?? 1,
@@ -5417,18 +5340,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               maxHp: p.maxHp,
               label: playerName,
               flashHit: p.flashTimer > 0,
-              weapon: 'pistols',
+              weapon: p.pose.startsWith('slash') || p.pose === 'spin' ? 'sword' : 'pistols',
             });
 
-            for (const pr of st.projectiles) {
-              ctx.fillStyle = pr.color;
-              ctx.beginPath();
-              ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2);
-              ctx.fill();
-              ctx.strokeStyle = '#ffffff';
-              ctx.lineWidth = 2;
-              ctx.stroke();
-            }
+            for (const pr of st.projectiles) drawTracer(ctx, pr);
 
             for (const pt of st.particles) {
               ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
@@ -5438,6 +5353,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ctx.fill();
             }
             ctx.globalAlpha = 1;
+            fxRef.current?.draw(ctx);
           } else {
             drawStickmanCharacter(ctx, {
               x: 380,
@@ -5462,8 +5378,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           ctx.restore();
         } else if (mode === 'stickman_run' && st) {
-          drawArcticOutpostParallax(ctx, scrollRef, CANVAS_W, 412, pal.accent, nowMs * 0.001);
-          drawRunnerPlatformFoundations(ctx, st.runnerPlatforms, CANVAS_H, pal.floorFill, pal.floorTrim);
+          drawRunnerLedges(ctx, st.runnerPlatforms, CANVAS_H, lvlTheme, nowMs * 0.001);
+          for (const hz of st.runnerHazards) {
+            if (hz.kind !== 'falling_boulder' || hz.landed) continue;
+            ctx.strokeStyle = `rgba(244, 63, 94, ${0.5 + Math.sin(nowMs * 0.018) * 0.35})`;
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.ellipse(hz.x + hz.w / 2, (hz.targetY ?? 450) - 2, 32, 8, 0, 0, Math.PI * 2);
+            ctx.stroke();
+          }
           for (const hz of st.runnerHazards) {
             drawRunnerHazard2D(ctx, hz, nowMs * 0.001);
           }
@@ -5487,10 +5410,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           for (const b of st.enemies) {
             drawStickmanCharacter(ctx, {
+              animKey: b,
               x: b.x,
               y: b.y,
               facing: -1,
               pose: b.pose,
+              footing: footing(b),
               animTime: st.elapsed,
               actionProgress: b.actionDuration > 0 ? 1 - b.actionTimer / b.actionDuration : 0,
               scale: 1.38,
@@ -5508,10 +5433,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           const p = st.player;
           drawStickmanCharacter(ctx, {
+            animKey: p,
             x: p.x,
             y: p.y,
             facing: p.facing,
             pose: p.pose,
+            footing: footing(p),
             landingImpact: 1 - (p.landingTimer ?? 0) / getTwoDConfig(st.mode).presentation.landingSeconds,
             runPhase: p.runPhase,
             squashX: p.squashX ?? 1,
@@ -5532,18 +5459,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             maxHp: p.maxHp,
             label: playerName,
             flashHit: p.flashTimer > 0,
-            weapon: 'blaster',
+            weapon: p.pose.startsWith('slash') || p.pose === 'spin' ? 'sword' : 'blaster',
           });
 
-          for (const pr of st.projectiles) {
-            ctx.fillStyle = pr.color;
-            ctx.beginPath();
-            ctx.arc(pr.x, pr.y, pr.radius, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-          }
+          for (const pr of st.projectiles) drawTracer(ctx, pr);
 
           for (const pt of st.particles) {
             ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
@@ -5553,7 +5472,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             ctx.fill();
           }
           ctx.globalAlpha = 1;
+          fxRef.current?.draw(ctx);
         }
+      }
+
+      if (st && mode !== 'stickman_brawl') {
+        if (st.physics.darkness > 0) {
+          const px = mode === 'stickman_run' ? st.player.x + 130 : st.player.x - st.cameraX;
+          drawNightVeil(ctx, px, st.player.y - 45, CANVAS_W, CANVAS_H, st.physics.darkness);
+        }
+        drawGust(ctx, windGust(st.elapsed) * st.physics.windStrength, CANVAS_W, CANVAS_H, nowMs * 0.001);
       }
 
       if (st && st.banner && nowMs < st.banner.until) {
@@ -5576,10 +5504,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     };
 
     const loop = (ts: number) => {
-      const dt = Math.min(0.04, (ts - lastTs) / 1000);
+      const dt = Math.min(0.05, (ts - lastTs) / 1000);
       lastTs = ts;
 
-      stepPhysics(dt);
+      // Small fixed-size steps keep collisions identical at any frame rate
+      const steps = Math.max(1, Math.ceil(dt / 0.0172));
+      for (let i = 0; i < steps; i++) stepPhysics(dt / steps);
+      if (stateRef.current?.phase === 'PLAYING') fxRef.current?.update(dt);
       drawScene(ts);
 
       hudSyncAcc += dt;
@@ -5589,6 +5520,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         const p = st.player;
         const now = performance.now();
         const boss = st.enemies.find((e) => e.isBoss);
+        const foesNear = st.enemies.some((e) => e.hp > 0 && Math.abs(e.x - p.x) < 620);
+        if (st.phase === 'PLAYING') soundEngine.setMusicIntensity(boss && foesNear ? 1 : foesNear ? 0.55 : 0.2);
         const cluesFound = st.escapeClues.filter((c) => c.collected).length;
         const cluesTotal = st.escapeClues.length;
         const room = getStationRoomAt(p.x, p.y).name;
@@ -5614,13 +5547,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           rageLeft: Math.max(0, Math.ceil((p.rageUntil - now) / 1000)),
           magnetLeft: Math.max(0, Math.ceil((p.magnetUntil - now) / 1000)),
           slowMoLeft: Math.max(0, Math.ceil((st.slowMoUntil - now) / 1000)),
+          frostLeft: Math.max(0, Math.ceil((armsRef.current.frostUntil - now) / 1000)),
+          tripleLeft: Math.max(0, Math.ceil((armsRef.current.tripleUntil - now) / 1000)),
           storedSpecial: st.storedSpecial,
           cluesFound,
           cluesTotal,
           currentRoom: room,
           wingBOpen: cluesFound >= WING_B_CLUES_REQUIRED,
           airlockOpen: cluesTotal > 0 && cluesFound >= cluesTotal,
-          exitProgress: Math.min(100, Math.max(0, Math.round((p.x / Math.max(1, st.levelEndX)) * 100))),
+          exitProgress: Math.min(100, Math.max(0, Math.round(((st.mode === 'stickman_run' ? st.runnerScroll : p.x) / Math.max(1, st.levelEndX)) * 100))),
           nearClueLabel: nearClue?.label || '',
           slowMoActive: now < st.slowMoUntil,
         });
@@ -5631,7 +5566,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
     rafId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(rafId);
-  }, [activeCharacterId, activeCustomColors, activeOutfitId, collectEscapeClue, finishMatch, playerName, selectedColorway, selectedGameMode, selectedMapId, yeti?.equipped.hat, yeti?.equipped.scarf]);
+  }, [activeCharacterId, activeCustomColors, activeOutfitId, collectEscapeClue, finishMatch, playerName, selectedColorway, selectedGameMode, yeti?.equipped.hat, yeti?.equipped.scarf]);
 
   const handleClaim = async () => {
     if (!summary || claimStatus !== 'idle') return;
@@ -5645,9 +5580,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   };
 
   const gameSpec = getGameModeSpec(selectedGameMode);
-  const mapSpec = getMapSpec(selectedMapId);
-  const modes3D = GAME_MODES.filter((g) => g.dimension === '3D');
-  const modes2D = GAME_MODES.filter((g) => g.dimension === '2D');
+  const currentLevel = activeLevelRef.current;
+  const levelTag =
+    currentLevel?.kind === 'endless'
+      ? `WAVE ${hud.waveOrBout}`
+      : currentLevel?.kind === 'daily'
+      ? 'DAILY'
+      : currentLevel?.kind === 'bonus'
+      ? 'BONUS'
+      : `LEVEL ${currentLevel?.id ?? 1}`;
 
   const formatTime = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -5659,291 +5600,64 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const hpStateLabel = hud.hp > 50 ? 'STABLE' : hud.hp > 25 ? 'LOW' : 'CRITICAL';
   const enemyHpPct = Math.max(0, Math.min(100, (hud.enemyHp / Math.max(1, hud.enemyMaxHp)) * 100));
 
-  const handleDpadPointer = (e: React.PointerEvent<HTMLDivElement>, active: boolean) => {
-    e.preventDefault();
-    if (!active) {
-      if (dpadPointerIdRef.current === e.pointerId || e.type === 'pointercancel' || e.type === 'lostpointercapture') {
-        dpadPointerIdRef.current = null;
-        keysRef.current['a'] = false;
-        keysRef.current['d'] = false;
-        keysRef.current['w'] = false;
-        keysRef.current['s'] = false;
-        setDpadKnob({ x: 0, y: 0 });
-        setDpadDirs({ left: false, right: false, up: false, down: false });
-      }
-      return;
-    }
-
-    if (e.type === 'pointerdown') {
-      dpadPointerIdRef.current = e.pointerId;
-      try {
-        e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore capture failure
-      }
-    } else if (dpadPointerIdRef.current !== e.pointerId) {
-      return;
-    }
-
-    const rect = e.currentTarget.getBoundingClientRect();
-    const radius = Math.max(24, rect.width * 0.42);
-    const rawX = (e.clientX - (rect.left + rect.width * 0.5)) / radius;
-    const rawY = (e.clientY - (rect.top + rect.height * 0.5)) / radius;
-    const mag = Math.hypot(rawX, rawY);
-    const clampedX = mag > 1 ? rawX / mag : rawX;
-    const clampedY = mag > 1 ? rawY / mag : rawY;
-
-    const left = rawX < -0.22;
-    const right = rawX > 0.22;
-    const up = selectedGameMode === 'stickman_brawl' && rawY < -0.32;
-    const down = rawY > (selectedGameMode === 'stickman_brawl' ? 0.32 : 0.44);
-
-    keysRef.current['a'] = left;
-    keysRef.current['d'] = right;
-    keysRef.current['w'] = up;
-    keysRef.current['s'] = down;
-    setDpadKnob({ x: clampedX, y: clampedY });
-    setDpadDirs({ left, right, up, down });
-  };
-
   const renderTouchControls = (overlayMode: boolean) => {
-    const padSize = overlayMode ? 'h-[116px] w-[116px]' : 'h-[132px] w-[132px]';
     const isBrawl = selectedGameMode === 'stickman_brawl';
     const isRun = selectedGameMode === 'stickman_run';
-    const megaReady = hud.finisher >= 100;
-
+    const weaponMeter = hud.finisher / WEAPON_SPECIAL_COST;
+    const icon = 'h-5 w-5';
+    const small = 'h-4 w-4';
+    const buttons: TouchButton[] = [
+      { id: 'jump', label: 'Jump', tone: 'emerald', slot: 0, icon: <ArrowBigUp className="h-6 w-6" />, onPress: () => triggerAction('jump'), onRelease: releaseJumpCut },
+      {
+        id: 'fire', label: isBrawl ? 'Zap' : 'Fire', tone: 'sky', slot: 1, icon: <Crosshair className={icon} />,
+        onPress: () => {
+          holdActionsRef.current.jab = true;
+          triggerAction('jab');
+        },
+        onRelease: () => { holdActionsRef.current.jab = false; },
+      },
+      { id: 'blade', label: 'Blade', tone: 'cyan', slot: 2, icon: <Sword className={icon} />, onPress: () => triggerAction('blade') },
+      isRun
+        ? {
+            id: 'slide', label: 'Slide', tone: 'violet', slot: 3, icon: <ArrowDown className={icon} />,
+            onPress: () => { keysRef.current['s'] = true; },
+            onRelease: () => { keysRef.current['s'] = false; },
+          }
+        : { id: 'dash', label: isBrawl ? 'Dash' : 'Dive', tone: 'violet', slot: 3, icon: <Wind className={icon} />, onPress: () => triggerAction('dash') },
+      { id: 'heavy', label: isBrawl ? 'Stun' : isRun ? 'Heavy' : 'Kick', tone: 'amber', slot: 4, onPress: () => triggerAction('heavy') },
+      { id: 'storm', label: 'Storm', tone: 'rose', slot: 5, icon: <Swords className={small} />, onPress: () => triggerAction('storm'), meter: weaponMeter },
+      { id: 'barrage', label: 'Bullets', tone: 'amber', slot: 6, icon: <Crosshair className={small} />, onPress: () => triggerAction('barrage'), meter: weaponMeter },
+      { id: 'special', label: 'Hero', tone: 'sky', slot: 7, icon: <Zap className={small} />, onPress: () => triggerAction('special'), meter: hud.finisher / 100 },
+    ];
+    const prompt =
+      isBrawl && hud.nearClueLabel
+        ? { label: 'Scan clue', onPress: () => triggerAction('interact') }
+        : hud.storedSpecial
+        ? { label: hud.storedSpecial === 'slow_mo' ? 'Use slow-mo' : 'Use mega-shot', onPress: () => triggerAction('powerup') }
+        : isBrawl
+        ? {
+            label: 'Radar',
+            onPress: () => {
+              if (!stateRef.current) return;
+              stateRef.current.radarPingUntil = performance.now() + 2600;
+              showBanner('Radar ping', 'Follow the marker to the next clue or airlock.', '#fde047', 1300);
+            },
+          }
+        : null;
     return (
-      <div
-        className={
-          overlayMode
-            ? 'pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-between gap-2 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.7rem,env(safe-area-inset-bottom))] select-none mobile-game-lock'
-            : 'rounded-2xl border border-sky-500/25 bg-gradient-to-b from-[#0b1a30] to-[#06101e] p-3 shadow-xl select-none touch-none mobile-game-lock'
-        }
-        onContextMenu={(e) => e.preventDefault()}
-      >
-        <div
-          className={`${
-            overlayMode
-              ? 'flex w-full items-end justify-between gap-2'
-              : 'flex items-center justify-between gap-3'
-          } ${mobilePrefs.swapHands ? 'flex-row-reverse' : ''}`}
-        >
-          {/* LEFT THUMB ZONE: Virtual Joystick */}
-          <div className="pointer-events-auto flex flex-col items-center gap-1 opacity-85">
-            <div
-              role="application"
-              aria-label={isBrawl ? '4-way movement and ladder joystick' : 'Movement joystick'}
-              onPointerDown={(e) => handleDpadPointer(e, true)}
-              onPointerMove={(e) => handleDpadPointer(e, true)}
-              onPointerUp={(e) => handleDpadPointer(e, false)}
-              onPointerCancel={(e) => handleDpadPointer(e, false)}
-              onLostPointerCapture={(e) => handleDpadPointer(e, false)}
-              className={`relative ${padSize} rounded-full border-2 border-sky-400/45 bg-[#061224]/60 backdrop-blur-[2px] shadow-[inset_0_2px_12px_rgba(2,8,23,0.85)] touch-none cursor-pointer`}
-            >
-              <div className="pointer-events-none absolute inset-2.5 rounded-full border border-sky-300/15" />
-              {isBrawl && (
-                <ArrowUp
-                  className={`pointer-events-none absolute left-1/2 top-2 -translate-x-1/2 h-3.5 w-3.5 transition-colors ${
-                    dpadDirs.up ? 'text-sky-300' : 'text-slate-400/80'
-                  }`}
-                />
-              )}
-              <ArrowLeft
-                className={`pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 transition-colors ${
-                  dpadDirs.left ? 'text-sky-300' : 'text-slate-400/80'
-                }`}
-              />
-              <ArrowRight
-                className={`pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 transition-colors ${
-                  dpadDirs.right ? 'text-sky-300' : 'text-slate-400/80'
-                }`}
-              />
-              <ArrowDown
-                className={`pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 h-3.5 w-3.5 transition-colors ${
-                  dpadDirs.down ? 'text-sky-300' : 'text-slate-400/80'
-                }`}
-              />
-              <div
-                className="pointer-events-none absolute left-1/2 top-1/2 h-12 w-12 -ml-6 -mt-6 rounded-full border-2 border-sky-300/85 bg-gradient-to-b from-sky-400/50 to-sky-600/35 shadow-[0_0_16px_rgba(56,189,248,0.45)] transition-transform duration-75"
-                style={{
-                  transform: `translate3d(${dpadKnob.x * 26}px, ${dpadKnob.y * 26}px, 0)`,
-                }}
-              />
-            </div>
-          </div>
-
-          {/* RIGHT THUMB ZONE: Circular Multi-Touch Action Buttons */}
-          <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none">
-            {/* Contextual Scan Clue trigger in Room Escape */}
-            {isBrawl && hud.nearClueLabel && (
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  triggerAction('interact');
-                }}
-                className="flex min-h-[44px] items-center justify-center rounded-full border-2 border-amber-200 bg-amber-400/90 px-4 text-xs font-bold text-slate-950 shadow-[0_0_18px_rgba(251,191,36,0.5)] active:scale-95 touch-none cursor-pointer"
-              >
-                Scan Clue
-              </button>
-            )}
-
-            {hud.storedSpecial && (
-              <button
-                type="button"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  triggerAction('powerup');
-                }}
-                className="flex min-h-[40px] items-center justify-center gap-1.5 rounded-full border border-amber-300 bg-amber-400/90 px-3 text-[11px] font-bold uppercase text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.45)] active:scale-95 touch-none cursor-pointer"
-              >
-                <Zap className="h-3.5 w-3.5" />
-                Use {hud.storedSpecial === 'slow_mo' ? 'Slow-Mo' : 'Mega-Shot'} · Q
-              </button>
-            )}
-
-            {/* Top Arc: Spin Kick (K), Slow-Mo Dive (Space), Mega-Shot (L) */}
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                aria-label={isBrawl ? 'Taser' : isRun ? 'Heavy Shot' : 'Spin Kick'}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // noop
-                  }
-                  triggerAction('heavy');
-                }}
-                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-amber-400/65 bg-[#08162a]/70 text-[10px] font-bold leading-tight text-amber-200 backdrop-blur-[2px] active:scale-90 active:bg-amber-400 active:text-slate-950 touch-none cursor-pointer"
-              >
-                <span>{isBrawl ? 'Stun' : isRun ? 'Heavy' : 'Kick'}</span>
-                <span className="text-[8px] opacity-70">K</span>
-              </button>
-
-              <button
-                type="button"
-                aria-label={isBrawl ? 'Sprint Dash' : 'Slow-Mo Dive'}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // noop
-                  }
-                  triggerAction('dash');
-                }}
-                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-cyan-400/65 bg-[#08162a]/70 text-[10px] font-bold leading-tight text-cyan-200 backdrop-blur-[2px] active:scale-90 active:bg-cyan-400 active:text-slate-950 touch-none cursor-pointer"
-              >
-                <span>{isBrawl ? 'Dash' : 'Dive'}</span>
-                <span className="text-[8px] opacity-70">SPC</span>
-              </button>
-
-              <button
-                type="button"
-                aria-label="Character special"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // noop
-                  }
-                  triggerAction('special');
-                }}
-                className={`flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 text-[10px] font-bold leading-tight backdrop-blur-[2px] active:scale-90 touch-none cursor-pointer ${
-                  megaReady
-                    ? 'border-amber-200 bg-amber-400/90 text-slate-950 shadow-[0_0_16px_rgba(251,191,36,0.5)]'
-                    : 'border-sky-400/40 bg-[#08162a]/70 text-slate-200'
-                }`}
-              >
-                <span>Special</span>
-                <span className="text-[8px] opacity-75">L · {hud.finisher}%</span>
-              </button>
-            </div>
-
-            {/* Bottom Arc: Slide (S), Twin Pistols (J), Jump (W) */}
-            <div className="flex items-end gap-2.5">
-              <button
-                type="button"
-                aria-label="Slide"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // noop
-                  }
-                  keysRef.current['s'] = true;
-                }}
-                onPointerUp={() => {
-                  keysRef.current['s'] = false;
-                }}
-                onPointerCancel={() => {
-                  keysRef.current['s'] = false;
-                }}
-                onLostPointerCapture={() => {
-                  keysRef.current['s'] = false;
-                }}
-                className="flex h-12 w-12 flex-col items-center justify-center rounded-full border-2 border-sky-400/60 bg-[#08162a]/72 text-[10px] font-bold leading-tight text-sky-100 backdrop-blur-[2px] active:scale-90 active:bg-sky-400 active:text-slate-950 touch-none cursor-pointer"
-              >
-                <span>Slide</span>
-                <span className="text-[8px] opacity-70">S</span>
-              </button>
-
-              <button
-                type="button"
-                aria-label={isBrawl ? 'Zap or Clue' : isRun ? 'Blast' : 'Twin Pistols'}
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // noop
-                  }
-                  holdActionsRef.current.jab = true;
-                  triggerAction('jab');
-                }}
-                onPointerUp={() => {
-                  holdActionsRef.current.jab = false;
-                }}
-                onPointerCancel={() => {
-                  holdActionsRef.current.jab = false;
-                }}
-                onLostPointerCapture={() => {
-                  holdActionsRef.current.jab = false;
-                }}
-                className="flex h-14 w-14 flex-col items-center justify-center rounded-full border-2 border-sky-300/80 bg-sky-500/35 text-[10px] font-bold leading-tight text-white shadow-[0_0_16px_rgba(56,189,248,0.3)] backdrop-blur-[2px] active:scale-90 active:bg-sky-400 active:text-slate-950 touch-none cursor-pointer"
-              >
-                <span>{isBrawl ? 'Zap' : isRun ? 'Blast' : 'Fire'}</span>
-                <span className="text-[8px] opacity-80">J</span>
-              </button>
-
-              <button
-                type="button"
-                aria-label="Jump"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  try {
-                    e.currentTarget.setPointerCapture(e.pointerId);
-                  } catch {
-                    // noop
-                  }
-                  triggerAction('jump');
-                }}
-                onPointerUp={() => releaseJumpCut()}
-                onPointerCancel={() => releaseJumpCut()}
-                onLostPointerCapture={() => releaseJumpCut()}
-                className="flex h-16 w-16 flex-col items-center justify-center rounded-full border-2 border-emerald-300/80 bg-emerald-500/35 text-[11px] font-bold leading-tight text-white shadow-[0_0_18px_rgba(52,211,153,0.32)] backdrop-blur-[2px] active:scale-90 active:bg-emerald-400 active:text-slate-950 touch-none cursor-pointer"
-              >
-                <ArrowUp className="h-4 w-4 -mb-0.5" />
-                <span>Jump</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <TouchControls
+        buttons={buttons}
+        prompt={prompt}
+        swapHands={mobilePrefs.swapHands}
+        docked={!overlayMode}
+        axes={isBrawl ? 'both' : 'horizontal'}
+        onStick={(dirs) => {
+          keysRef.current['a'] = dirs.left;
+          keysRef.current['d'] = dirs.right;
+          keysRef.current['w'] = dirs.up;
+          keysRef.current['s'] = dirs.down;
+        }}
+      />
     );
   };
 
@@ -5970,10 +5684,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   </span>
                   <span className="text-[10px] text-amber-300 whitespace-nowrap">
                     {selectedGameMode === 'stickman_wrestling'
-                      ? `STG ${hud.waveOrBout}/3 · ${hud.exitProgress}%`
+                      ? `${levelTag} · ${hud.exitProgress}%`
                       : selectedGameMode === 'stickman_brawl'
                       ? `CLUE ${hud.cluesFound}/${hud.cluesTotal}`
-                      : `LVL ${hud.waveOrBout}/3`}
+                      : `${levelTag} · ${hud.exitProgress}%`}
                   </span>
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-slate-950 border border-white/15">
@@ -6084,7 +5798,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             ? 'aspect-[16/9] rounded-2xl border border-slate-800'
             : 'min-h-[460px] sm:min-h-0 sm:aspect-[16/9] rounded-2xl border border-slate-800'
         }`}
+        // The whole frame stays on screen while playing
+        style={!activeFullscreen && !isMobileInGame && !isTouchUI && phase !== 'MENU' ? { maxWidth: 'max(640px, calc((100dvh - 170px) * 16 / 9))', marginInline: 'auto' } : undefined}
       >
+        {phase === 'PLAYING' && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
+            <RecordWatch score={hud.score} best={bestToBeat} mode={selectedGameMode} level={selectedLevelId} />
+          </div>
+        )}
         <canvas
           ref={canvasRef}
           width={CANVAS_W}
@@ -6230,7 +5951,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   type="button"
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    initMatchState(selectedGameMode, selectedMapId);
+                    initMatchState(selectedGameMode);
                   }}
                   className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 cursor-pointer"
                 >
@@ -6301,7 +6022,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               {selectedGameMode === 'stickman_wrestling' ? (
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-[10px] font-bold text-amber-300 tabular-nums">
-                    <span>STAGE {hud.waveOrBout}/3 · EXIT {hud.exitProgress}%</span>
+                    <span>{levelTag} · EXIT {hud.exitProgress}%</span>
                     <span>SHOT {hud.finisher}%</span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
@@ -6314,7 +6035,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ) : selectedGameMode === 'stickman_brawl' ? (
                 <div className="space-y-0.5">
                   <div className="flex items-center justify-between text-[10px] font-bold text-teal-300 tabular-nums">
-                    <span>SEC {hud.waveOrBout}/3 · {hud.currentRoom}</span>
+                    <span>{levelTag} · {hud.currentRoom}</span>
                     <span>CLUES {hud.cluesFound}/{hud.cluesTotal}</span>
                   </div>
                   <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-950">
@@ -6328,12 +6049,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </div>
               ) : (
                 <div className="flex items-center justify-between text-[10px] font-bold text-slate-300 tabular-nums">
-                  <span>LVL {hud.waveOrBout}/3 · MEGA {hud.finisher}%</span>
+                  <span>{levelTag} · {hud.exitProgress}% · MEGA {hud.finisher}%</span>
                   {hud.combo > 1 && <span className="text-amber-300">{hud.combo}× COMBO</span>}
                 </div>
               )}
 
-              {(hud.shieldLeft > 0 || hud.rageLeft > 0 || hud.magnetLeft > 0 || hud.slowMoLeft > 0 || hud.storedSpecial) && (
+              {(hud.shieldLeft > 0 || hud.rageLeft > 0 || hud.magnetLeft > 0 || hud.slowMoLeft > 0 || hud.frostLeft > 0 || hud.tripleLeft > 0 || hud.storedSpecial) && (
                 <div className="flex flex-wrap gap-x-2 gap-y-1 pt-0.5 text-[10px] font-bold">
                   {hud.shieldLeft > 0 && (
                     <span className={`flex flex-col gap-0.5 text-sky-300 ${hud.shieldLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
@@ -6358,6 +6079,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                       <span className="inline-flex items-center gap-1"><Timer className="h-3 w-3" /> Slow-Mo {hud.slowMoLeft}s</span>
                       <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-cyan-400" style={{ width: `${Math.min(100, (hud.slowMoLeft / getTwoDConfig(selectedGameMode).powerUpDurations.slowMo) * 100)}%` }} /></span>
                     </span>
+                  )}
+                  {([['Frost blade', hud.frostLeft, 'text-sky-200', 'bg-sky-300'], ['Triple shot', hud.tripleLeft, 'text-rose-200', 'bg-rose-400']] as const).map(
+                    ([label, left, text, bar]) => left > 0 && (
+                      <span key={label} className={`flex flex-col gap-0.5 ${text} ${left <= 2 ? 'animate-pulse text-white' : ''}`}>
+                        <span className="inline-flex items-center gap-1"><Sword className="h-3 w-3" /> {label} {left}s</span>
+                        <span className="h-1 w-full rounded bg-slate-700"><span className={`block h-full rounded ${bar}`} style={{ width: `${left * 10}%` }} /></span>
+                      </span>
+                    )
                   )}
                   {hud.storedSpecial && <span className="text-amber-200">Stored: {hud.storedSpecial.replace('_', ' ')} · Q</span>}
                 </div>
@@ -6499,20 +6228,19 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         {phase === 'MENU' && menuStep === 'level' && (
           <LevelSelectOverlay
             gameMode={selectedGameMode}
-            stageLabel={mapSpec.name}
             progressDoc={progressDoc ?? null}
             selectedLevelId={selectedLevelId}
             saveStatus={saveStatus}
             onRetrySync={onRetrySync}
             onSelectLevel={(id) => setSelectedLevelId(id)}
-            onBack={() => setMenuStep('map')}
+            onBack={() => setMenuStep('game')}
             onPlayLevel={(lvl) => {
               setSelectedLevelId(lvl.id);
               handleStartFromMenu(lvl.id);
             }}
           />
         )}
-        {phase === 'MENU' && menuStep !== 'level' && (
+        {phase === 'MENU' && menuStep === 'game' && (
           <div
             className={`${
               activeFullscreen ? 'absolute' : 'relative sm:absolute'
@@ -6524,9 +6252,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   <h2 className="title-3d-game-sm text-xl sm:text-3xl leading-none">
                     {gameSpec.name}
                   </h2>
-                  <span className="rounded bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                    2D Stickman
-                  </span>
                   <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} className="hidden sm:inline-flex" />
                 </div>
 
@@ -6539,53 +6264,22 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                     <Home className="h-3.5 w-3.5 text-sky-400" />
                     Home
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => setMenuStep('game')}
-                    className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
-                      menuStep === 'game'
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    1 · Game
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMenuStep('map')}
-                    className={`min-h-[38px] rounded-lg px-3 py-1.5 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer ${
-                      menuStep === 'map'
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'border border-slate-700 bg-slate-900 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    2 · Stage
-                  </button>
                 </div>
               </div>
 
-              {menuStep === 'game' ? (
                 <div className="space-y-4">
-                  <div className="grid gap-3 grid-cols-1 md:grid-cols-3">
-                    {modes2D.map((gm) => {
+                  <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-3">
+                    {PLAYABLE_GAME_MODES.map((gm) => {
                       const active = gm.id === selectedGameMode;
-                      const Icon =
-                        gm.id === 'stickman_wrestling'
-                          ? Crosshair
-                          : gm.id === 'stickman_brawl'
-                          ? KeyRound
-                          : Flame;
-                      const grad =
-                        gm.id === 'stickman_wrestling'
-                          ? 'from-amber-500/25 via-rose-500/10 to-slate-900'
-                          : gm.id === 'stickman_brawl'
-                          ? 'from-teal-500/25 via-cyan-500/10 to-slate-900'
-                          : 'from-emerald-500/25 via-sky-500/10 to-slate-900';
                       const quickTag =
                         gm.id === 'stickman_wrestling'
                           ? 'Bean Gun-Fu · Reach Exit'
                           : gm.id === 'stickman_brawl'
                           ? 'Rooms · Clues · Escape'
+                          : gm.id === 'car_racing'
+                          ? 'Buggies · Ramps · Rivals'
+                          : gm.id === 'frostwell_quest'
+                          ? 'Sword Quest · Two Bosses'
                           : 'Cliff Runner · Blasts';
                       return (
                         <button
@@ -6593,7 +6287,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                           type="button"
                           onClick={() => {
                             onChangeGameMode(gm.id);
-                            setMenuStep('map');
+                            setMenuStep('level');
                           }}
                           className={`overflow-hidden text-left rounded-xl border-2 transition-all cursor-pointer min-h-[60px] ${
                             active
@@ -6601,78 +6295,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                               : 'border-slate-700/80 bg-slate-900/90 hover:border-sky-400/60'
                           }`}
                         >
-                          <div className={`bg-gradient-to-br ${grad} px-3.5 py-2.5 md:py-3 border-b border-white/10 flex items-center justify-between`}>
-                            <div className="flex items-center gap-3">
-                              <Icon className="h-6 w-6 text-amber-300 shrink-0" />
-                              <h3 className="font-display text-lg text-white leading-tight md:hidden">{gm.name}</h3>
-                            </div>
-                            <span className="rounded bg-slate-950/70 border border-amber-400/35 px-2 py-0.5 text-[10px] font-bold text-amber-200">
-                              2D
-                            </span>
+                          <div className="hidden h-24 md:block">
+                            <GameScene mode={gm.id} characterId={activeCharacterId} colorwayId={selectedColorway} />
                           </div>
-                          <div className="hidden md:block p-3.5 space-y-1.5">
+                          <div className="p-3.5 space-y-1">
                             <h3 className="font-display text-lg text-white leading-tight">{gm.name}</h3>
-                            <span className="text-[11px] font-semibold text-sky-300 block">{quickTag}</span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/25 bg-sky-500/10 px-3.5 py-2.5">
-                    <span className="text-xs font-bold uppercase tracking-wider text-sky-300">
-                      3D Games
-                    </span>
-                    <div className="flex flex-wrap gap-2">
-                      {modes3D.map((gm) => (
-                        <button
-                          key={gm.id}
-                          type="button"
-                          onClick={() => onChangeGameMode(gm.id)}
-                          className="min-h-[44px] md:min-h-0 rounded-lg border border-sky-400/40 bg-[#081322] px-3 py-1.5 text-xs font-bold text-sky-200 hover:bg-sky-400 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          {gm.shortLabel}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="grid gap-3 grid-cols-1 md:grid-cols-2">
-                    {ARENA_MAPS.map((m) => {
-                      const active = m.id === selectedMapId;
-                      const detail = getMapModeDetails(m.id, selectedGameMode);
-                      const biomeGrad =
-                        m.id === 'volcanic_springs'
-                          ? 'from-orange-500/45 via-amber-500/20 to-slate-900'
-                          : m.id === 'aurora_summit'
-                          ? 'from-violet-500/45 via-fuchsia-500/20 to-slate-900'
-                          : m.id === 'orbital_rift'
-                          ? 'from-indigo-500/45 via-purple-500/20 to-slate-900'
-                          : 'from-cyan-500/45 via-sky-500/20 to-slate-900';
-                      return (
-                        <button
-                          key={m.id}
-                          type="button"
-                          onClick={() => onChangeMapId(m.id)}
-                          className={`overflow-hidden text-left rounded-xl border-2 transition-all cursor-pointer min-h-[56px] ${
-                            active
-                              ? 'border-sky-400 bg-sky-500/15 shadow-[0_0_20px_rgba(56,189,248,0.2)]'
-                              : 'border-slate-700/80 bg-slate-900/90 hover:border-slate-500'
-                          }`}
-                        >
-                          <div className={`h-10 w-full bg-gradient-to-r ${biomeGrad} px-3 flex items-center justify-between border-b border-white/10`}>
-                            <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-slate-950/75" style={{ color: m.accentHex }}>
-                              {detail.tag}
-                            </span>
-                            {active && (
-                              <span className="text-[10px] font-bold uppercase text-sky-300">Selected</span>
-                            )}
-                          </div>
-                          <div className="p-3 space-y-1">
-                            <span className="font-display text-lg text-white block leading-tight">{m.name}</span>
-                            <span className="hidden md:block text-[11px] font-medium text-slate-400 truncate">{m.subtitle}</span>
+                            <span className="text-xs font-semibold text-sky-300 block">{quickTag}</span>
                           </div>
                         </button>
                       );
@@ -6744,7 +6372,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                     )}
                   </div>
                 </div>
-              )}
 
               <div className="sticky bottom-0 -mx-3.5 px-3.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3 bg-[#081322]/96 md:static md:mx-0 md:px-0 md:pb-0 md:bg-transparent flex flex-wrap items-center justify-between gap-3 border-t border-sky-400/15">
                 {!isMobileDevice && (
@@ -6754,6 +6381,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                         <span><span className="arcade-kbd">W</span> Jump</span>
                         <span><span className="arcade-kbd">S</span> Slide</span>
                         <span><span className="arcade-kbd">J</span> Blast</span>
+                        <span><span className="arcade-kbd">U</span> Blade</span>
                       </>
                     ) : selectedGameMode === 'stickman_brawl' ? (
                       <>
@@ -6761,14 +6389,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                         <span><span className="arcade-kbd">W/S</span> Jump / Ladder</span>
                         <span><span className="arcade-kbd">E</span> Clue</span>
                         <span><span className="arcade-kbd">K</span> Stun</span>
-                        <span><span className="arcade-kbd">L</span> Radar</span>
+                        <span><span className="arcade-kbd">U</span> Blade</span>
+                        <span><span className="arcade-kbd">R</span> Radar</span>
                       </>
                     ) : (
                       <>
                         <span><span className="arcade-kbd">A/D</span> Move</span>
                         <span><span className="arcade-kbd">W</span> Jump</span>
                         <span><span className="arcade-kbd">J</span> Pistols</span>
-                        <span><span className="arcade-kbd">K</span> Spin Kick</span>
+                        <span><span className="arcade-kbd">U</span> Blade</span>
                         <span><span className="arcade-kbd">SPC</span> Slow-Mo</span>
                       </>
                     )}
@@ -6780,7 +6409,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   className="arcade-btn-primary inline-flex w-full md:w-auto min-h-[48px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-bold uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Play className="h-4 w-4 fill-current" />
-                  Select Level
+                  Open Level Map
                 </button>
               </div>
             </div>
@@ -6890,7 +6519,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             <div className="w-full max-w-sm arcade-panel rounded-2xl p-5 sm:p-6 text-center space-y-4">
               <h3 className="title-3d-game-sm text-2xl sm:text-3xl">Paused</h3>
               <p className="text-xs font-semibold text-slate-300">
-                {gameSpec.shortLabel} · {mapSpec.name}
+                {gameSpec.shortLabel} · {currentLevel?.title} · {getMapSpec(getMapIdForTheme(currentLevel?.theme?.id)).name}
               </p>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
@@ -6906,7 +6535,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => initMatchState(selectedGameMode, selectedMapId, selectedLevelId, true)}
+                  onClick={() => initMatchState(selectedGameMode, selectedLevelId, true)}
                   className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2.5 text-xs font-bold text-white hover:bg-slate-700 cursor-pointer"
                 >
                   <RotateCcw className="h-3.5 w-3.5" />
@@ -6959,14 +6588,15 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             })()}
             onNextLevel={() => {
               const nId = getNextRegularLevelId(levelCompleteData.level.id);
-              if (nId) initMatchState(selectedGameMode, selectedMapId, nId);
+              if (nId) initMatchState(selectedGameMode, nId);
             }}
-            onRetry={() => initMatchState(selectedGameMode, selectedMapId, levelCompleteData.level.id, true)}
+            onRetry={() => initMatchState(selectedGameMode, levelCompleteData.level.id, true)}
             onLevelSelect={() => {
               if (stateRef.current) stateRef.current.phase = 'MENU';
               setMenuStep('level');
               setPhase('MENU');
             }}
+            onChallenge={() => shareChallenge(selectedGameMode, levelCompleteData.level.id, levelCompleteData.score)}
           />
         )}
 
@@ -6985,7 +6615,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               setPhase('MENU');
             }}
             onClaimSummary={handleClaim}
-            onRestart={() => initMatchState(selectedGameMode, selectedMapId, selectedLevelId, true)}
+            onRestart={() => initMatchState(selectedGameMode, selectedLevelId, true)}
             onReturnToMenu={() => {
               if (stateRef.current) stateRef.current.phase = 'MENU';
               setMenuStep('game');
@@ -7046,7 +6676,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 <span><span className="arcade-kbd">S</span> Slide</span>
                 <span><span className="arcade-kbd">J</span> Blast</span>
                 <span><span className="arcade-kbd">K</span> Heavy</span>
-                <span><span className="arcade-kbd">L</span> Mega</span>
+                <span><span className="arcade-kbd">U</span> Blade combo</span>
+                <span><span className="arcade-kbd">O</span> Blade storm</span>
+                <span><span className="arcade-kbd">I</span> Bullet storm</span>
+                <span><span className="arcade-kbd">L</span> Hero special</span>
               </>
             ) : selectedGameMode === 'stickman_brawl' ? (
               <>
@@ -7055,7 +6688,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 <span><span className="arcade-kbd">E/J</span> Analyze Clue</span>
                 <span><span className="arcade-kbd">K</span> Stun Imposter</span>
                 <span><span className="arcade-kbd">SPC</span> Sprint</span>
-                <span><span className="arcade-kbd">L</span> <Radar className="inline h-3 w-3" /> Radar</span>
+                <span><span className="arcade-kbd">U</span> Blade combo</span>
+                <span><span className="arcade-kbd">O</span> Blade storm</span>
+                <span><span className="arcade-kbd">I</span> Bullet storm</span>
+                <span><span className="arcade-kbd">R</span> <Radar className="inline h-3 w-3" /> Radar</span>
               </>
             ) : (
               <>
@@ -7065,7 +6701,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 <span><span className="arcade-kbd">J</span> Twin Pistols</span>
                 <span><span className="arcade-kbd">K</span> Spin Kick</span>
                 <span><span className="arcade-kbd">SPC</span> Slow-Mo Dive</span>
-                <span><span className="arcade-kbd">L</span> Mega-Shot</span>
+                <span><span className="arcade-kbd">U</span> Blade combo</span>
+                <span><span className="arcade-kbd">O</span> Blade storm</span>
+                <span><span className="arcade-kbd">I</span> Bullet storm</span>
+                <span><span className="arcade-kbd">L</span> Hero special</span>
               </>
             )}
           </div>

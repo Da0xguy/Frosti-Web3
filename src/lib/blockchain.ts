@@ -1,8 +1,7 @@
 import { Transaction } from '@mysten/sui/transactions';
-import type { YetiObject } from '../types';
+import type { WalletChainInfo, YetiObject } from '../types';
 import { buildWalrusGameStateBlob, uploadPlayerGameState } from './walrus';
 
-const SUI_TESTNET_RPC = 'https://fullnode.testnet.sui.io:443';
 export const PLAYER_PROFILE_PACKAGE_ID = import.meta.env
   .VITE_PLAYER_PROFILE_PACKAGE_ID as string | undefined;
 
@@ -10,8 +9,16 @@ export interface SuiTestnetWalletInfo {
   address: string;
   suiBalanceMist: string;
   suiBalanceFormatted: string;
-  profileObjects: { objectId: string; version?: string; digest?: string }[];
+  profileObjects: { objectId: string }[];
   rpcOnline: boolean;
+  /** False until the contract's package ID is configured on the server. */
+  configured: boolean;
+}
+
+export interface WalletProfile {
+  info: SuiTestnetWalletInfo;
+  yeti: YetiObject | null;
+  source: 'server' | 'chain' | null;
 }
 
 export interface BlockchainAnchorResult {
@@ -35,82 +42,31 @@ export async function computeStateRootHash(payload: unknown): Promise<string> {
   return '0x' + arr.map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function suiRpcCall<T>(method: string, params: unknown[]): Promise<T> {
-  const controller = new AbortController();
-  const timer = globalThis.setTimeout(() => controller.abort(), 5000);
-  try {
-    const res = await fetch(SUI_TESTNET_RPC, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method,
-        params,
-      }),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`Sui RPC HTTP ${res.status}`);
-    }
-    const json = (await res.json()) as { result?: T; error?: { message?: string } };
-    if (json.error) {
-      throw new Error(json.error.message || 'Sui RPC error');
-    }
-    return json.result as T;
-  } finally {
-    globalThis.clearTimeout(timer);
-  }
-}
-
-export async function fetchSuiTestnetWalletInfo(
-  address: string
-): Promise<SuiTestnetWalletInfo> {
-  try {
-    const balanceRes = await suiRpcCall<{ totalBalance?: string }>('suix_getBalance', [
-      address,
-      '0x2::sui::SUI',
-    ]);
-    const mist = BigInt(balanceRes?.totalBalance || '0');
-    const whole = mist / 1_000_000_000n;
-    const frac = ((mist % 1_000_000_000n) / 1_000_000n)
-      .toString()
-      .padStart(3, '0');
-
-    let profileObjects: { objectId: string; version?: string; digest?: string }[] = [];
-    if (PLAYER_PROFILE_PACKAGE_ID) {
-      const owned = await suiRpcCall<{
-        data?: { data?: { objectId: string; version?: string; digest?: string } }[];
-      }>('suix_getOwnedObjects', [
-        address,
-        {
-          filter: {
-            StructType: `${PLAYER_PROFILE_PACKAGE_ID}::player_profile::PlayerProfile`,
-          },
-          options: { showType: true },
-        },
-      ]);
-      profileObjects = (owned?.data || [])
-        .map((entry) => entry.data)
-        .filter((d): d is { objectId: string; version?: string; digest?: string } => Boolean(d?.objectId));
-    }
-
-    return {
-      address,
+/** Loads balance, on-chain profile and saved hero for a wallet through the game server. */
+export async function loadWalletProfile(address: string): Promise<WalletProfile> {
+  const res = await fetch(`/api/profile/${encodeURIComponent(address)}`);
+  const data = (await res.json()) as {
+    wallet: WalletChainInfo;
+    yeti: YetiObject | null;
+    source: 'server' | 'chain' | null;
+    error?: string;
+  };
+  if (!res.ok) throw new Error(data.error || 'Could not load this profile. Try again.');
+  const { wallet } = data;
+  const mist = BigInt(wallet.balanceMist ?? '0');
+  const fraction = ((mist % 1_000_000_000n) / 1_000_000n).toString().padStart(3, '0');
+  return {
+    info: {
+      address: wallet.address,
       suiBalanceMist: mist.toString(),
-      suiBalanceFormatted: `${whole}.${frac} SUI`,
-      profileObjects,
-      rpcOnline: true,
-    };
-  } catch {
-    return {
-      address,
-      suiBalanceMist: '0',
-      suiBalanceFormatted: '0.000 SUI',
-      profileObjects: [],
-      rpcOnline: false,
-    };
-  }
+      suiBalanceFormatted: wallet.balanceMist === null ? 'Balance unavailable' : `${mist / 1_000_000_000n}.${fraction} SUI`,
+      profileObjects: wallet.profile ? [{ objectId: wallet.profile.objectId }] : [],
+      rpcOnline: wallet.online,
+      configured: wallet.configured,
+    },
+    yeti: data.yeti,
+    source: data.source,
+  };
 }
 
 interface DAppKitLike {
@@ -174,7 +130,7 @@ export async function anchorGameDataOnChain(params: {
   let txDigest: string | undefined;
   let profileObjectId = existingProfileObjectId;
   let walletSignature: string | undefined;
-  let onChainVerified = walrusLive;
+  let onChainVerified = false;
 
   if (walletAddress && dAppKit && interactiveWalletSign) {
     if (PLAYER_PROFILE_PACKAGE_ID) {
@@ -185,7 +141,9 @@ export async function anchorGameDataOnChain(params: {
           target: `${PLAYER_PROFILE_PACKAGE_ID}::player_profile::sync_game_data`,
           arguments: [
             tx.object(profileObjectId),
+            tx.pure.string(yeti.name),
             tx.pure.string(yeti.characterId || 'lofi_yeti'),
+            tx.pure.string(yeti.name),
             tx.pure.string(yeti.colorway),
             tx.pure.string(customColorsJson),
             tx.pure.string(yeti.equipped.hat || 'hat_goggles'),
@@ -209,6 +167,7 @@ export async function anchorGameDataOnChain(params: {
           arguments: [
             tx.pure.string(yeti.name),
             tx.pure.string(yeti.characterId || 'lofi_yeti'),
+            tx.pure.string(yeti.name),
             tx.pure.string(yeti.colorway),
             tx.pure.string(customColorsJson),
             tx.pure.string(yeti.equipped.hat || 'hat_goggles'),
@@ -245,7 +204,6 @@ export async function anchorGameDataOnChain(params: {
         message: new TextEncoder().encode(commitment),
       });
       walletSignature = signed.signature;
-      onChainVerified = true;
     }
   }
 

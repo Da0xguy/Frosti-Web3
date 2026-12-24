@@ -68,7 +68,7 @@ export const DocsAndMoveView: React.FC = () => {
                 Game Overview
               </h3>
               <p className="mt-2 text-sm leading-relaxed text-slate-300">
-                <strong className="text-white">Yeti Flurry Rush</strong> is a fast-paced 3D arctic arcade and quest adventure on Sui where players explore snowy villages in Frostwell Quest, glide across glacial arenas, race in Snow Drifter, and turn every collected water drop into transparent funding for Lofi real-world clean water wells.
+                <strong className="text-white">Yeti Flurry Rush</strong> is a fast-paced 2D arctic arcade on Sui where players sprint the ice shelf in Glacier Run, blast through compounds in Shadow Bean, escape the Frost Station, and turn every collected water drop into transparent funding for Lofi real-world clean water wells.
               </p>
             </div>
 
@@ -137,7 +137,7 @@ export const DocsAndMoveView: React.FC = () => {
                 02. Sui Tunnels Real-Time Layer
               </h3>
               <p className="text-xs leading-relaxed text-slate-300">
-                Real-time 60fps 3D movement and snowball collisions run inside low-latency state channels over WebSockets. Only the signed final state digest settles on-chain through <code className="font-mono text-sky-300">settle_match_ptb</code>.
+                Real-time 60fps movement and snowball collisions run inside low-latency state channels over WebSockets. Only the signed final state digest settles on-chain through <code className="font-mono text-sky-300">settle_match_ptb</code>.
               </p>
             </div>
 
@@ -255,7 +255,7 @@ tx.moveCall({
             </h3>
             <ul className="space-y-3 text-sm text-slate-300">
               <li>
-                <strong className="text-sky-300">Season 1 — Frostwell Village:</strong> Snowy-village isometric questing in Frostwell Quest alongside competitive 3D Shooter and Snow Drifter racing arenas.
+                <strong className="text-sky-300">Season 1 — Glacier Crew:</strong> Glacier Run, Shadow Bean and Frost Station Escape with the full eight-hero crew.
               </li>
               <li>
                 <strong className="text-sky-300">Season 2 — Aurora Cavern:</strong> Slippery crystal bridge lanes, shifting ice pillars, and seasonal Walrus-hosted Frost Crown drops.

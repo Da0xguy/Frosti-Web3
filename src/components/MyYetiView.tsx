@@ -44,7 +44,7 @@ import {
   resolveCharacterPalette,
 } from '../data/gameCatalog';
 import type { SuiTestnetWalletInfo } from '../lib/blockchain';
-import { MyYetiPreview3D } from './MyYetiPreview3D';
+import { HeroPreview } from './HeroPreview';
 import { CharacterSelectPanel } from './CharacterSelectPanel';
 
 interface MyYetiViewProps {
@@ -397,7 +397,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
           </div>
 
           <div className="flex flex-col justify-center space-y-4">
-            <MyYetiPreview3D
+            <HeroPreview
               characterId={activeCharacterId}
               colorwayId={selectedColorway}
               customColors={activeCustomColors}
@@ -475,7 +475,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
 
   return (
     <div className="space-y-8">
-      {/* Multi-Character Roster & Rotating 3D Preview */}
+      {/* Multi-Character Roster & Animated Preview */}
       <div className="rounded-2xl border border-slate-800 bg-[#0D1C30] p-4 sm:p-6">
         <CharacterSelectPanel
           selectedCharacterId={activeCharacterId}
@@ -495,10 +495,10 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
         />
       </div>
 
-      {/* Owned Sui Object Profile + 3D Turntable + Multi-Character & Color Customizer */}
+      {/* Owned Sui Object Profile + Animated Preview + Multi-Character & Color Customizer */}
       <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr] items-stretch rounded-2xl border border-slate-800 bg-[#0D1C30] p-6">
         <div className="flex flex-col justify-between gap-4">
-          <MyYetiPreview3D
+          <HeroPreview
             characterId={activeCharacterId}
             colorwayId={selectedColorway}
             customColors={activeCustomColors}
@@ -725,7 +725,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-sky-400/50 bg-sky-500/15 px-4 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-60 transition-colors cursor-pointer"
               >
                 <Cloud className="h-4 w-4" />
-                {authBusy ? 'Verifying Signature...' : 'Sign In Cloud Save'}
+                {authBusy ? 'Loading profile...' : 'Sign In Cloud Save'}
               </button>
             )}
           </div>
@@ -831,7 +831,13 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             </span>
             <span className="text-emerald-200 block">
               {walletInfo
-                ? `${walletInfo.suiBalanceFormatted} · ${walletInfo.profileObjects.length} Move Obj`
+                ? `${walletInfo.suiBalanceFormatted} · ${
+                    !walletInfo.configured
+                      ? 'contract not deployed'
+                      : walletInfo.profileObjects.length > 0
+                      ? 'profile on Sui'
+                      : 'no profile on Sui yet'
+                  }`
                 : 'Sui Testnet Anchor Active'}
             </span>
           </div>
@@ -876,7 +882,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
           <div>
             <h3 className="font-display text-2xl text-white">Clothes &amp; Cosmetic Wardrobe</h3>
             <p className="text-xs text-slate-200">
-              Equip clothes, hats, scarves, and trails across both 3D &amp; 2D game modes. Stored on-chain via Sui Dynamic Fields.
+              Equip clothes, hats, scarves, and trails across every game. Stored on-chain via Sui Dynamic Fields.
             </p>
           </div>
 

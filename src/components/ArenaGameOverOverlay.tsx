@@ -13,6 +13,7 @@ import {
 import type { RunSummary } from '../types';
 import { getGameModeSpec, getMapSpec } from '../data/gameCatalog';
 
+import { RecordLine, RunRewards } from './RunRewards';
 import { SaveStatusBadge } from './SaveStatusBadge';
 import type { SaveSyncStatus } from '../types';
 
@@ -55,18 +56,19 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
 
   return (
     <div
-      className="absolute inset-0 z-30 flex items-start sm:items-center justify-center bg-[#040c1a]/88 p-3 sm:p-6 overflow-y-auto"
+      className="absolute inset-0 z-30 flex bg-[#040c1a]/88 p-3 sm:p-5 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="arena-gameover-title"
     >
       <div
-        className={`w-full max-w-md rounded-2xl arcade-panel p-4 sm:p-6 space-y-4 ${
+        className={`m-auto grid w-full max-w-3xl items-center gap-4 rounded-2xl arcade-panel p-4 sm:grid-cols-[1.15fr_1fr] sm:p-5 ${
           lifeDepleted ? '!border-rose-500/60' : ''
         }`}
       >
+        <div className="min-w-0 space-y-3.5">
         {/* Header & Final Score Hero */}
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-sky-500/20 pb-3.5">
+        <div className="flex items-start justify-between gap-4 border-b border-sky-500/20 pb-3.5">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
               {lifeDepleted ? (
@@ -118,6 +120,8 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
           </div>
         </div>
 
+        <RecordLine />
+
         {/* Highlighted Final Score & Well Drops Summary */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 tabular-nums">
           <div className="rounded-xl border border-cyan-400/35 bg-cyan-500/10 p-2.5">
@@ -141,7 +145,7 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
           </div>
 
           <div className="rounded-xl border border-slate-700/80 bg-[#081529] p-2.5">
-            <span className="text-[11px] font-semibold text-slate-400 block">Missions</span>
+            <span className="text-[11px] font-semibold text-slate-400 block">Goals</span>
             <span className="font-mono text-xl font-bold text-emerald-300 block">
               {summary.tasksDone}/3
             </span>
@@ -235,6 +239,8 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
             Share
           </button>
         </div>
+        </div>
+        <RunRewards />
       </div>
     </div>
   );

@@ -15,10 +15,9 @@ export type BeanRaidEnemyType =
   | 'shadow_assassin';
 
 export type RoomEscapeMechanic =
-  | 'keys'
-  | 'switches'
-  | 'moving_lasers'
-  | 'pressure_plates';
+  | 'broken_ladders'
+  | 'mines'
+  | 'moving_lasers';
 
 export interface BeanRaidLevelSpec {
   level: number;
@@ -154,20 +153,10 @@ export const BEAN_RAID_LEVELS: BeanRaidLevelSpec[] = Array.from({ length: 10 }, 
 });
 
 /* ============================================================================
- * ROOM ESCAPE 2D — DIFFICULTY TABLE (edit overrides directly to tune pacing)
+ * ROOM ESCAPE 2D: DIFFICULTY TABLE (numbers live in ROOM_ESCAPE_OVERRIDES)
  *
- * LVL | Title           | Rooms | Clues | Haz | Imp | Timer | New Mechanic / Boss
- * ----+-----------------+-------+-------+-----+-----+-------+----------------------------------
- *  1  | Cafeteria Lock  |   4   |   2   |  2  |  2  |  210s | Base clues & ladders (practice)
- *  2  | Medbay Wing     |   5   |   2   |  3  |  2  |  200s | NEW: keys (practice keycard)
- *  3  | Storage Hatch   |   6   |   3   |  4  |  3  |  192s | - (more rooms & clue steps)
- *  4  | Comms Relay     |   7   |   3   |  5  |  3  |  198s | NEW: switches (practice breaker)
- *  5  | Stalker Vent    |   8   |   4   |  6  |  4  |  215s | MINI-BOSS: Vent Stalker
- *  6  | Cryo Lab        |   9   |   4   |  7  |  4  |  188s | NEW: moving_lasers (practice beam)
- *  7  | Security Deck   |  10   |   5   |  8  |  5  |  180s | - (tighter laser timing)
- *  8  | Power Junction  |  11   |   5   |  9  |  5  |  186s | NEW: pressure_plates (practice pad)
- *  9  | Core Airlock    |  12   |   6   | 10  |  6  |  174s | - (all mechanics combined)
- * 10  | Reactor Escape  |  12   |   6   | 12  |  6  |  195s | FULL BOSS: Reactor Warden
+ * Clues 2-6, traps 2-12, imposters 2-6. New: ladders L1, broken ladders L2,
+ * mines L4, mini-boss L5, sweeping lasers L6, full boss L10.
  * ============================================================================ */
 
 const ROOM_ESCAPE_TITLES = [
@@ -185,13 +174,13 @@ const ROOM_ESCAPE_TITLES = [
 
 const ROOM_ESCAPE_OVERRIDES: Partial<Record<number, Partial<RoomEscapeLevelSpec>>> = {
   1: { activeRooms: 4, clueSteps: 2, hazardCount: 2, imposterCount: 2, timeLimitSec: 210, newMechanic: 'Clues & Ladders', practiceNote: 'Central hub is clear—practice climbing a ladder and scanning your first glowing clue.' },
-  2: { activeRooms: 5, clueSteps: 2, hazardCount: 3, imposterCount: 2, timeLimitSec: 200, newMechanic: 'Keycards', practiceNote: 'Grab the practice Keycard beside the hub first to unlock the sealed terminal door.' },
+  2: { activeRooms: 5, clueSteps: 2, hazardCount: 3, imposterCount: 2, timeLimitSec: 200, newMechanic: 'Broken Ladders', practiceNote: 'Some ladders only join two decks. Check the mini-map before you climb.' },
   3: { activeRooms: 6, clueSteps: 3, hazardCount: 4, imposterCount: 3, timeLimitSec: 192 },
-  4: { activeRooms: 7, clueSteps: 3, hazardCount: 5, imposterCount: 3, timeLimitSec: 198, newMechanic: 'Power Switches', practiceNote: 'Step through the safe breaker switch near spawn to shut off a live shock wire.' },
+  4: { activeRooms: 7, clueSteps: 3, hazardCount: 5, imposterCount: 3, timeLimitSec: 198, newMechanic: 'Sabotage Mines', practiceNote: 'Mines blink red on the floor. Jump over them or shoot them first.' },
   5: { activeRooms: 8, clueSteps: 4, hazardCount: 6, imposterCount: 4, timeLimitSec: 215, bossType: 'mini', newMechanic: 'Mini-Boss: Vent Stalker', practiceNote: 'Use Radar Ping before dropping to Deck 3—Vent Stalker guards the lower airlock approach.' },
-  6: { activeRooms: 9, clueSteps: 4, hazardCount: 7, imposterCount: 4, timeLimitSec: 188, newMechanic: 'Moving Lasers', practiceNote: 'The first sweeping laser pauses on a wide safe gap—learn the cycle before advancing.' },
+  6: { activeRooms: 9, clueSteps: 4, hazardCount: 7, imposterCount: 4, timeLimitSec: 188, newMechanic: 'Moving Lasers', practiceNote: 'Sweeping lasers slide back and forth. Follow behind the beam or dash through it.' },
   7: { activeRooms: 10, clueSteps: 5, hazardCount: 8, imposterCount: 5, timeLimitSec: 180 },
-  8: { activeRooms: 11, clueSteps: 5, hazardCount: 9, imposterCount: 5, timeLimitSec: 186, newMechanic: 'Pressure Plates', practiceNote: 'Hold briefly on the illuminated floor pad in the hub to disarm the lockdown gate.' },
+  8: { activeRooms: 11, clueSteps: 5, hazardCount: 9, imposterCount: 5, timeLimitSec: 186 },
   9: { activeRooms: 12, clueSteps: 6, hazardCount: 10, imposterCount: 6, timeLimitSec: 174 },
   10: { activeRooms: 12, clueSteps: 6, hazardCount: 12, imposterCount: 6, timeLimitSec: 195, bossType: 'full' },
 };
@@ -200,10 +189,9 @@ export const ROOM_ESCAPE_LEVELS: RoomEscapeLevelSpec[] = Array.from({ length: 10
   const level = idx + 1;
   const ov = ROOM_ESCAPE_OVERRIDES[level] || {};
   const mechanics: RoomEscapeMechanic[] = [];
-  if (level >= 2) mechanics.push('keys');
-  if (level >= 4) mechanics.push('switches');
+  if (level >= 2) mechanics.push('broken_ladders');
+  if (level >= 4) mechanics.push('mines');
   if (level >= 6) mechanics.push('moving_lasers');
-  if (level >= 8) mechanics.push('pressure_plates');
 
   return {
     level,
@@ -226,20 +214,20 @@ export const ROOM_ESCAPE_LEVELS: RoomEscapeLevelSpec[] = Array.from({ length: 10
 });
 
 /* ============================================================================
- * GLACIER RUN 2D — DIFFICULTY TABLE (gentle L1-4, steeper L5-8, hardest L9-10)
+ * GLACIER RUN 2D: DIFFICULTY TABLE
  *
- * LVL | Title           | Phase   | Dist(m) | Spd | Gap(px)  | SafeW | Mov | Crum | New Mechanic / Boss
- * ----+-----------------+---------+---------+-----+----------+-------+-----+------+-----------------------------
- *  1  | Powder Trail    | gentle  |   420   | 335 |  80-115  |  560  |  0  |  0   | Core run, jump & slide
- *  2  | Icicle Arch     | gentle  |   560   | 355 |  88-130  |  515  |  0  |  0   | - (hanging icicle cadence)
- *  3  | Crumble Cliff   | gentle  |   700   | 378 |  95-145  |  470  |  2  |  0   | NEW: moving platforms
- *  4  | Windy Ledge     | gentle  |   840   | 400 | 102-160  |  430  |  3  |  0   | - (faster boulder pacing)
- *  5  | Golem Pass      | steeper |  1050   | 432 | 115-182  |  385  |  3  |  2   | NEW: crumbling + MINI-BOSS
- *  6  | Mirror Ice      | steeper |  1280   | 462 | 122-198  |  345  |  4  |  3   | - (combined moving/crumble)
- *  7  | Bat Cavern      | steeper |  1520   | 492 | 130-214  |  310  |  4  |  4   | - (faster hazards)
- *  8  | Sky Bridges     | steeper |  1780   | 522 | 138-228  |  278  |  5  |  5   | - (narrow safe zones)
- *  9  | Sentinel Crest  | hardest |  2100   | 558 | 148-246  |  246  |  6  |  6   | - (peak runner sprint)
- * 10  | Leviathan Peak  | hardest |  2450   | 590 | 156-260  |  220  |  6  |  6   | FULL BOSS: Blizzard Leviathan
+ * LVL | Dist(m) | Speed(px/s) | Gap(px)  | Ledge(px) | Moving | Crumbling | New
+ * ----+---------+-------------+----------+-----------+--------+-----------+----------------
+ *  1  |    640  | 335-410     |  80-115  |   560     |   0    |     0     | jump, slide
+ *  2  |    780  | 352-435     |  88-130  |   530     |   0    |     0     | icicles
+ *  3  |    920  | 372-460     |  95-142  |   500     |   0    |     2     | crumbling ice
+ *  4  |   1060  | 392-485     | 102-156  |   475     |   3    |     2     | moving platforms
+ *  5  |   1200  | 412-510     | 112-172  |   455     |   2    |     3     | MINI-BOSS
+ *  6  |   1400  | 434-535     | 120-188  |   435     |   4    |     3     |
+ *  7  |   1600  | 456-560     | 128-202  |   418     |   3    |     4     |
+ *  8  |   1820  | 478-585     | 136-216  |   400     |   5    |     4     |
+ *  9  |   2080  | 502-612     | 146-232  |   385     |   5    |     5     |
+ * 10  |   2300  | 526-640     | 154-246  |   370     |   5    |     5     | FULL BOSS
  * ============================================================================ */
 
 const GLACIER_RUN_TITLES = [
@@ -256,16 +244,16 @@ const GLACIER_RUN_TITLES = [
 ];
 
 const GLACIER_RUN_OVERRIDES: Partial<Record<number, Partial<GlacierRunLevelSpec>>> = {
-  1: { stageDistanceM: 420, baseSpeed: 335, maxSpeed: 420, gapMin: 80, gapMax: 115, safeZoneWidth: 560, hazardChance: 0.42, hazardSpeedMult: 0.85, movingPlatforms: 0, crumblingPlatforms: 0, newMechanic: 'Double Jump & Slide', practiceNote: 'The first 3 decks are wide with no gaps so you can warm up jumps and slides safely.' },
-  2: { stageDistanceM: 560, baseSpeed: 355, maxSpeed: 445, gapMin: 88, gapMax: 130, safeZoneWidth: 515, hazardChance: 0.50, hazardSpeedMult: 0.92, movingPlatforms: 0, crumblingPlatforms: 0 },
-  3: { stageDistanceM: 700, baseSpeed: 378, maxSpeed: 470, gapMin: 95, gapMax: 145, safeZoneWidth: 470, hazardChance: 0.56, hazardSpeedMult: 0.98, movingPlatforms: 2, crumblingPlatforms: 0, newMechanic: 'Moving Platforms', practiceNote: 'First bobbing platform sits over a forgiving gap—ride its rhythm before hazards speed up.' },
-  4: { stageDistanceM: 840, baseSpeed: 400, maxSpeed: 495, gapMin: 102, gapMax: 160, safeZoneWidth: 430, hazardChance: 0.62, hazardSpeedMult: 1.05, movingPlatforms: 3, crumblingPlatforms: 0 },
-  5: { stageDistanceM: 1050, baseSpeed: 432, maxSpeed: 540, gapMin: 115, gapMax: 182, safeZoneWidth: 385, hazardChance: 0.70, hazardSpeedMult: 1.16, movingPlatforms: 3, crumblingPlatforms: 2, bossType: 'mini', newMechanic: 'Crumbling Platforms & Mini-Boss', practiceNote: 'First amber ice ledge shakes for 0.85s after landing—jump off quickly before Icicle Golem arrives.' },
-  6: { stageDistanceM: 1280, baseSpeed: 462, maxSpeed: 575, gapMin: 122, gapMax: 198, safeZoneWidth: 345, hazardChance: 0.76, hazardSpeedMult: 1.24, movingPlatforms: 4, crumblingPlatforms: 3 },
-  7: { stageDistanceM: 1520, baseSpeed: 492, maxSpeed: 610, gapMin: 130, gapMax: 214, safeZoneWidth: 310, hazardChance: 0.82, hazardSpeedMult: 1.32, movingPlatforms: 4, crumblingPlatforms: 4 },
-  8: { stageDistanceM: 1780, baseSpeed: 522, maxSpeed: 645, gapMin: 138, gapMax: 228, safeZoneWidth: 278, hazardChance: 0.88, hazardSpeedMult: 1.40, movingPlatforms: 5, crumblingPlatforms: 5 },
-  9: { stageDistanceM: 2100, baseSpeed: 558, maxSpeed: 690, gapMin: 148, gapMax: 246, safeZoneWidth: 246, hazardChance: 0.92, hazardSpeedMult: 1.52, movingPlatforms: 6, crumblingPlatforms: 6 },
-  10: { stageDistanceM: 2450, baseSpeed: 590, maxSpeed: 730, gapMin: 156, gapMax: 260, safeZoneWidth: 220, hazardChance: 0.96, hazardSpeedMult: 1.62, movingPlatforms: 6, crumblingPlatforms: 6, bossType: 'full' },
+  1: { stageDistanceM: 640, baseSpeed: 335, maxSpeed: 410, gapMin: 80, gapMax: 115, safeZoneWidth: 560, hazardChance: 0.42, hazardSpeedMult: 0.85, movingPlatforms: 0, crumblingPlatforms: 0, newMechanic: 'Double Jump & Slide', practiceNote: 'The opening deck is wide and safe. Warm up your jumps before the first gap.' },
+  2: { stageDistanceM: 780, baseSpeed: 352, maxSpeed: 435, gapMin: 88, gapMax: 130, safeZoneWidth: 530, hazardChance: 0.5, hazardSpeedMult: 0.93, movingPlatforms: 0, crumblingPlatforms: 0, newMechanic: 'Hanging Icicles', practiceNote: 'Bridges carry low icicles. Hold S to slide under them.' },
+  3: { stageDistanceM: 920, baseSpeed: 372, maxSpeed: 460, gapMin: 95, gapMax: 142, safeZoneWidth: 500, hazardChance: 0.55, hazardSpeedMult: 1.02, movingPlatforms: 0, crumblingPlatforms: 2, newMechanic: 'Crumbling Ice', practiceNote: 'Cracked ledges drop just after you land. Keep moving.' },
+  4: { stageDistanceM: 1060, baseSpeed: 392, maxSpeed: 485, gapMin: 102, gapMax: 156, safeZoneWidth: 475, hazardChance: 0.6, hazardSpeedMult: 1.10, movingPlatforms: 3, crumblingPlatforms: 2, newMechanic: 'Moving Platforms', practiceNote: 'Lifts bob up and down. Jump as they rise.' },
+  5: { stageDistanceM: 1200, baseSpeed: 412, maxSpeed: 510, gapMin: 112, gapMax: 172, safeZoneWidth: 455, hazardChance: 0.66, hazardSpeedMult: 1.19, movingPlatforms: 2, crumblingPlatforms: 3, bossType: 'mini' },
+  6: { stageDistanceM: 1400, baseSpeed: 434, maxSpeed: 535, gapMin: 120, gapMax: 188, safeZoneWidth: 435, hazardChance: 0.72, hazardSpeedMult: 1.27, movingPlatforms: 4, crumblingPlatforms: 3 },
+  7: { stageDistanceM: 1600, baseSpeed: 456, maxSpeed: 560, gapMin: 128, gapMax: 202, safeZoneWidth: 418, hazardChance: 0.78, hazardSpeedMult: 1.36, movingPlatforms: 3, crumblingPlatforms: 4 },
+  8: { stageDistanceM: 1820, baseSpeed: 478, maxSpeed: 585, gapMin: 136, gapMax: 216, safeZoneWidth: 400, hazardChance: 0.82, hazardSpeedMult: 1.45, movingPlatforms: 5, crumblingPlatforms: 4 },
+  9: { stageDistanceM: 2080, baseSpeed: 502, maxSpeed: 612, gapMin: 146, gapMax: 232, safeZoneWidth: 385, hazardChance: 0.87, hazardSpeedMult: 1.53, movingPlatforms: 5, crumblingPlatforms: 5 },
+  10: { stageDistanceM: 2300, baseSpeed: 526, maxSpeed: 640, gapMin: 154, gapMax: 246, safeZoneWidth: 370, hazardChance: 0.92, hazardSpeedMult: 1.61, movingPlatforms: 5, crumblingPlatforms: 5, bossType: 'full' },
 };
 
 export const GLACIER_RUN_LEVELS: GlacierRunLevelSpec[] = Array.from({ length: 10 }, (_, idx) => {

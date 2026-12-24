@@ -1,3 +1,4 @@
+import { applyRunToJourney, type RunReport, type RunStats } from '../data/journey';
 import type {
   FrostwellSaveState,
   LevelCompletionMetrics,
@@ -377,6 +378,26 @@ export async function unlockCharacterCloud(
   } catch {
     return { ok: false, player: currentDoc, error: 'Network error while unlocking character.' };
   }
+}
+
+/** Counts a finished run towards missions, streak, mastery and records. */
+export async function submitRun(currentDoc: PlayerProgressDoc, run: RunStats): Promise<{ player: PlayerProgressDoc; report: RunReport }> {
+  const local = applyRunToJourney(currentDoc, run, getTodayUtcDateString());
+  if (!inMemorySessionToken) {
+    saveGuestProgress(local.player);
+    return local;
+  }
+  try {
+    const res = await fetch('/progress/run', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${inMemorySessionToken}` },
+      body: JSON.stringify(run),
+    });
+    if (res.ok) return (await res.json()) as { player: PlayerProgressDoc; report: RunReport };
+  } catch {
+    // Offline: the player still sees the result of this run
+  }
+  return local;
 }
 
 export async function submitLevelComplete(

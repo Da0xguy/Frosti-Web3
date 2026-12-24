@@ -28,7 +28,8 @@ import {
   toRosterCharacterId,
 } from '../data/characterRoster';
 import { YETI_COLORWAYS, resolveCharacterPalette } from '../data/gameCatalog';
-import { MyYetiPreview3D } from './MyYetiPreview3D';
+import { HeroPortrait } from './HeroPortrait';
+import { HeroPreview } from './HeroPreview';
 
 interface CharacterSelectPanelProps {
   selectedCharacterId: CharacterId;
@@ -152,7 +153,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
         <div>
           <h3 className="font-display text-xl sm:text-2xl text-white">Character Roster</h3>
           <p className="text-xs text-slate-300">
-            8 Sui-inspired heroes &amp; original validator mech. Each hero has a unique special ability in all 3D &amp; 2D modes.
+            Eight heroes, each with their own special ability in every game.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs font-mono">
@@ -186,7 +187,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                 setFocusedId(char.id);
                 setStatusMsg(null);
               }}
-              className={`min-w-[148px] md:min-w-0 snap-start flex flex-col justify-between rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
+              className={`min-w-[148px] md:min-w-0 snap-start flex flex-col justify-between overflow-hidden rounded-xl border p-2.5 text-left transition-colors cursor-pointer ${
                 isFocused
                   ? isPremium
                     ? 'border-cyan-300 bg-cyan-500/15 text-white'
@@ -194,15 +195,14 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                   : 'border-slate-800 bg-[#0A182B] text-slate-300 hover:border-slate-600'
               }`}
             >
+              <span
+                className="-mx-2.5 -mt-2.5 mb-2.5 block h-28"
+                style={{ background: `linear-gradient(165deg, ${char.colors.accentHex}55, #0d2140 75%)` }}
+              >
+                <HeroPortrait characterId={char.id} active={isFocused} locked={!unlocked} />
+              </span>
               <div className="flex items-start justify-between gap-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
-                  <span
-                    className="h-3 w-3 rounded-sm border border-white/30 shrink-0"
-                    style={{
-                      background: `linear-gradient(135deg, ${char.colors.primaryHex}, ${char.colors.accentHex})`,
-                    }}
-                    aria-hidden="true"
-                  />
                   <span className="text-xs font-bold text-slate-100 truncate">{char.name}</span>
                 </div>
                 {isEquipped ? (
@@ -230,7 +230,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
         })}
       </div>
 
-      {/* Focused Hero Stage: Rotating 3D Preview + Stats + Abilities + Unlock / Select */}
+      {/* Focused Hero Stage: Animated Preview + Stats + Abilities + Unlock / Select */}
       <div
         className={`grid gap-4 rounded-2xl border p-4 sm:p-5 ${
           focusedChar.isPremium
@@ -238,16 +238,16 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
             : 'border-slate-800 bg-[#0B192C]'
         } ${compact ? 'lg:grid-cols-2' : 'lg:grid-cols-[0.95fr_1.05fr]'}`}
       >
-        {/* Left: Rotating 3D Preview & Skin Variants */}
+        {/* Left: Animated Preview & Skin Variants */}
         <div className="space-y-3">
-          <MyYetiPreview3D
+          <HeroPreview
             characterId={focusedChar.id}
             colorwayId={selectedColorway}
             customColors={customColors}
             hatId={hatId}
             scarfId={scarfId}
             outfitId={outfitId}
-            heightClass={compact ? 'h-56' : 'h-64 sm:h-72'}
+            heightClass={compact ? 'h-56' : 'h-72 sm:h-80'}
             roleLabel={focusedChar.role}
           />
 

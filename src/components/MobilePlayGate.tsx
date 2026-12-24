@@ -8,7 +8,6 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { GraphicsQualityLevel } from '../types';
 
 const PREFS_STORAGE_KEY = 'yeti_mobile_play_prefs_v1';
 const PREFS_SYNC_EVENT = 'yeti-mobile-prefs-updated';
@@ -20,7 +19,6 @@ export interface MobilePlayPrefs {
   requireLandscape: boolean;
   swapHands: boolean;
   autoFire: boolean;
-  graphicsQuality: GraphicsQualityLevel;
 }
 
 const DEFAULT_PREFS: MobilePlayPrefs = {
@@ -28,11 +26,6 @@ const DEFAULT_PREFS: MobilePlayPrefs = {
   requireLandscape: true,
   swapHands: false,
   autoFire: false,
-  graphicsQuality:
-    typeof window !== 'undefined' &&
-    (window.matchMedia?.('(pointer: coarse)').matches || window.innerWidth < 768)
-      ? 'medium'
-      : 'high',
 };
 
 function readStoredPrefs(): MobilePlayPrefs {
@@ -50,12 +43,6 @@ function readStoredPrefs(): MobilePlayPrefs {
         typeof parsed.requireLandscape === 'boolean' ? parsed.requireLandscape : true,
       swapHands: typeof parsed.swapHands === 'boolean' ? parsed.swapHands : false,
       autoFire: typeof parsed.autoFire === 'boolean' ? parsed.autoFire : false,
-      graphicsQuality:
-        parsed.graphicsQuality === 'low' ||
-        parsed.graphicsQuality === 'medium' ||
-        parsed.graphicsQuality === 'high'
-          ? parsed.graphicsQuality
-          : DEFAULT_PREFS.graphicsQuality,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -355,37 +342,7 @@ interface MobileTogglesDrawerProps {
   ) => void;
   onToggleMute: () => void;
   onToggleFullscreen: () => void;
-  debugEnabled?: boolean;
-  debugInfo?: GameDebugInfo;
-  onToggleDebug?: () => void;
 }
-
-export interface GameDebugInfo {
-  stage: string;
-  fps: number;
-  frameTimeMs: number;
-  physicsStepMs: number;
-  canvasSize: string;
-  lastError: string | null;
-}
-
-export const GameDebugOverlay: React.FC<{
-  enabled: boolean;
-  info: GameDebugInfo;
-}> = ({ enabled, info }) => {
-  if (!enabled) return null;
-
-  return (
-    <div className="pointer-events-none absolute left-3 top-3 z-40 max-w-[min(24rem,calc(100%-1.5rem))] rounded-lg border border-emerald-400/40 bg-slate-950/90 px-3 py-2 font-mono text-[10px] leading-4 text-emerald-100 shadow-xl">
-      <div>Stage: {info.stage}</div>
-      <div>FPS: {info.fps} | Canvas: {info.canvasSize}</div>
-      <div>Frame: {info.frameTimeMs.toFixed(1)} ms | Physics: {info.physicsStepMs.toFixed(2)} ms</div>
-      <div className="max-w-full break-words text-rose-300">
-        Last error: {info.lastError || 'none'}
-      </div>
-    </div>
-  );
-};
 
 export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
   open,
@@ -397,9 +354,6 @@ export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
   onUpdatePrefs,
   onToggleMute,
   onToggleFullscreen,
-  debugEnabled,
-  debugInfo,
-  onToggleDebug,
 }) => {
   if (!open) return null;
 
@@ -457,49 +411,12 @@ export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
             checked={prefs.autoFire}
             onToggle={() => onUpdatePrefs((p) => ({ ...p, autoFire: !p.autoFire }))}
           />
-          <div className="rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-2.5 space-y-2">
-            <div>
-              <span className="block text-xs font-bold text-white">Graphics Quality</span>
-              <span className="block text-[11px] text-slate-400">
-                Low/Medium disable bloom &amp; lighten particles for smooth 60fps.
-              </span>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Graphics Quality">
-              {(['low', 'medium', 'high'] as const).map((level) => {
-                const active = prefs.graphicsQuality === level;
-                return (
-                  <button
-                    key={level}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    onClick={() => onUpdatePrefs({ graphicsQuality: level })}
-                    className={`min-h-[40px] rounded-lg text-xs font-bold capitalize transition-colors cursor-pointer ${
-                      active
-                        ? 'bg-sky-400 text-slate-950'
-                        : 'border border-slate-700 bg-slate-950/70 text-slate-300 hover:border-sky-400/60 hover:text-white'
-                    }`}
-                  >
-                    {level}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
           <SwitchRow
             label="Sound Effects"
             description="Toggle arcade SFX and audio cues"
             checked={!muted}
             onToggle={onToggleMute}
           />
-          {debugEnabled !== undefined && debugInfo && onToggleDebug && (
-            <SwitchRow
-              label="3D Debug Overlay"
-              description="Show loading stage, FPS, frame/physics time, canvas size, and the last error"
-              checked={debugEnabled}
-              onToggle={onToggleDebug}
-            />
-          )}
           <button
             type="button"
             onClick={onToggleFullscreen}

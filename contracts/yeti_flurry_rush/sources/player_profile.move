@@ -90,7 +90,7 @@ module yeti_flurry_rush::player_profile {
             created_at_ms: now_ms,
             updated_at_ms: now_ms,
         };
-        let profile_id = object::uid_to_inner(&profile.id);
+        let profile_id = object::uid_to_address(&profile.id);
         event::emit(PlayerProfileCreated {
             profile_id,
             wallet_address,
@@ -144,7 +144,7 @@ module yeti_flurry_rush::player_profile {
         profile.updated_at_ms = clock::timestamp_ms(clock);
 
         event::emit(PlayerProfileUpdated {
-            profile_id: object::uid_to_inner(&profile.id),
+            profile_id: object::uid_to_address(&profile.id),
             wallet_address: profile.wallet_address,
             character_id: profile.character_id,
             high_score: profile.high_score,

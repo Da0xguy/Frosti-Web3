@@ -1,0 +1,219 @@
+import type { LevelId, PlayerProgressDoc, ProgressionGameKey, RosterCharacterId } from '../types';
+
+/** What one finished run contributes, whether it was won or lost. */
+export interface RunStats {
+  game: ProgressionGameKey;
+  level: LevelId;
+  hero: RosterCharacterId;
+  won: boolean;
+  stars: number;
+  score: number;
+  coins: number;
+  knockouts: number;
+  smashed: number;
+  timeSec: number;
+  hpPct: number;
+}
+
+export interface JourneyState {
+  streak: { count: number; best: number; last: string };
+  day: { date: string; progress: number[]; games: ProgressionGameKey[]; chest: boolean };
+  /** Mastery points per hero. */
+  heroes: Partial<Record<RosterCharacterId, number>>;
+  /** Best score per `game:level`, losses included. */
+  best: Record<string, number>;
+}
+
+type Metric = 'runs' | 'coins' | 'knockouts' | 'smashed' | 'wins' | 'stars' | 'games' | 'healthy' | 'perfect';
+
+export interface Mission {
+  id: string;
+  metric: Metric;
+  label: string;
+  target: number;
+  reward: number;
+}
+
+export interface RunReport {
+  run: RunStats;
+  /** Best before this run; 0 when this was the first try. */
+  previousBest: number;
+  isRecord: boolean;
+  streak: { count: number; reward: number } | null;
+  missions: { mission: Mission; before: number; after: number; justDone: boolean }[];
+  chest: number;
+  mastery: { gained: number; before: number; after: number; levelBefore: number; levelAfter: number; reward: number };
+  coins: number;
+}
+
+const POOL: Omit<Mission, 'id'>[][] = [
+  [
+    { metric: 'runs', label: 'Play 3 runs', target: 3, reward: 40 },
+    { metric: 'coins', label: 'Collect 60 coins', target: 60, reward: 40 },
+    { metric: 'games', label: 'Play 2 different games', target: 2, reward: 40 },
+  ],
+  [
+    { metric: 'knockouts', label: 'Knock out 10 foes', target: 10, reward: 70 },
+    { metric: 'smashed', label: 'Smash 8 obstacles', target: 8, reward: 70 },
+    { metric: 'wins', label: 'Win 2 levels', target: 2, reward: 70 },
+  ],
+  [
+    { metric: 'stars', label: 'Earn 6 stars', target: 6, reward: 110 },
+    { metric: 'perfect', label: 'Get 3 stars on a level', target: 1, reward: 110 },
+    { metric: 'healthy', label: 'Win with 80% health left', target: 1, reward: 110 },
+  ],
+];
+
+export const MISSION_CHEST = 150;
+/** Coins for the first run of each day, by day of the streak. The seventh repeats. */
+export const STREAK_REWARDS = [20, 30, 40, 50, 60, 80, 150];
+export const streakReward = (count: number): number => STREAK_REWARDS[Math.min(STREAK_REWARDS.length, Math.max(1, count)) - 1];
+
+export const MASTERY_STEPS = [0, 100, 250, 450, 700, 1000, 1400, 1900, 2500, 3200];
+const LEVEL_UP_COINS = 50;
+/** Special charge a hero starts each run with, per mastery level after the first. */
+const CHARGE_PER_LEVEL = 4;
+
+export function masteryLevel(points: number): number {
+  let level = 1;
+  for (let i = 1; i < MASTERY_STEPS.length; i++) if (points >= MASTERY_STEPS[i]) level = i + 1;
+  return level;
+}
+
+/** Fraction of the way to the next mastery level; 1 at the top. */
+export function masteryProgress(points: number): number {
+  const level = masteryLevel(points);
+  if (level >= MASTERY_STEPS.length) return 1;
+  const from = MASTERY_STEPS[level - 1];
+  return (points - from) / (MASTERY_STEPS[level] - from);
+}
+
+export const masteryCharge = (points: number): number => (masteryLevel(points) - 1) * CHARGE_PER_LEVEL;
+
+const hash = (text: string): number => {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h ^ (h >>> 13)) >>> 0;
+};
+
+/** The same three missions for everyone on a given day, easy to hard. */
+export function getDailyMissions(date: string): Mission[] {
+  return POOL.map((tier, i) => {
+    const pick = tier[hash(`${date}/${i}`) % tier.length];
+    return { ...pick, id: `${date}_${i}` };
+  });
+}
+
+const dayNumber = (date: string): number => Math.floor(Date.parse(`${date}T00:00:00Z`) / 86400000);
+
+export function emptyJourney(): JourneyState {
+  return { streak: { count: 0, best: 0, last: '' }, day: { date: '', progress: [0, 0, 0], games: [], chest: false }, heroes: {}, best: {} };
+}
+
+const whole = (v: unknown, max: number): number => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
+const isDate = (v: unknown): v is string => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+
+/** Cleans a saved journey of unknown origin. */
+export function readJourney(raw: unknown): JourneyState {
+  const j = emptyJourney();
+  if (!raw || typeof raw !== 'object') return j;
+  const r = raw as Partial<JourneyState>;
+  if (isDate(r.streak?.last)) {
+    j.streak = { count: whole(r.streak.count, 3650), best: whole(r.streak.best, 3650), last: r.streak.last };
+  }
+  if (isDate(r.day?.date)) {
+    j.day = {
+      date: r.day.date,
+      progress: [0, 1, 2].map((i) => whole(r.day!.progress?.[i], 9999)),
+      games: Array.isArray(r.day.games) ? r.day.games.filter((g) => typeof g === 'string').slice(0, 8) : [],
+      chest: Boolean(r.day.chest),
+    };
+  }
+  for (const [id, points] of Object.entries(r.heroes ?? {}).slice(0, 20)) j.heroes[id as RosterCharacterId] = whole(points, 100_000);
+  for (const [key, score] of Object.entries(r.best ?? {}).slice(0, 120)) j.best[key.slice(0, 40)] = whole(score, 1_000_000);
+  return j;
+}
+
+/** Days in a row as of today. One missed day is forgiven. */
+export function currentStreak(j: JourneyState, today: string): number {
+  if (!j.streak.last) return 0;
+  return dayNumber(today) - dayNumber(j.streak.last) <= 2 ? j.streak.count : 0;
+}
+
+/** Today's mission counts, which reset at midnight UTC. */
+export const missionProgress = (j: JourneyState, today: string): number[] => (j.day.date === today ? j.day.progress : [0, 0, 0]);
+
+export const bestKey = (game: ProgressionGameKey, level: LevelId): string => `${game}:${level}`;
+
+export function getBestScore(doc: PlayerProgressDoc | null | undefined, game: ProgressionGameKey, level: LevelId, today: string): number {
+  const best = doc?.journey?.best ?? {};
+  if (level === 'daily') return best[`${bestKey(game, level)}:${today}`] ?? 0;
+  return Math.max(best[bestKey(game, level)] ?? 0, doc?.progress?.[game]?.levels[level]?.bestScore ?? 0);
+}
+
+/** Adds one run to the player's journey and pays out whatever it completed. */
+export function applyRunToJourney(doc: PlayerProgressDoc, run: RunStats, today: string): { player: PlayerProgressDoc; report: RunReport } {
+  const j = readJourney(doc.journey);
+  const counts = run.timeSec >= 8;
+  let coins = 0;
+
+  let streak: RunReport['streak'] = null;
+  if (counts && j.streak.last !== today) {
+    const count = currentStreak(j, today) + 1;
+    j.streak = { count, best: Math.max(j.streak.best, count), last: today };
+    streak = { count, reward: streakReward(count) };
+    coins += streak.reward;
+  }
+
+  if (j.day.date !== today) j.day = { date: today, progress: [0, 0, 0], games: [], chest: false };
+  if (counts && !j.day.games.includes(run.game)) j.day.games.push(run.game);
+  const missions = getDailyMissions(today).map((mission, i) => {
+    const before = j.day.progress[i];
+    const add: Record<Metric, number> = {
+      runs: 1,
+      coins: run.coins,
+      knockouts: run.knockouts,
+      smashed: run.smashed,
+      wins: run.won ? 1 : 0,
+      stars: run.stars,
+      games: j.day.games.length - before,
+      healthy: run.won && run.hpPct >= 80 ? 1 : 0,
+      perfect: run.stars >= 3 ? 1 : 0,
+    };
+    const after = Math.min(mission.target, before + (counts ? Math.max(0, add[mission.metric]) : 0));
+    j.day.progress[i] = after;
+    const justDone = before < mission.target && after >= mission.target;
+    if (justDone) coins += mission.reward;
+    return { mission, before, after, justDone };
+  });
+  let chest = 0;
+  if (!j.day.chest && missions.every((m) => m.after >= m.mission.target)) {
+    j.day.chest = true;
+    chest = MISSION_CHEST;
+    coins += chest;
+  }
+
+  const before = j.heroes[run.hero] ?? 0;
+  const gained = counts ? 10 + Math.min(60, Math.round(run.score / 100)) + (run.won ? 20 : 0) + run.stars * 10 : 0;
+  const after = before + gained;
+  j.heroes[run.hero] = after;
+  const levelBefore = masteryLevel(before);
+  const levelAfter = masteryLevel(after);
+  const reward = (levelAfter - levelBefore) * LEVEL_UP_COINS;
+  coins += reward;
+
+  // A daily level changes every day, so its record does too
+  const key = run.level === 'daily' ? `${bestKey(run.game, run.level)}:${today}` : bestKey(run.game, run.level);
+  for (const old of Object.keys(j.best)) if (old.includes(':daily:') && !old.endsWith(today)) delete j.best[old];
+  const previousBest = j.best[key] ?? 0;
+  const isRecord = run.score > previousBest;
+  if (isRecord) j.best[key] = Math.round(run.score);
+
+  return {
+    player: { ...doc, coins: doc.coins + coins, journey: j },
+    report: {
+      run, previousBest, isRecord, streak, missions, chest, coins,
+      mastery: { gained, before, after, levelBefore, levelAfter, reward },
+    },
+  };
+}

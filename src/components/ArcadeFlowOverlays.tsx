@@ -12,6 +12,8 @@ import {
   Shield,
   Sparkles,
   Star,
+  Sword,
+  Target,
   Timer,
   X,
 } from 'lucide-react';
@@ -50,7 +52,7 @@ export interface TutorialPromptItem {
   accentHex?: string;
 }
 
-const POWERUP_META: Record<
+export const POWERUP_META: Record<
   PowerUp2DKind,
   { label: string; colorClass: string; Icon: React.ComponentType<{ className?: string }> }
 > = {
@@ -60,9 +62,13 @@ const POWERUP_META: Record<
   heal: { label: 'Medkit', colorClass: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/10', Icon: Heart },
   slow_mo: { label: 'Slow-Mo', colorClass: 'text-cyan-200 border-cyan-300/55 bg-cyan-500/15', Icon: Clock },
   mega_shot: { label: 'Mega-Shot', colorClass: 'text-amber-200 border-rose-400/55 bg-rose-500/15', Icon: Crosshair },
+  frost_blade: { label: 'Frost Blade', colorClass: 'text-sky-200 border-sky-300/50 bg-sky-500/15', Icon: Sword },
+  triple_shot: { label: 'Triple Shot', colorClass: 'text-rose-200 border-rose-400/50 bg-rose-500/15', Icon: Target },
 };
 
 function getModeLabel(mode: GameModeId): string {
+  if (mode === 'car_racing') return 'Snow Drifter';
+  if (mode === 'frostwell_quest') return 'Frostwell Quest';
   if (mode === 'stickman_wrestling') return 'Bean Raid 2D';
   if (mode === 'stickman_brawl') return 'Room Escape 2D';
   return 'Glacier Run 2D';
@@ -205,16 +211,24 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
         {/* Controls Quick Tip (non-blocking single line) */}
         <p className="text-[11px] font-medium text-slate-400">
           {isTouchUI
-            ? mode === 'stickman_run'
+            ? mode === 'car_racing'
+              ? 'Push the stick right for gas and up or down to change lane. Tap Hop in the air to flip.'
+              : mode === 'frostwell_quest'
+              ? 'Move with the stick. Tap Blade three times for a combo, and use the glowing buttons when charged.'
+              : mode === 'stickman_run'
               ? 'Tap right side to Jump, hold left side to Slide, use action buttons to fire.'
               : mode === 'stickman_brawl'
               ? 'Use pad to move & climb ladders. Tap Scan near clues and Radar to locate the next objective.'
               : 'Use pad to move & jump. Use Fire, Kick, Dive, and Special buttons to clear the stage.'
+            : mode === 'car_racing'
+            ? 'A/D Brake and gas · W/S Lanes · K Hop, again to flip · Space Nitro · J Cannon · U Blade · L Blade storm'
+            : mode === 'frostwell_quest'
+            ? 'A/D Move · W Jump · U Blade combo · J Blaster · Space Dash · O Blade storm · I Bullet storm · E Use'
             : mode === 'stickman_run'
-            ? 'W Jump · S Slide · J Blast · K Heavy · L Mega Beam · Esc Pause'
+            ? 'W Jump · S Slide · J Blast · K Heavy · U Blade · O Blade storm · I Bullet storm · L Hero special'
             : mode === 'stickman_brawl'
-            ? 'A/D Move · W/S Jump or Climb · E Clue · K Stun · L Radar · Esc Pause'
-            : 'A/D Move · W Jump · S Slide · J Pistols · K Spin Kick · Space Slow-Mo · Esc Pause'}
+            ? 'A/D Move · W/S Jump or climb · E Clue · K Stun · U Blade · O Blade storm · I Bullet storm · R Radar'
+            : 'A/D Move · W Jump · J Pistols · K Kick · U Blade · O Blade storm · I Bullet storm · Space Slow-mo dive'}
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">

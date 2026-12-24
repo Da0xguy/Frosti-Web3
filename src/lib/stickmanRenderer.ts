@@ -2,6 +2,16 @@ import type { CharacterId, CustomCharacterColors, YetiColorId } from '../types';
 import { getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { resolveCharacterId, resolveCharacterPalette } from '../data/gameCatalog';
 import { COSMETICS_CATALOG } from '../data/moveContracts';
+import {
+  drawFoeArt,
+  drawHeroArt,
+  mixHex,
+  type CharacterRig,
+  type HeroLook,
+  type HeroSpecies,
+  type Limb,
+  type Mood,
+} from './characterArt';
 
 export type StickmanPose =
   | 'idle'
@@ -22,9 +32,17 @@ export type StickmanPose =
   | 'down'
   | 'slide'
   | 'victory'
-  | 'wave';
+  | 'wave'
+  | 'climb'
+  | 'slash1'
+  | 'slash2'
+  | 'slash3'
+  | 'spin'
+  | 'shoot';
 
 export interface StickmanDrawOptions {
+  /** What the legs do while the upper body attacks or flinches. */
+  footing?: 'planted' | 'running' | 'airborne';
   x: number;
   y: number;
   facing: 1 | -1;
@@ -56,9 +74,10 @@ export interface StickmanDrawOptions {
   runPhase?: number;
   squashX?: number;
   squashY?: number;
+  /** Stable object identifying this character between frames; enables blended motion. */
+  animKey?: object;
+  hideNameplate?: boolean;
 }
-
-// Clean vector Sui mascots rendered inline per frame without legacy raster stickers
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -66,7 +85,7 @@ function lerp(a: number, b: number, t: number): number {
 
 export function drawPowerUpIcon(
   ctx: CanvasRenderingContext2D,
-  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet' | 'slow_mo' | 'mega_shot',
+  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet' | 'slow_mo' | 'mega_shot' | 'frost_blade' | 'triple_shot',
   x: number,
   y: number,
   animTime: number
@@ -139,6 +158,10 @@ export function drawPowerUpIcon(
       ? 'rgba(34, 211, 238, 0.36)'
       : kind === 'mega_shot'
       ? 'rgba(250, 204, 21, 0.38)'
+      : kind === 'frost_blade'
+      ? 'rgba(125, 211, 252, 0.4)'
+      : kind === 'triple_shot'
+      ? 'rgba(251, 113, 133, 0.38)'
       : 'rgba(192, 132, 252, 0.34)';
 
   const pulse = 22 + Math.sin(animTime * 6) * 2.5;
@@ -159,6 +182,10 @@ export function drawPowerUpIcon(
       ? '#22d3ee'
       : kind === 'mega_shot'
       ? '#facc15'
+      : kind === 'frost_blade'
+      ? '#7dd3fc'
+      : kind === 'triple_shot'
+      ? '#fb7185'
       : '#c084fc';
   ctx.lineWidth = 2.4;
   ctx.beginPath();
@@ -281,9 +308,261 @@ export function drawPowerUpIcon(
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  } else if (kind === 'frost_blade') {
+    ctx.rotate(0.7);
+    ctx.translate(0, 9);
+    ctx.scale(0.42, 0.42);
+    drawBlade(ctx, '#38bdf8');
+  } else if (kind === 'triple_shot') {
+    for (const a of [-0.55, 0, 0.55]) {
+      ctx.save();
+      ctx.translate(-8, 0);
+      ctx.rotate(a);
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.roundRect(5, -2.4, 9, 4.8, 1);
+      ctx.fill();
+      ctx.fillStyle = '#fef3c7';
+      ctx.beginPath();
+      ctx.arc(14, 0, 2.4, -Math.PI / 2, Math.PI / 2);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+
+  // A glint circles each orb so it reads from across the stage
+  if (kind !== 'magnet') {
+    const g = animTime * 2.4 + x * 0.01;
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(Math.cos(g) * 18, Math.sin(g) * 18, 2, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   ctx.restore();
+}
+
+/** Joint channels blended between poses, in a fixed order. */
+type PoseChannels = number[];
+
+interface MotionState {
+  time: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  pose: StickmanPose;
+  /** Last pose actually shown, and the decaying offset left over from the previous pose. */
+  shown: PoseChannels;
+  offset: PoseChannels;
+  blendRate: number;
+  face: number;
+  sway: number;
+  swayVel: number;
+  lift: number;
+}
+
+const motionStates = new WeakMap<object, MotionState>();
+
+const BLADE_POSES: StickmanPose[] = ['slash1', 'slash2', 'slash3', 'spin'];
+const SNAPPY_POSES: StickmanPose[] = [
+  'jab', 'heavy', 'hurt', 'guard', 'land', 'finisher', 'shoot', ...BLADE_POSES,
+];
+
+/** A blow in three beats: pull back, snap through the target, settle past it. */
+function strikeCurve(p: number): number {
+  if (p < 0.2) return -0.24 * Math.sin((p / 0.2) * Math.PI * 0.5);
+  if (p < 0.45) return -0.24 + 1.32 * (1 - (1 - (p - 0.2) / 0.25) ** 3);
+  return 1.08 - 0.08 * Math.min(1, (p - 0.45) / 0.3);
+}
+
+/** Kick of a shot: instant, then the arm absorbs it. */
+const recoilCurve = (p: number): number => Math.min(1, p / 0.06) * Math.exp(-p * 5.5);
+
+const GROUNDED_POSES: StickmanPose[] = [
+  'idle', 'skid', 'land', 'guard', 'jab', 'heavy', 'hurt', 'grapple', 'victory', 'wave',
+  'slash1', 'slash2', 'slash3', 'spin', 'shoot',
+];
+
+/** Blends into each new pose without lagging behind it, and springs loose parts around. */
+function advanceMotion(
+  key: object,
+  target: PoseChannels,
+  pose: StickmanPose,
+  x: number,
+  y: number,
+  facing: number,
+  time: number
+): { channels: PoseChannels; face: number; sway: number; lift: number } {
+  let m = motionStates.get(key);
+  if (!m || time < m.time || time - m.time > 0.4) {
+    m = {
+      time, x, y, vx: 0, vy: 0, pose,
+      shown: target.slice(),
+      offset: target.map(() => 0),
+      blendRate: 16,
+      face: facing,
+      sway: 0, swayVel: 0, lift: 0,
+    };
+    motionStates.set(key, m);
+  }
+  const dt = Math.min(0.05, time - m.time);
+  if (dt > 0) {
+    // Teleports and respawns must not whip the fur around
+    const rawVx = Math.abs(x - m.x) > 120 ? 0 : (x - m.x) / dt;
+    const rawVy = Math.abs(y - m.y) > 120 ? 0 : (y - m.y) / dt;
+    const k = 1 - Math.exp(-dt * 14);
+    m.vx += (rawVx - m.vx) * k;
+    m.vy += (rawVy - m.vy) * k;
+    if (pose !== m.pose) {
+      m.offset = m.shown.map((v, i) => v - target[i]);
+      m.blendRate = SNAPPY_POSES.includes(pose) ? 26 : 13;
+      m.pose = pose;
+    }
+    const decay = Math.exp(-dt * m.blendRate);
+    m.offset = m.offset.map((v) => v * decay);
+
+    let pull = Math.max(-1.1, Math.min(1.1, (-m.vx * facing) / 380));
+    if (pose === 'run') pull = Math.min(pull, -0.72);
+    m.swayVel += ((pull - m.sway) * 130 - m.swayVel * 9) * dt;
+    m.sway += m.swayVel * dt;
+    const liftTarget = Math.max(-1, Math.min(1, -m.vy / 620));
+    m.lift += (liftTarget - m.lift) * (1 - Math.exp(-dt * 11));
+    m.face += (facing - m.face) * (1 - Math.exp(-dt * 24));
+    m.time = time;
+    m.x = x;
+    m.y = y;
+  }
+  m.shown = target.map((v, i) => v + m!.offset[i]);
+  return { channels: m.shown, face: m.face, sway: m.sway, lift: m.lift };
+}
+
+/** Two-bone IK with the knee bending forwards. */
+function solveLeg(ax: number, ay: number, tx: number, ty: number, l1: number, l2: number): Limb {
+  const dx = tx - ax;
+  const dy = ty - ay;
+  const d = Math.min(l1 + l2 - 0.05, Math.max(4, Math.hypot(dx, dy)));
+  const base = Math.atan2(dx, dy);
+  const bend = Math.acos(Math.max(-1, Math.min(1, (l1 * l1 + d * d - l2 * l2) / (2 * l1 * d))));
+  const b = { x: ax + Math.sin(base + bend) * l1, y: ay + Math.cos(base + bend) * l1 };
+  return { a: { x: ax, y: ay }, b, c: { x: ax + Math.sin(base) * d, y: ay + Math.cos(base) * d } };
+}
+
+const HERO_SPECIES: Partial<Record<CharacterId, HeroSpecies>> = {
+  walrus: 'walrus',
+  ika: 'squid',
+  sui_droplet: 'droplet',
+  scallop: 'shell',
+  cetus: 'whale',
+  blub: 'fish',
+  node_x: 'robot',
+  mecha_bot: 'robot',
+};
+
+/** Fur [body, shadow, skin] for crew yetis that are not plain white. */
+const CREW_FUR: Partial<Record<CharacterId, [string, string, string]>> = {
+  glacier_ronin: ['#1f4f8f', '#122c55', '#7f93b8'],
+  street_yeti: ['#f5f0e6', '#cbbfa8', '#7ab8e8'],
+  neon_yeti: ['#e85ff0', '#a832b8', '#d9b8f5'],
+  mint_yeti: ['#17b39b', '#0b7d6c', '#99f6e4'],
+};
+
+function resolveHeroLook(
+  characterId: CharacterId,
+  colorwayId: YetiColorId,
+  customColors: CustomCharacterColors | undefined,
+  hatId: string,
+  scarfId: string,
+  outfitId: string
+): HeroLook {
+  const id = resolveCharacterId(characterId);
+  const roster = getRosterCharacter(toRosterCharacterId(id));
+  const palette = resolveCharacterPalette(colorwayId, customColors);
+  const species = HERO_SPECIES[id] ?? 'yeti';
+  // Every hero keeps their signature colours until the player picks another skin
+  const signature = colorwayId === 'classic_lofi' || colorwayId === roster.defaultColorway;
+  const outfitHex = COSMETICS_CATALOG.find((c) => c.id === outfitId)?.colorHex;
+  const scarfHex = COSMETICS_CATALOG.find((c) => c.id === scarfId)?.colorHex;
+
+  let fur: string;
+  let furShadow: string;
+  let skin: string;
+  let secondary = roster.colors.secondaryHex;
+  if (species === 'yeti') {
+    const crew = signature ? CREW_FUR[id] : undefined;
+    fur = customColors?.furHex || crew?.[0] || palette.furHex;
+    furShadow = customColors?.furHex || !crew ? mixHex(fur, '#4b6386', 0.36) : crew[1];
+    skin = customColors?.skinHex || crew?.[2] || (signature ? '#6da3d8' : palette.skinHex);
+  } else if (species === 'robot') {
+    fur = signature ? roster.colors.primaryHex : mixHex(palette.skinHex, '#1e293b', 0.6);
+    secondary = customColors?.furHex || (signature ? secondary : mixHex(palette.skinHex, '#e2e8f0', 0.35));
+    furShadow = fur;
+    skin = customColors?.skinHex || roster.colors.skinHex;
+  } else {
+    fur = customColors?.furHex || (signature ? roster.colors.primaryHex : palette.skinHex);
+    furShadow = fur;
+    skin = customColors?.skinHex || (signature ? roster.colors.skinHex : palette.chinHex);
+  }
+  return {
+    species,
+    variant:
+      id === 'street_yeti' ? 'street' : id === 'neon_yeti' ? 'neon' : id === 'glacier_ronin' ? 'ronin' : undefined,
+    fur,
+    furShadow,
+    skin,
+    accent: customColors?.accentHex || (signature ? roster.colors.accentHex : palette.accentHex),
+    secondary,
+    outfitId,
+    outfitColor: customColors?.outfitHex || outfitHex || palette.accentHex,
+    hatId,
+    scarfId,
+    scarfColor: scarfHex || palette.accentHex,
+  };
+}
+
+function moodForPose(pose: StickmanPose): Mood {
+  if (pose === 'hurt') return 'hurt';
+  if (pose === 'down') return 'ko';
+  if (pose === 'victory' || pose === 'wave') return 'happy';
+  if (pose === 'jab' || pose === 'heavy' || pose === 'finisher' || pose === 'suplex' || pose === 'grapple' || pose === 'skid' || pose === 'shoot' || BLADE_POSES.includes(pose)) {
+    return 'effort';
+  }
+  return 'chill';
+}
+
+/** Straight blade with a lit edge, held at the origin and pointing up. */
+export function drawBlade(ctx: CanvasRenderingContext2D, edge: string): void {
+  ctx.lineJoin = 'round';
+  ctx.fillStyle = '#3f2a1d';
+  ctx.fillRect(-2.2, -2, 4.4, 13);
+  ctx.fillStyle = '#fbbf24';
+  ctx.beginPath();
+  ctx.arc(0, 12, 2.8, 0, Math.PI * 2);
+  ctx.roundRect(-8.5, -5.5, 17, 4, 2);
+  ctx.fill();
+  const steel = ctx.createLinearGradient(-4, 0, 4, 0);
+  steel.addColorStop(0, '#94a3b8');
+  steel.addColorStop(0.48, '#f8fafc');
+  steel.addColorStop(0.52, '#cbd5e1');
+  steel.addColorStop(1, edge);
+  ctx.fillStyle = steel;
+  ctx.strokeStyle = '#0b1220';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-3.8, -5.5);
+  ctx.lineTo(-3.2, -48);
+  ctx.lineTo(1.6, -59);
+  ctx.lineTo(3.8, -47);
+  ctx.lineTo(3.8, -5.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(15,23,42,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(-0.3, -9);
+  ctx.lineTo(0, -46);
+  ctx.stroke();
 }
 
 export function drawStickmanCharacter(
@@ -322,97 +601,24 @@ export function drawStickmanCharacter(
     runPhase,
     squashX = 1,
     squashY = 1,
+    animKey,
+    hideNameplate = false,
+    footing = 'planted',
   } = opts;
+  const upperOnly =
+    pose === 'jab' || pose === 'hurt' || pose === 'wave' || pose === 'shoot' || pose === 'slash1' || pose === 'slash2' || pose === 'slash3';
+  const gunInHand = weapon === 'pistols' || weapon === 'blaster' || weapon === 'scanner';
+  const legsRun = upperOnly && footing === 'running' && runPhase !== undefined;
+  const legsAir = upperOnly && footing === 'airborne';
 
-  const resolvedChar = resolveCharacterId(characterId);
-  const rosterCfg = getRosterCharacter(toRosterCharacterId(resolvedChar));
-  const resolvedPalette = resolveCharacterPalette(colorwayId, customColors);
-  const isNewRosterHero =
-    resolvedChar === 'walrus' ||
-    resolvedChar === 'ika' ||
-    resolvedChar === 'sui_droplet' ||
-    resolvedChar === 'scallop' ||
-    resolvedChar === 'cetus' ||
-    resolvedChar === 'blub' ||
-    resolvedChar === 'node_x';
-  const hasCustomColorway = Boolean(
-    colorwayId && colorwayId !== (isNewRosterHero ? rosterCfg.defaultColorway : 'classic_lofi')
-  );
-  const charDefaultFur =
-    isNewRosterHero && !hasCustomColorway
-      ? rosterCfg.colors.primaryHex
-      : isNewRosterHero && hasCustomColorway
-      ? resolvedPalette.skinHex
-      : resolvedChar === 'glacier_ronin' && !hasCustomColorway
-      ? '#1e293b'
-      : resolvedChar === 'street_yeti' && !hasCustomColorway
-      ? '#f5f0e6'
-      : resolvedChar === 'neon_yeti' && !hasCustomColorway
-      ? '#f472b6'
-      : resolvedChar === 'mecha_bot' && !hasCustomColorway
-      ? '#94a3b8'
-      : resolvedChar === 'mint_yeti' && !hasCustomColorway
-      ? '#34d399'
-      : resolvedPalette.furHex;
+  const look = isLofiYeti
+    ? resolveHeroLook(characterId, colorwayId, customColors, hatId, scarfId, outfitId)
+    : null;
+  const accentColor = look ? look.accent : customAccent;
 
-  const charDefaultSkin =
-    isNewRosterHero && !hasCustomColorway
-      ? rosterCfg.colors.skinHex
-      : isNewRosterHero && hasCustomColorway
-      ? resolvedPalette.chinHex
-      : resolvedChar === 'glacier_ronin' && !hasCustomColorway
-      ? '#64748b'
-      : resolvedChar === 'neon_yeti' && !hasCustomColorway
-      ? '#fbcfe8'
-      : resolvedChar === 'mecha_bot' && !hasCustomColorway
-      ? '#60a5fa'
-      : resolvedChar === 'mint_yeti' && !hasCustomColorway
-      ? '#99f6e4'
-      : '#7ab8e8'; // authentic @lofitheyeti frost-blue skin & feet
-
-  const outfitMeta = COSMETICS_CATALOG.find((c) => c.id === outfitId);
-  const outfitColor =
-    customColors?.outfitHex ||
-    (isNewRosterHero ? rosterCfg.colors.secondaryHex : outfitMeta?.colorHex || resolvedPalette.accentHex);
-  const scarfMeta = COSMETICS_CATALOG.find((c) => c.id === scarfId);
-  const scarfColor = scarfMeta?.colorHex || resolvedPalette.accentHex;
-
-  const bodyStroke = flashHit
-    ? '#ffffff'
-    : isLofiYeti
-    ? (customColors?.furHex || charDefaultFur)
-    : customStroke;
-  const skinStroke = customColors?.skinHex || charDefaultSkin;
-  const accentColor = isLofiYeti
-    ? customColors?.accentHex || (isNewRosterHero && !hasCustomColorway ? rosterCfg.colors.accentHex : resolvedPalette.accentHex)
-    : customAccent;
-
-  ctx.save();
-  ctx.translate(x, y);
-  const impact = Math.max(0, Math.min(1, landingImpact));
-  const squash = Math.sin(impact * Math.PI) * 0.12;
-  const jumpStretch = pose === 'jump' ? 0.07 : pose === 'apex' ? 0.03 : pose === 'fall' ? -0.02 : 0;
-  ctx.scale(
-    facing * scale * (1 + squash * 0.65 - jumpStretch * 0.5) * squashX,
-    scale * (1 - squash + jumpStretch) * squashY
-  );
-
-  // Ground shadow
-  ctx.save();
-  ctx.fillStyle = 'rgba(2, 8, 23, 0.5)';
-  ctx.beginPath();
-  ctx.ellipse(0, 0, pose === 'down' || pose === 'slide' ? 42 : 22, 5.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-
-  // Articulated normal stickman skeleton poses
-  // Angle convention (when facing = 1, facing right +X):
-  //   a1 = 0 points straight DOWN (0, +1); a1 > 0 swings FORWARD (+X); a1 < 0 swings BACKWARD (-X).
-  //   Knees always bend BACKWARD (shin a2 <= 0); elbows bend FORWARD/UP (forearm a2 >= 0).
-  const hipX = 0;
+  let hipX = 0;
   let hipY = -44;
   let torsoLean = 0.08;
-  const headBob = Math.sin(animTime * 4) * 1.4;
 
   let lThigh = 0.24;
   let lShin = -0.22;
@@ -429,11 +635,24 @@ export function drawStickmanCharacter(
 
   if (pose === 'idle') {
     const b = Math.sin(animTime * 4.2);
-    hipY = -44 + b * 1.6;
-    lUpperArm = -0.22 + b * 0.06;
-    rUpperArm = 0.36 - b * 0.06;
-    lForearm = 0.82;
-    rForearm = 0.92;
+    // Slow weight shift with a breathing bounce
+    hipX = Math.sin(animTime * 1.05) * 1.6;
+    torsoLean = 0.05 + Math.sin(animTime * 1.05 + 0.6) * 0.03;
+    hipY = -43.4 + b * 1.1;
+    lThigh = 0.17;
+    rThigh = -0.13;
+    if (weapon) {
+      lUpperArm = -0.22 + b * 0.06;
+      rUpperArm = 0.36 - b * 0.06;
+      lForearm = 0.82;
+      rForearm = 0.92;
+    } else {
+      // Arms hang loose and swing with the breath
+      lUpperArm = 0.24 + b * 0.05;
+      rUpperArm = -0.2 - b * 0.05;
+      lForearm = 0.2 + b * 0.04;
+      rForearm = 0.34 - b * 0.04;
+    }
   } else if (pose === 'run') {
     const c = runPhase !== undefined ? runPhase : animTime * 12.2;
     const s = Math.sin(c);
@@ -470,10 +689,10 @@ export function drawStickmanCharacter(
     lShin = -1.15;
     rThigh = -0.35;
     rShin = -0.82;
-    lUpperArm = 2.15;
-    lForearm = 0.45;
-    rUpperArm = 1.75;
-    rForearm = 0.45;
+    lUpperArm = 2.3;
+    lForearm = 0.2;
+    rUpperArm = -1.15;
+    rForearm = 0.6;
   } else if (pose === 'apex') {
     // Brief weightless hang at the crest of the jump
     torsoLean = 0.1;
@@ -520,6 +739,54 @@ export function drawStickmanCharacter(
     lForearm = 1.25;
     rUpperArm = 0.65;
     rForearm = 1.45;
+  } else if (pose === 'shoot' || (pose === 'jab' && gunInHand)) {
+    // Sights stay on target; shoulder, elbow and hips soak up the kick
+    const kick = recoilCurve(Math.min(1, actionProgress));
+    torsoLean = 0.14 - kick * 0.2;
+    hipX = -kick * 3.4;
+    hipY = -42;
+    lThigh = -0.42;
+    lShin = -0.18;
+    rThigh = 0.42;
+    rShin = -0.28;
+    rUpperArm = 1.44 + kick * 0.2;
+    rForearm = 0.1 + kick * 0.62;
+    lUpperArm = weapon === 'pistols' ? 1.36 + kick * 0.12 : 1.1;
+    lForearm = weapon === 'pistols' ? 0.16 + kick * 0.4 : 0.55 + kick * 0.3;
+  } else if (pose === 'slash1' || pose === 'slash2' || pose === 'slash3') {
+    const s = strikeCurve(Math.min(1, actionProgress));
+    const big = pose === 'slash3' ? 1 : 0;
+    // The hips lead, the shoulder follows, the blade arrives last
+    hipX = lerp(-3, 9 + big * 4, Math.max(0, s));
+    hipY = -41 + Math.max(0, s) * (3 + big * 3);
+    lThigh = -0.5 - Math.max(0, s) * 0.12;
+    lShin = -0.16;
+    rThigh = lerp(0.2, 0.72 + big * 0.1, Math.max(0, s));
+    rShin = lerp(-0.4, -0.5, Math.max(0, s));
+    if (pose === 'slash2') {
+      torsoLean = lerp(0.42, -0.06, s);
+      rUpperArm = lerp(-0.35, 2.45, s);
+      rForearm = lerp(0.35, 0.12, s);
+      lUpperArm = lerp(0.7, -0.9, s);
+      lForearm = 0.75;
+    } else {
+      torsoLean = lerp(-0.22 - big * 0.08, 0.44 + big * 0.12, s);
+      rUpperArm = lerp(3.15 + big * 0.3, 0.72, s);
+      rForearm = lerp(0.72, 0.08, s);
+      lUpperArm = big ? lerp(2.8, 0.85, s) : lerp(1.05, -0.95, s);
+      lForearm = big ? lerp(0.8, 0.25, s) : 0.7;
+    }
+  } else if (pose === 'spin') {
+    torsoLean = 0.12;
+    hipY = -38;
+    lThigh = -0.46;
+    lShin = -0.42;
+    rThigh = 0.52;
+    rShin = -0.5;
+    rUpperArm = 1.55;
+    rForearm = 0.06;
+    lUpperArm = -1.35;
+    lForearm = -0.2;
   } else if (pose === 'jab') {
     const thrust = Math.sin(Math.min(1, actionProgress) * Math.PI);
     torsoLean = 0.22 * thrust + 0.08;
@@ -533,14 +800,17 @@ export function drawStickmanCharacter(
     rUpperArm = lerp(0.55, 1.52, thrust);
     rForearm = lerp(0.95, 0.05, thrust);
   } else if (pose === 'heavy') {
-    const swing = Math.sin(Math.min(1, actionProgress) * Math.PI);
-    torsoLean = lerp(-0.12, 0.36, swing);
+    // Chamber the leg, drive through, then recoil back under the hips
+    const hit = strikeCurve(Math.min(1, actionProgress));
+    const swing = hit * (1 - Math.max(0, actionProgress - 0.62) * 1.6);
+    torsoLean = lerp(-0.02, -0.3, swing);
+    hipX = lerp(-2, 7, Math.max(0, swing));
     hipY = -41;
     lThigh = -0.42;
     lShin = -0.25;
     rThigh = lerp(0.25, 1.42, swing);
-    rShin = lerp(-0.45, -0.06, swing);
-    rUpperArm = lerp(0.4, 1.85, swing);
+    rShin = lerp(-1.5, -0.04, Math.max(0, swing));
+    rUpperArm = lerp(0.4, -0.9, swing);
     rForearm = 0.22;
     lUpperArm = -0.75;
     lForearm = 0.6;
@@ -614,15 +884,137 @@ export function drawStickmanCharacter(
   } else if (pose === 'victory' || pose === 'wave') {
     const b = Math.sin(animTime * 8);
     hipY = -44 - Math.abs(b) * 3;
-    lUpperArm = 2.45 - b * 0.2;
-    lForearm = 0.35;
-    rUpperArm = pose === 'victory' ? 2.45 + b * 0.2 : 1.9 - b * 0.45;
-    rForearm = 0.45;
+    // Arms open into a V so the face stays visible
+    lUpperArm = pose === 'victory' ? 2.35 - b * 0.18 : 0.3;
+    lForearm = pose === 'victory' ? 0.3 : 0.35;
+    rUpperArm = pose === 'victory' ? -2.4 - b * 0.18 : -2.15;
+    rForearm = pose === 'victory' ? -0.3 : -0.55 + b * 0.4;
   }
 
+  if (pose === 'climb') {
+    // Hand over hand, opposite foot stepping up
+    const s = Math.sin(runPhase ?? 0);
+    torsoLean = 0.1;
+    hipX = -3 + s * 1.2;
+    hipY = -44;
+    lUpperArm = 2.25 + s * 0.5;
+    lForearm = 0.55 - s * 0.3;
+    rUpperArm = 2.25 - s * 0.5;
+    rForearm = 0.55 + s * 0.3;
+    lThigh = 0.72 - s * 0.46;
+    lShin = -1.0 + s * 0.42;
+    rThigh = 0.72 + s * 0.46;
+    rShin = -1.0 - s * 0.42;
+  } else if (legsRun) {
+    const s = Math.sin(runPhase!);
+    const c = Math.cos(runPhase!);
+    hipY = -43 - Math.abs(c) * 3.8;
+    lThigh = 0.08 + s * 0.82;
+    lShin = -0.14 - Math.max(0, -c) * 1.08 - Math.max(0, -s) * 0.22;
+    rThigh = 0.08 - s * 0.82;
+    rShin = -0.14 - Math.max(0, c) * 1.08 - Math.max(0, s) * 0.22;
+  } else if (legsAir) {
+    hipY = -43;
+    lThigh = 0.7;
+    lShin = -1.0;
+    rThigh = -0.28;
+    rShin = -0.8;
+  }
+
+  // Blend from whatever was on screen into the new pose
+  const target: PoseChannels = [
+    hipX, hipY, torsoLean, lThigh, lShin, rThigh, rShin,
+    lUpperArm, lForearm, rUpperArm, rForearm, wholeRotation, wholeOffsetY,
+  ];
+  const motion = animKey
+    ? advanceMotion(animKey, target, pose, x, y, facing, animTime)
+    : { channels: target, face: facing, sway: pose === 'run' ? -0.72 : 0, lift: 0 };
+  [
+    hipX, hipY, torsoLean, lThigh, lShin, rThigh, rShin,
+    lUpperArm, lForearm, rUpperArm, rForearm, wholeRotation, wholeOffsetY,
+  ] = motion.channels;
+
+  const spineLen = 35;
+  const legLen = 20;
+  const armLen = 18.5;
+  const ankle = -5.6;
+  const limb = (sx: number, sy: number, a1: number, l1: number, a2: number, l2: number): Limb => {
+    const b = { x: sx + Math.sin(a1) * l1, y: sy + Math.cos(a1) * l1 };
+    return {
+      a: { x: sx, y: sy },
+      b,
+      c: { x: b.x + Math.sin(a1 + a2) * l2, y: b.y + Math.cos(a1 + a2) * l2 },
+    };
+  };
+  let leftLeg = limb(hipX + 3.6, hipY, lThigh, legLen, lShin, legLen);
+  let rightLeg = limb(hipX - 3.6, hipY, rThigh, legLen, rShin, legLen);
+  if (GROUNDED_POSES.includes(pose) && !legsRun && !legsAir) {
+    // Feet stay planted while the body moves above them
+    leftLeg = solveLeg(hipX + 3.6, hipY, leftLeg.c.x - hipX, ankle, legLen, legLen);
+    if (pose !== 'heavy') {
+      rightLeg = solveLeg(hipX - 3.6, hipY, rightLeg.c.x - hipX, ankle, legLen, legLen);
+    }
+  } else if (pose === 'run' || legsRun) {
+    // Lift the hips so the supporting foot never sinks through the floor
+    const sink = Math.max(leftLeg.c.y, rightLeg.c.y) - ankle;
+    hipY -= sink;
+    for (const l of [leftLeg, rightLeg]) {
+      l.a.y -= sink;
+      l.b.y -= sink;
+      l.c.y -= sink;
+    }
+  }
+
+  const shoulderX = hipX + Math.sin(torsoLean) * spineLen;
+  const shoulderY = hipY - Math.cos(torsoLean) * spineLen;
+  const neckX = shoulderX + Math.sin(torsoLean) * 4;
+  const neckY = shoulderY - Math.cos(torsoLean) * 4;
+  // The head stays level and trails the torso slightly
+  const nod = Math.sin(animTime * 2.6 - 0.7) * (pose === 'idle' ? 0.9 : 0.4);
+  const headX = neckX + Math.sin(torsoLean * 0.65) * 15 + motion.sway * 1.4;
+  const headY = neckY - Math.cos(torsoLean * 0.65) * 16 + nod + motion.lift * 1.6;
+  const headTilt =
+    torsoLean * 0.3 +
+    motion.sway * 0.05 +
+    (pose === 'idle' ? Math.sin(animTime * 0.9) * 0.05 : 0) +
+    (pose === 'victory' || pose === 'wave' ? Math.sin(animTime * 8) * 0.07 : 0);
+
+  const leftArm = limb(shoulderX + 6, shoulderY + 4, lUpperArm, armLen, lForearm, armLen);
+  const rightArm = limb(shoulderX - 6, shoulderY + 4, rUpperArm, armLen, rForearm, armLen);
+
   ctx.save();
+  ctx.translate(x, y);
+
+  // Soft contact shadow
+  ctx.save();
+  ctx.scale(scale, scale);
+  const shadowW = pose === 'down' || pose === 'slide' ? 44 : look?.species === 'walrus' || look?.species === 'whale' ? 32 : 27;
+  const shadow = ctx.createRadialGradient(0, 0, 2, 0, 0, shadowW);
+  shadow.addColorStop(0, 'rgba(2, 8, 23, 0.62)');
+  shadow.addColorStop(0.55, 'rgba(2, 8, 23, 0.36)');
+  shadow.addColorStop(1, 'rgba(2, 8, 23, 0)');
+  ctx.scale(1, 0.24);
+  ctx.fillStyle = shadow;
+  ctx.beginPath();
+  ctx.arc(0, 0, shadowW, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
+  const impact = Math.max(0, Math.min(1, landingImpact));
+  const squash = Math.sin(impact * Math.PI) * 0.12;
+  const jumpStretch = pose === 'jump' ? 0.07 : pose === 'apex' ? 0.03 : pose === 'fall' ? -0.02 : 0;
+  // Turning passes through a narrow silhouette instead of flipping instantly
+  const whirl = pose === 'spin' ? Math.cos(actionProgress * Math.PI * 4) : 1;
+  const faced = motion.face * (Math.abs(whirl) < 0.25 ? 0.25 * (Math.sign(whirl) || 1) : whirl);
+  const turn = Math.abs(faced) < 0.22 ? 0.22 * (Math.sign(faced) || facing) : faced;
+  ctx.scale(
+    turn * scale * (1 + squash * 0.65 - jumpStretch * 0.5) * squashX,
+    scale * (1 - squash + jumpStretch) * squashY
+  );
   ctx.translate(0, wholeOffsetY);
   ctx.rotate(wholeRotation);
+
 
   // Power-Up Aura Rings
   if (shielded) {
@@ -669,542 +1061,36 @@ export function drawStickmanCharacter(
     ctx.restore();
   }
 
-  const spineLen = 35;
-  const shoulderX = hipX + Math.sin(torsoLean) * spineLen;
-  const shoulderY = hipY - Math.cos(torsoLean) * spineLen;
-  const neckX = shoulderX + Math.sin(torsoLean) * 6;
-  const neckY = shoulderY - Math.cos(torsoLean) * 6;
-  const headX = neckX + Math.sin(torsoLean * 0.65) * 15;
-  const headY = neckY - Math.cos(torsoLean * 0.65) * 16 + headBob * 0.4;
-
-  const thighLen = 22;
-  const shinLen = 22;
-  const upperArmLen = 19;
-  const forearmLen = 19;
-
-  const limbPos = (sx: number, sy: number, a1: number, l1: number, a2: number, l2: number) => {
-    const mx = sx + Math.sin(a1) * l1;
-    const my = sy + Math.cos(a1) * l1;
-    const ex = mx + Math.sin(a1 + a2) * l2;
-    const ey = my + Math.cos(a1 + a2) * l2;
-    return { mx, my, ex, ey };
+  const rig: CharacterRig = {
+    hip: { x: hipX, y: hipY },
+    shoulder: { x: shoulderX, y: shoulderY },
+    neck: { x: neckX, y: neckY },
+    head: { x: headX, y: headY },
+    lean: torsoLean,
+    headTilt,
+    backArm: leftArm,
+    backLeg: leftLeg,
+    frontArm: rightArm,
+    frontLeg: rightLeg,
+    time: animTime,
+    mood: moodForPose(pose),
+    sway: Math.max(-1.3, Math.min(1.3, motion.sway)),
+    lift: motion.lift,
+    facing: turn,
+    idle: pose === 'idle',
+    fists: Boolean(weapon) || BLADE_POSES.includes(pose) || pose === 'shoot' || pose === 'run' || pose === 'jab' || pose === 'heavy' || pose === 'guard',
+    flash: flashHit,
   };
 
-  const leftLeg = limbPos(hipX, hipY, lThigh, thighLen, lShin, shinLen);
-  const rightLeg = limbPos(hipX, hipY, rThigh, thighLen, rShin, shinLen);
-  const leftArm = limbPos(shoulderX, shoulderY, lUpperArm, upperArmLen, lForearm, forearmLen);
-  const rightArm = limbPos(shoulderX, shoulderY, rUpperArm, upperArmLen, rForearm, forearmLen);
-
-  // Cool comic shadow fur color (matches lofi_character_orig.png cel shading)
-  const furShadowHex = flashHit
-    ? '#e2e8f0'
-    : resolvedChar === 'glacier_ronin' && !hasCustomColorway
-    ? '#0f172a'
-    : resolvedChar === 'neon_yeti' && !hasCustomColorway
-    ? '#db2777'
-    : resolvedChar === 'mecha_bot' && !hasCustomColorway
-    ? '#64748b'
-    : resolvedChar === 'mint_yeti' && !hasCustomColorway
-    ? '#059669'
-    : '#cbd5e1';
-
-  const drawShaggyYetiLimb = (
-    sx: number,
-    sy: number,
-    mx: number,
-    my: number,
-    ex: number,
-    ey: number,
-    baseWidth: number,
-    isLeg: boolean
-  ) => {
-    const drawFurSegment = (x1: number, y1: number, x2: number, y2: number, w1: number, w2: number) => {
-      const dx = x2 - x1;
-      const dy = y2 - y1;
-      const len = Math.hypot(dx, dy) || 1;
-      const nx = -dy / len;
-      const ny = dx / len;
-
-      // Dark comic ink silhouette with shaggy jagged fur barbs along edges
-      ctx.fillStyle = bodyStroke;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.6;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(x1 + nx * w1, y1 + ny * w1);
-      const steps = 4;
-      for (let i = 1; i <= steps; i++) {
-        const u = i / steps;
-        const w = lerp(w1, w2, u);
-        const tuft = i < steps ? 2.6 : 0;
-        const px = lerp(x1, x2, u) + nx * (w + tuft);
-        const py = lerp(y1, y2, u) + ny * (w + tuft);
-        ctx.lineTo(px, py);
-        if (i < steps) {
-          const uMid = (i + 0.38) / steps;
-          const wMid = lerp(w1, w2, uMid);
-          ctx.lineTo(lerp(x1, x2, uMid) + nx * (wMid - 1.2), lerp(y1, y2, uMid) + ny * (wMid - 1.2));
-        }
-      }
-      ctx.lineTo(x2 - nx * w2, y2 - ny * w2);
-      for (let i = steps - 1; i >= 0; i--) {
-        const u = i / steps;
-        const w = lerp(w1, w2, u);
-        const tuft = i > 0 ? 2.4 : 0;
-        ctx.lineTo(lerp(x1, x2, u) - nx * (w + tuft), lerp(y1, y2, u) - ny * (w + tuft));
-        if (i > 0) {
-          const uMid = (i - 0.35) / steps;
-          const wMid = lerp(w1, w2, uMid);
-          ctx.lineTo(lerp(x1, x2, uMid) - nx * (wMid - 1.0), lerp(y1, y2, uMid) - ny * (wMid - 1.0));
-        }
-      }
-      ctx.closePath();
-      ctx.fill();
-
-      // Cool cel shadow stripe along inner/back edge
-      ctx.save();
-      ctx.clip();
-      ctx.fillStyle = furShadowHex;
-      ctx.beginPath();
-      ctx.moveTo(x1 - nx * (w1 + 4), y1 - ny * (w1 + 4));
-      ctx.lineTo(x2 - nx * (w2 + 4), y2 - ny * (w2 + 4));
-      ctx.lineTo(x2 - nx * (w2 * 0.12), y2 - ny * (w2 * 0.12));
-      ctx.lineTo(x1 - nx * (w1 * 0.12), y1 - ny * (w1 * 0.12));
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
-
-      ctx.stroke();
-    };
-
-    const wShoulder = isLeg ? baseWidth * 1.48 : baseWidth * 1.24;
-    const wKnee = isLeg ? baseWidth * 1.38 : baseWidth * 1.15;
-    const wAnkle = isLeg ? baseWidth * 1.52 : baseWidth * 1.26;
-
-    drawFurSegment(sx, sy, mx, my, wShoulder, wKnee);
-    drawFurSegment(mx, my, ex, ey, wKnee, wAnkle);
-
-    // Jagged fur cuff zig-zag + Frost-Blue Bare 4-Toed Yeti Foot or Yeti Hand
-    if (isLeg) {
-      ctx.save();
-      ctx.translate(ex, ey);
-      // Bare 4-toed Yeti foot matching lofi_character_orig.png
-      ctx.fillStyle = skinStroke;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(-6, -2);
-      ctx.lineTo(7, -1);
-      ctx.quadraticCurveTo(15, 2, 14, 7.5);
-      ctx.quadraticCurveTo(5, 9, -6.5, 7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      // 4 distinct rounded toes at front edge
-      for (let ti = 0; ti < 4; ti++) {
-        ctx.beginPath();
-        ctx.arc(3.5 + ti * 3.1, 6.2 - ti * 0.35, 2.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
-
-      // Shaggy ankle cuff overlapping top of foot
-      ctx.fillStyle = bodyStroke;
-      ctx.beginPath();
-      ctx.moveTo(-8, -4);
-      ctx.lineTo(-4, 0.5);
-      ctx.lineTo(0, -3);
-      ctx.lineTo(4, 1);
-      ctx.lineTo(8, -3.5);
-      ctx.lineTo(6, -8);
-      ctx.lineTo(-6, -8);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    } else {
-      ctx.save();
-      ctx.translate(ex, ey);
-      // Shaggy wrist cuff + frost-blue Yeti hand
-      ctx.fillStyle = skinStroke;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(2, 1, 5.8, 4.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = bodyStroke;
-      ctx.beginPath();
-      ctx.moveTo(-6.5, -3);
-      ctx.lineTo(-3, 0.5);
-      ctx.lineTo(0, -2.5);
-      ctx.lineTo(3.5, 0.5);
-      ctx.lineTo(6.5, -3);
-      ctx.lineTo(5, -7);
-      ctx.lineTo(-5, -7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
-  };
-
-  const drawNormalStickLimb = (
-    sx: number,
-    sy: number,
-    mx: number,
-    my: number,
-    ex: number,
-    ey: number,
-    width: number,
-    mainColor: string,
-    tipColor?: string,
-    isLeg = false
-  ) => {
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    if (isLofiYeti) {
-      drawShaggyYetiLimb(sx, sy, mx, my, ex, ey, width, isLeg);
-      return;
-    }
-
-    // Stylized NPC tactical limb: thicker armored upper segment + tapered forearm/greave + glove/boot
-    ctx.strokeStyle = '#040a14';
-    ctx.lineWidth = width + 5.2;
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(mx, my);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#071324';
-    ctx.lineWidth = width + 3.8;
-    ctx.beginPath();
-    ctx.moveTo(mx, my);
-    ctx.lineTo(ex, ey);
-    ctx.stroke();
-
-    ctx.strokeStyle = mainColor;
-    ctx.lineWidth = width + 1.4;
-    ctx.beginPath();
-    ctx.moveTo(sx, sy);
-    ctx.lineTo(mx, my);
-    ctx.stroke();
-
-    ctx.strokeStyle = '#1e293b';
-    ctx.lineWidth = width + 0.6;
-    ctx.beginPath();
-    ctx.moveTo(mx, my);
-    ctx.lineTo(ex, ey);
-    ctx.stroke();
-
-    // Accent cuff/knee joint highlight
-    ctx.fillStyle = tipColor || accentColor;
-    ctx.beginPath();
-    ctx.arc(mx, my, width * 0.45, 0, Math.PI * 2);
-    ctx.fill();
-
-    if (isLeg) {
-      // Combat Boot Silhouette
-      const legAng = Math.atan2(ey - my, ex - mx);
-      ctx.save();
-      ctx.translate(ex, ey);
-      ctx.rotate((legAng - Math.PI / 2) * 0.28);
-      ctx.fillStyle = '#0f172a';
-      ctx.strokeStyle = tipColor || accentColor;
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.roundRect(-4.5, -3, 13, 7, 2.5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    } else {
-      // Tactical Gauntlet Glove
-      ctx.fillStyle = tipColor || accentColor;
-      ctx.strokeStyle = '#040a14';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.arc(ex, ey, width * 0.8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    }
-  };
-
-  // Back limbs
-  drawNormalStickLimb(hipX, hipY, leftLeg.mx, leftLeg.my, leftLeg.ex, leftLeg.ey, 5.5, bodyStroke, accentColor, true);
-  drawNormalStickLimb(shoulderX, shoulderY, leftArm.mx, leftArm.my, leftArm.ex, leftArm.ey, 5, bodyStroke, accentColor, false);
-
-  // NPC Dorsal Equipment (Imposter Oxygen Pack OR Boss Flowing Cape)
-  if (!isLofiYeti && bossAura) {
-    const flutter = Math.sin(animTime * 8) * 6;
-    ctx.save();
-    ctx.fillStyle = imposterVisor ? '#4c0519' : '#1e1b4b';
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(shoulderX - 3, shoulderY - 2);
-    ctx.quadraticCurveTo(hipX - 24, hipY - 8, hipX - 34 + flutter, hipY + 26);
-    ctx.lineTo(hipX - 12 + flutter * 0.6, hipY + 22);
-    ctx.lineTo(hipX + 2, hipY);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  } else if (!isLofiYeti && imposterVisor) {
-    // Among Us-style dorsal cryo oxygen tank
-    ctx.save();
-    ctx.translate(shoulderX - 6, shoulderY + 6);
-    ctx.rotate(torsoLean);
-    ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = bodyStroke;
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.roundRect(-10, -2, 10, 22, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = '#38bdf8';
-    ctx.fillRect(-7.5, 4, 4, 8);
-    ctx.restore();
-  }
-
-  // Playable Character Dorsal Gear (Astronaut Pack)
-  if (isLofiYeti && outfitId === 'outfit_astronaut') {
-    ctx.save();
-    ctx.translate(shoulderX - 10, shoulderY + 4);
-    ctx.rotate(torsoLean);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.strokeStyle = '#071324';
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.roundRect(-10, -2, 11, 22, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(-7, 4, 4, 9);
-    ctx.restore();
-  }
-
-  // Torso: Full-bodied Shaggy Comic Yeti OR Dressed Wearable Outfit
-  if (isLofiYeti) {
-    // Bulky shaggy Yeti torso silhouette matching lofi_character_orig.png
-    ctx.save();
-    ctx.translate(hipX, hipY);
-    ctx.rotate(torsoLean);
-    ctx.fillStyle = bodyStroke;
-    ctx.strokeStyle = '#071324';
-    ctx.lineWidth = 2.8;
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-11, 4);
-    ctx.lineTo(-14.5, -spineLen * 0.25);
-    ctx.lineTo(-12.5, -spineLen * 0.45);
-    ctx.lineTo(-16, -spineLen * 0.72);
-    ctx.lineTo(-14, -spineLen);
-    ctx.lineTo(-4, -spineLen - 3);
-    ctx.lineTo(5, -spineLen - 3);
-    ctx.lineTo(14.5, -spineLen + 1);
-    ctx.lineTo(16, -spineLen * 0.68);
-    ctx.lineTo(12.5, -spineLen * 0.42);
-    ctx.lineTo(14, -spineLen * 0.22);
-    ctx.lineTo(11, 4);
-    ctx.closePath();
-    ctx.fill();
-
-    // Cool comic shadow on back torso + under collar
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = furShadowHex;
-    ctx.beginPath();
-    ctx.moveTo(-18, 5);
-    ctx.lineTo(-18, -spineLen - 6);
-    ctx.lineTo(15, -spineLen - 6);
-    ctx.lineTo(15, -spineLen + 6);
-    ctx.lineTo(-3, -spineLen + 5);
-    ctx.lineTo(-4, 5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-    ctx.stroke();
-
-    // Jagged collar fur ring under Yeti chin
-    ctx.fillStyle = bodyStroke;
-    ctx.beginPath();
-    ctx.moveTo(-12, -spineLen - 1);
-    ctx.lineTo(-7, -spineLen + 5);
-    ctx.lineTo(-2, -spineLen);
-    ctx.lineTo(2, -spineLen + 5.5);
-    ctx.lineTo(7, -spineLen);
-    ctx.lineTo(12, -spineLen - 2);
-    ctx.lineTo(9, -spineLen - 6);
-    ctx.lineTo(-9, -spineLen - 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    // Wearable Clothes Overlay when outfit != outfit_none
-    if (outfitId && outfitId !== 'outfit_none') {
-      ctx.save();
-      ctx.translate(hipX, hipY);
-      ctx.rotate(torsoLean);
-      ctx.fillStyle = flashHit ? '#ffffff' : outfitColor;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2.6;
-      ctx.beginPath();
-      ctx.moveTo(-11.5, 3);
-      ctx.lineTo(-15.5, -spineLen + 2);
-      ctx.lineTo(0, -spineLen - 2);
-      ctx.lineTo(15.5, -spineLen + 2);
-      ctx.lineTo(11.5, 3);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      if (outfitId === 'outfit_hoodie') {
-        // Signature LOFI Sui-Drop Jacket print
-        ctx.fillStyle = '#f8fafc';
-        ctx.font = '900 7.5px Oxanium, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText('LOFI', 0, -spineLen + 11.5);
-
-        ctx.beginPath();
-        ctx.moveTo(0, -spineLen + 14);
-        ctx.bezierCurveTo(6.5, -spineLen + 20, 6.5, -spineLen + 27, 0, -spineLen + 29);
-        ctx.bezierCurveTo(-6.5, -spineLen + 27, -6.5, -spineLen + 20, 0, -spineLen + 14);
-        ctx.fill();
-      } else if (outfitId === 'outfit_parka') {
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(-14, -spineLen, 28, 6);
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.moveTo(0, -spineLen + 5);
-        ctx.lineTo(0, 1);
-        ctx.stroke();
-      } else if (outfitId === 'outfit_jersey') {
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(-12.5, -spineLen * 0.56, 25, 5.5);
-        ctx.fillStyle = accentColor;
-        ctx.fillRect(-12, -spineLen * 0.42, 24, 3);
-      } else if (outfitId === 'outfit_cyber') {
-        ctx.fillStyle = '#09111f';
-        ctx.fillRect(-9.5, -spineLen + 5, 19, 19);
-        ctx.fillStyle = accentColor;
-        ctx.beginPath();
-        ctx.arc(0, -spineLen * 0.58, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      } else if (outfitId === 'outfit_astronaut') {
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(-7, -spineLen + 7, 14, 11);
-        ctx.fillStyle = '#38bdf8';
-        ctx.fillRect(-4.5, -spineLen + 9, 9, 4);
-        ctx.fillStyle = '#ef4444';
-        ctx.fillRect(-4.5, -spineLen + 14.5, 3.5, 2.2);
-      }
-      ctx.restore();
-    } else if (resolvedChar === 'glacier_ronin') {
-      // Dojo Yeti diagonal crimson/pink sash across shaggy torso
-      ctx.save();
-      ctx.translate(hipX, hipY);
-      ctx.rotate(torsoLean);
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 7.5;
-      ctx.beginPath();
-      ctx.moveTo(-12, -spineLen + 3);
-      ctx.lineTo(12, -2);
-      ctx.stroke();
-      ctx.strokeStyle = '#fb7185';
-      ctx.lineWidth = 4.6;
-      ctx.beginPath();
-      ctx.moveTo(-12, -spineLen + 3);
-      ctx.lineTo(12, -2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // Wearable Scarf around neck
-    if (scarfId && scarfId !== 'scarf_none') {
-      const scarfWave = Math.sin(animTime * 8.5) * 4;
-      ctx.save();
-      ctx.fillStyle = scarfColor;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.roundRect(neckX - 9, neckY - 3, 18, 6.5, 3);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(neckX - 6, neckY + 2);
-      ctx.quadraticCurveTo(neckX - 18, neckY + 6 + scarfWave, neckX - 24, neckY + 14 + scarfWave);
-      ctx.lineTo(neckX - 16, neckY + 17 + scarfWave);
-      ctx.lineTo(neckX - 3, neckY + 3);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
-    }
+  if (look) {
+    drawHeroArt(ctx, rig, look);
   } else {
-    // Sleek Tapered Tactical Operative / Boss Armored Torso
-    ctx.save();
-    ctx.translate(hipX, hipY);
-    ctx.rotate(torsoLean);
-    const jacketGrad = ctx.createLinearGradient(0, -spineLen, 0, 2);
-    jacketGrad.addColorStop(0, flashHit ? '#ffffff' : bodyStroke);
-    jacketGrad.addColorStop(1, '#0f172a');
-    ctx.fillStyle = jacketGrad;
-    ctx.strokeStyle = '#040a14';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(-7, 2);
-    ctx.lineTo(-11.5, -spineLen + 2);
-    ctx.lineTo(0, -spineLen - 3);
-    ctx.lineTo(11.5, -spineLen + 2);
-    ctx.lineTo(7, 2);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Tactical chest vest stripe + collar + belt
-    ctx.fillStyle = '#071324';
-    ctx.fillRect(-7.5, -4, 15, 5);
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(-2.5, -4, 5, 5);
-    ctx.strokeStyle = accentColor;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, -spineLen + 3);
-    ctx.lineTo(4.5, -spineLen * 0.48);
-    ctx.lineTo(0, -6);
-    ctx.stroke();
-
-    if (bossAura) {
-      // Glowing Boss Reactor Core + Shoulder Pauldron Wings
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.arc(3, -spineLen * 0.62, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#1e293b';
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(-14, -spineLen + 4);
-      ctx.lineTo(-6, -spineLen - 5);
-      ctx.lineTo(-4, -spineLen + 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(14, -spineLen + 4);
-      ctx.lineTo(6, -spineLen - 5);
-      ctx.lineTo(4, -spineLen + 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-    ctx.restore();
+    drawFoeArt(ctx, rig, {
+      kind: imposterVisor ? 'imposter' : 'bean',
+      body: customStroke,
+      accent: customAccent,
+      boss: bossAura,
+    });
   }
 
   // Wrestling Championship Belt (only when champion in wrestling mode)
@@ -1224,9 +1110,6 @@ export function drawStickmanCharacter(
     ctx.restore();
   }
 
-  // Front limbs
-  drawNormalStickLimb(hipX, hipY, rightLeg.mx, rightLeg.my, rightLeg.ex, rightLeg.ey, 5.5, bodyStroke, accentColor, true);
-  drawNormalStickLimb(shoulderX, shoulderY, rightArm.mx, rightArm.my, rightArm.ex, rightArm.ey, 5, bodyStroke, accentColor, false);
 
   if (weapon === 'pistols') {
     // Killer Bean style sleek twin handguns (back hand + front hand)
@@ -1248,24 +1131,35 @@ export function drawStickmanCharacter(
       ctx.fillStyle = isLofiYeti ? '#38bdf8' : '#fb7185';
       ctx.fillRect(6, -4.2, 11, 2);
       if (flash) {
-        ctx.fillStyle = '#fef08a';
-        ctx.beginPath();
-        ctx.moveTo(20, -3);
-        ctx.lineTo(31, -8);
-        ctx.lineTo(27, -3);
-        ctx.lineTo(32, 2);
-        ctx.closePath();
-        ctx.fill();
+        const glow = ctx.createRadialGradient(24, -3, 1, 24, -3, 26);
+        glow.addColorStop(0, 'rgba(255,240,180,0.9)');
+        glow.addColorStop(1, 'rgba(255,170,60,0)');
+        ctx.fillStyle = glow;
+        ctx.fillRect(-2, -30, 54, 54);
+        for (const [len, wide, tint] of [[27, 8, '#fbbf24'], [17, 4, '#fffbeb']] as const) {
+          ctx.fillStyle = tint;
+          ctx.beginPath();
+          ctx.moveTo(19, -3);
+          ctx.lineTo(25, -3 - wide);
+          ctx.lineTo(28, -5);
+          ctx.lineTo(20 + len, -3);
+          ctx.lineTo(28, -1);
+          ctx.lineTo(25, -3 + wide);
+          ctx.closePath();
+          ctx.fill();
+        }
       }
       ctx.restore();
     };
-    const muzzleFlash = pose === 'jab' && actionProgress < 0.45;
-    drawPistol(leftArm.ex, leftArm.ey, -0.05, muzzleFlash);
-    drawPistol(rightArm.ex, rightArm.ey, pose === 'jab' ? 0 : 0.08, muzzleFlash);
+    const firing = pose === 'jab' || pose === 'shoot';
+    const muzzleFlash = firing && actionProgress < 0.35;
+    const kick = firing ? recoilCurve(Math.min(1, actionProgress)) * 0.55 : 0;
+    drawPistol(leftArm.c.x, leftArm.c.y, -0.05 - kick * 0.7, muzzleFlash);
+    drawPistol(rightArm.c.x, rightArm.c.y, firing ? -kick : 0.08, muzzleFlash);
   } else if (weapon === 'scanner') {
     // Compact glowing Clue Analyzer / Cryo Stun Device
     ctx.save();
-    ctx.translate(rightArm.ex, rightArm.ey);
+    ctx.translate(rightArm.c.x, rightArm.c.y);
     ctx.rotate(-0.2);
     ctx.fillStyle = '#0f172a';
     ctx.strokeStyle = '#2dd4bf';
@@ -1277,665 +1171,88 @@ export function drawStickmanCharacter(
     ctx.fillStyle = '#5eead4';
     ctx.fillRect(-1, -5.5, 8, 4.5);
     ctx.restore();
-  } else if (weapon) {
+  } else if (weapon === 'blaster') {
+    const firing = pose === 'jab' || pose === 'shoot';
+    const kick = firing ? recoilCurve(Math.min(1, actionProgress)) : 0;
     ctx.save();
-    ctx.translate(rightArm.ex, rightArm.ey);
-    ctx.rotate(weapon === 'sword' ? (pose === 'heavy' || pose === 'finisher' ? -0.75 : -0.25) : -0.45);
-    ctx.strokeStyle = '#78350f';
-    ctx.lineWidth = 5;
+    ctx.translate(rightArm.c.x - kick * 5, rightArm.c.y);
+    ctx.rotate(firing ? -kick * 0.35 : 0.16);
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#0b1220';
+    ctx.lineWidth = 2;
+    ctx.fillStyle = '#334155';
     ctx.beginPath();
-    ctx.moveTo(0, 0);
-    ctx.lineTo(0, 18);
+    ctx.roundRect(-9, -9, 34, 12, 4);
+    ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = weapon === 'sword' ? '#e0f2fe' : '#38bdf8';
-    ctx.lineWidth = weapon === 'sword' ? 7 : 9;
-    ctx.shadowColor = weapon === 'sword' ? '#38bdf8' : '#0ea5e9';
-    ctx.shadowBlur = 9;
-    ctx.beginPath();
-    ctx.moveTo(0, -4);
-    ctx.lineTo(0, weapon === 'sword' ? -48 : -34);
-    ctx.stroke();
-    ctx.shadowBlur = 0;
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(-4, 2, 6, 10);
+    ctx.fillStyle = '#94a3b8';
+    ctx.fillRect(25, -6.5, 8, 7);
+    ctx.fillStyle = accentColor;
+    ctx.fillRect(-3, -6, 17, 4);
+    ctx.restore();
+  } else if (weapon === 'sword') {
+    const cutting = BLADE_POSES.includes(pose) || pose === 'heavy' || pose === 'finisher';
+    const s = strikeCurve(Math.min(1, actionProgress));
+    // While cutting, the blade trails the forearm and whips past it at impact
+    const lag = pose === 'spin' ? 0 : (pose === 'slash2' ? -1 : 1) * (1 - s) * 0.75;
+    const angle = cutting ? Math.PI - (rUpperArm + rForearm) - lag : 0.72;
+    ctx.save();
+    ctx.translate(rightArm.c.x, rightArm.c.y);
+    ctx.rotate(angle);
+    drawBlade(ctx, look ? accentColor : '#fb7185');
     ctx.restore();
   }
 
   // Strike arc effect
-  if ((pose === 'jab' || pose === 'heavy' || pose === 'finisher') && actionProgress > 0.15 && actionProgress < 0.85) {
+  if ((pose === 'heavy' || pose === 'finisher' || (pose === 'jab' && !gunInHand)) && actionProgress > 0.15 && actionProgress < 0.85) {
     ctx.save();
     ctx.strokeStyle = pose === 'finisher' ? '#fbbf24' : isLofiYeti ? '#38bdf8' : accentColor;
     ctx.lineWidth = pose === 'jab' ? 3 : 5;
     ctx.globalAlpha = 0.72;
     ctx.beginPath();
-    const punchTipX = pose === 'heavy' ? rightLeg.ex : rightArm.ex;
-    const punchTipY = pose === 'heavy' ? rightLeg.ey : rightArm.ey;
+    const punchTipX = pose === 'heavy' ? rightLeg.c.x : rightArm.c.x;
+    const punchTipY = pose === 'heavy' ? rightLeg.c.y : rightArm.c.y;
     ctx.arc(punchTipX, punchTipY, pose === 'finisher' ? 24 : 13, -0.8, 0.9);
     ctx.stroke();
     ctx.restore();
   }
 
-  // HEAD: Authentic Lofi the Yeti X Face Sprite OR Upgraded Stylized NPC Head
-  ctx.save();
-  ctx.translate(headX, headY);
-  ctx.rotate(torsoLean * 0.35);
 
-  if (isLofiYeti) {
-    // All 6 playable heroes share @lofitheyeti's iconic shaggy comic Yeti hood + chill face silhouette!
-    ctx.fillStyle = bodyStroke;
-    ctx.strokeStyle = '#071324';
-    ctx.lineWidth = 2.8;
-    ctx.lineJoin = 'round';
+  ctx.restore(); // body
+
+  if (!hideNameplate) {
+    // Floating nameplate & life bar
+    ctx.scale(scale, scale);
+    const barY = -148;
+    const pct = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
+    const barW = bossAura ? 74 : 56;
+    ctx.fillStyle = 'rgba(5, 12, 26, 0.9)';
     ctx.beginPath();
-    for (let i = 0; i < 16; i++) {
-      const ang = (i / 16) * Math.PI * 2;
-      // Characteristic ear notch on back-top left + spiky crown fur tufts
-      const earDip = ang > Math.PI * 0.9 && ang < Math.PI * 1.25 ? -3.5 : 0;
-      const r = (i % 2 === 0 ? 22.5 : 17.5) + earDip;
-      const px = Math.cos(ang) * r;
-      const py = -1 + Math.sin(ang) * r;
-      if (i === 0) ctx.moveTo(px, py);
-      else ctx.lineTo(px, py);
+    ctx.roundRect(-barW / 2 - 2, barY - 2, barW + 4, 9, 4.5);
+    ctx.fill();
+    const fill = ctx.createLinearGradient(0, barY, 0, barY + 5);
+    const [hi, lo] =
+      pct > 0.5 ? ['#86efac', '#16a34a'] : pct > 0.25 ? ['#fde68a', '#d97706'] : ['#fda4af', '#e11d48'];
+    fill.addColorStop(0, hi);
+    fill.addColorStop(1, lo);
+    ctx.fillStyle = fill;
+    if (pct > 0) {
+      ctx.beginPath();
+      ctx.roundRect(-barW / 2, barY, Math.max(5, barW * pct), 5, 2.5);
+      ctx.fill();
     }
-    ctx.closePath();
-    ctx.fill();
-
-    // Cool cel shadow crescent along back of shaggy hood
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = furShadowHex;
-    ctx.beginPath();
-    ctx.arc(-8, -1, 18, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-    ctx.stroke();
-
-    if (resolvedChar === 'mecha_bot') {
-      // Cryo-Mech Yeti: Shaggy Yeti fur hood framing a sleek glowing CRT arcade visor (|  |)
-      ctx.fillStyle = '#090d16';
-      ctx.strokeStyle = '#38bdf8';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-10, -11, 25, 20, 5);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = '#e0f2fe';
-      ctx.shadowColor = '#38bdf8';
-      ctx.shadowBlur = 6;
-      ctx.beginPath();
-      ctx.roundRect(-2, -5.5, 3.6, 8.8, 1.5);
-      ctx.roundRect(7.5, -5.5, 3.6, 8.8, 1.5);
-      ctx.fill();
-      ctx.shadowBlur = 0;
-    } else if (resolvedChar === 'node_x') {
-      // Original Validator Robot: sleek metallic helmet, glowing cyan visor & holographic ring
-      ctx.save();
-      ctx.strokeStyle = accentColor;
-      ctx.lineWidth = 2.2;
-      ctx.shadowColor = accentColor;
-      ctx.shadowBlur = 10;
-      ctx.beginPath();
-      ctx.arc(-8, 6, 22, animTime * 1.4, animTime * 1.4 + Math.PI * 1.4);
-      ctx.stroke();
-      ctx.shadowBlur = 0;
-      ctx.restore();
-
-      ctx.fillStyle = '#cbd5e1';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.roundRect(-13, -15, 29, 25, 4);
-      ctx.fill();
-      ctx.stroke();
-
-      // Helmet crest + twin antennas
-      ctx.fillStyle = '#334155';
-      ctx.fillRect(-4, -22, 12, 8);
-      ctx.strokeStyle = '#94a3b8';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-10, -15);
-      ctx.lineTo(-14, -28);
-      ctx.stroke();
-      ctx.fillStyle = accentColor;
-      ctx.beginPath();
-      ctx.arc(-14, -28, 2.8, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Glowing visor bar
-      ctx.fillStyle = '#09111f';
-      ctx.fillRect(-6, -7, 23, 8.5);
-      ctx.fillStyle = accentColor;
-      ctx.shadowColor = accentColor;
-      ctx.shadowBlur = 8;
-      ctx.fillRect(-3, -5, 17, 4.5);
-      ctx.shadowBlur = 0;
-    } else if (resolvedChar === 'walrus') {
-      // Walrus: deep-ocean snout, curved ivory tusks, teal vault visor
-      ctx.fillStyle = bodyStroke;
-      ctx.strokeStyle = '#061522';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(2, -1, 17, 14, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#0f293a';
-      ctx.fillRect(-13, -14, 28, 8);
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(-6, -12, 18, 4);
-      // Curved ivory tusks
-      ctx.fillStyle = '#fefce8';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.6;
-      [2, 10].forEach((tx) => {
-        ctx.beginPath();
-        ctx.moveTo(tx - 2, 7);
-        ctx.quadraticCurveTo(tx + 3, 18, tx, 22);
-        ctx.quadraticCurveTo(tx - 4, 16, tx - 3, 7);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      });
-      ctx.fillStyle = '#0b1120';
-      ctx.beginPath();
-      ctx.arc(0, -3, 2.6, 0, Math.PI * 2);
-      ctx.arc(9, -3, 2.6, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (resolvedChar === 'ika') {
-      // Ika: pointed purple neon squid hood + swaying ink tentacles
-      ctx.fillStyle = bodyStroke;
-      ctx.strokeStyle = '#0f0724';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(-16, 2);
-      ctx.quadraticCurveTo(-8, -28, 6, -28);
-      ctx.quadraticCurveTo(18, -14, 16, 4);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      // Mask visor with glowing neon eyes
-      ctx.fillStyle = '#1e1b4b';
-      ctx.fillRect(-6, -7, 21, 8.5);
-      ctx.fillStyle = accentColor;
-      ctx.shadowColor = accentColor;
-      ctx.shadowBlur = 7;
-      ctx.fillRect(-3, -4.5, 5.5, 4);
-      ctx.fillRect(6, -4.5, 5.5, 4);
-      ctx.shadowBlur = 0;
-      // Swaying neon tentacles at back
-      ctx.strokeStyle = accentColor;
+    if (label) {
+      ctx.font = '700 11px Oxanium, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.lineJoin = 'round';
       ctx.lineWidth = 3;
-      for (let ti = 0; ti < 3; ti++) {
-        const wave = Math.sin(animTime * 8 + ti * 1.4) * 4;
-        ctx.beginPath();
-        ctx.moveTo(-10 - ti * 2, 10);
-        ctx.quadraticCurveTo(-18 - ti * 4, 18 + wave, -12 - ti * 5, 28 + wave);
-        ctx.stroke();
-      }
-    } else if (resolvedChar === 'sui_droplet') {
-      // Sui Droplet: smooth aqua teardrop head + inner bright core
-      ctx.fillStyle = bodyStroke;
-      ctx.strokeStyle = '#082f49';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.moveTo(2, -26);
-      ctx.bezierCurveTo(19, -4, 19, 14, 2, 15);
-      ctx.bezierCurveTo(-15, 14, -15, -4, 2, -26);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(224,242,254,0.65)';
-      ctx.beginPath();
-      ctx.ellipse(-3, -6, 3.2, 7.5, -0.35, 0, Math.PI * 2);
-      ctx.fill();
-      // Glossy eyes
-      [-2, 8].forEach((ex) => {
-        ctx.fillStyle = '#082f49';
-        ctx.beginPath();
-        ctx.ellipse(ex, 0, 2.8, 4.2, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(ex + 0.8, -1.6, 1.2, 0, Math.PI * 2);
-        ctx.fill();
-      });
-    } else if (resolvedChar === 'scallop') {
-      // Scallop: ribbed pearl shell fan halo + golden brow helm
-      ctx.save();
-      for (let ri = -2; ri <= 2; ri++) {
-        ctx.fillStyle = ri % 2 === 0 ? '#f1f5f9' : accentColor;
-        ctx.strokeStyle = '#0f172a';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(-6, 4);
-        ctx.lineTo(-14 + ri * 7, -24 + Math.abs(ri) * 4);
-        ctx.lineTo(-6 + ri * 7, -22 + Math.abs(ri) * 4);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
-      ctx.restore();
-      ctx.fillStyle = '#f8fafc';
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(2, -1, 13, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = accentColor;
-      ctx.fillRect(-10, -8, 25, 4);
-      ctx.fillStyle = '#5eead4';
-      ctx.beginPath();
-      ctx.arc(-1, -1, 2.5, 0, Math.PI * 2);
-      ctx.arc(8, -1, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (resolvedChar === 'cetus') {
-      // Cetus: sapphire whale crown + emerald dorsal glow
-      ctx.fillStyle = accentColor;
-      ctx.strokeStyle = '#06281d';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-6, -10);
-      ctx.lineTo(-14, -26);
-      ctx.lineTo(2, -12);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = bodyStroke;
-      ctx.strokeStyle = '#0b1936';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      ctx.ellipse(3, -1, 18, 12, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#e0f2fe';
-      ctx.fillRect(-10, 4, 24, 5);
-      ctx.fillStyle = accentColor;
-      ctx.beginPath();
-      ctx.arc(8, -3, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (resolvedChar === 'blub') {
-      // Blub: comedic coral fish head, mohawk fin, oversized goofy eyes & bubbles
-      ctx.fillStyle = '#38bdf8';
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-6, -12);
-      ctx.lineTo(0, -25);
-      ctx.lineTo(8, -12);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = bodyStroke;
-      ctx.beginPath();
-      ctx.ellipse(2, 0, 15, 13, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Goofy big eyes
-      [-2, 9].forEach((ex) => {
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(ex, -3, 5.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.arc(ex + 1.5, -3, 2.4, 0, Math.PI * 2);
-        ctx.fill();
-      });
-      // Pouty bubble lips
-      ctx.fillStyle = '#facc15';
-      ctx.beginPath();
-      ctx.ellipse(16, 4, 4, 2.6, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      // Rising bubbles
-      ctx.strokeStyle = 'rgba(186,230,253,0.9)';
-      ctx.lineWidth = 1.4;
-      const bY = ((animTime * 22) % 24);
-      ctx.beginPath();
-      ctx.arc(20, -4 - bY, 3.2, 0, Math.PI * 2);
-      ctx.stroke();
-    } else {
-      // Authentic @lofitheyeti Wide Frost-Blue Chill Face Cutout
-      ctx.fillStyle = skinStroke;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.ellipse(3, 1.5, 13.8, 11.8, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      // Thick expressive curved eyebrows
-      ctx.strokeStyle = '#090d16';
-      ctx.lineWidth = 2.4;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-5.5, -6.2);
-      ctx.quadraticCurveTo(-1.5, -9.2, 2.2, -6.6);
-      ctx.moveTo(5.2, -6.6);
-      ctx.quadraticCurveTo(9.2, -9.2, 12.8, -6.2);
-      ctx.stroke();
-
-      if (resolvedChar === 'street_yeti') {
-        // Street Bucket Yeti: Cool rectangular black sunglasses with crisp diagonal shine
-        ctx.fillStyle = '#090d16';
-        ctx.fillRect(-5.5, -5.5, 10, 6.2);
-        ctx.fillRect(6, -5.5, 10, 6.2);
-        ctx.fillRect(4, -4, 3, 2);
-        ctx.strokeStyle = '#f8fafc';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.moveTo(-3, -1);
-        ctx.lineTo(0.5, -4.4);
-        ctx.moveTo(8.5, -1);
-        ctx.lineTo(12, -4.4);
-        ctx.stroke();
-      } else {
-        // Heavy-lidded chill Lofi eyes
-        [-1.2, 8.6].forEach((ex) => {
-          ctx.fillStyle = '#ffffff';
-          ctx.strokeStyle = '#090d16';
-          ctx.lineWidth = 1.5;
-          ctx.beginPath();
-          ctx.ellipse(ex, -2.2, 4.2, 2.7, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-
-          ctx.fillStyle = '#090d16';
-          ctx.beginPath();
-          ctx.arc(ex + 0.6, -1.9, 1.65, 0, Math.PI * 2);
-          ctx.fill();
-
-          // Chill upper lid droop
-          ctx.fillStyle = skinStroke;
-          ctx.beginPath();
-          ctx.ellipse(ex, -4.2, 4.3, 1.65, 0, Math.PI, Math.PI * 2);
-          ctx.fill();
-        });
-      }
-
-      // Nostril dots + wide two-tone chill smirk lips
-      ctx.fillStyle = '#090d16';
-      ctx.fillRect(1.8, 1.8, 1.6, 1.6);
-      ctx.fillRect(5.2, 1.8, 1.6, 1.6);
-
-      ctx.strokeStyle = '#090d16';
-      ctx.lineWidth = 2.1;
-      ctx.beginPath();
-      ctx.moveTo(-4, 5.8);
-      ctx.quadraticCurveTo(3.8, 9.6, 11.4, 5.4);
-      ctx.stroke();
-
-      if (resolvedChar === 'neon_yeti') {
-        // Neon Arcade Yeti: Glowing Cyan Ear-Cup Headphones over pink shaggy fur
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.arc(-1, -4, 19.5, Math.PI * 1.05, Math.PI * 1.9);
-        ctx.stroke();
-        ctx.fillStyle = '#38bdf8';
-        ctx.strokeStyle = '#071324';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.ellipse(-15, -2, 4.5, 7, 0, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      } else if (resolvedChar === 'glacier_ronin') {
-        // Dojo Yeti: Knotted crimson headband with fluttering tails
-        ctx.fillStyle = '#fb7185';
-        ctx.strokeStyle = '#071324';
-        ctx.lineWidth = 1.8;
-        ctx.fillRect(-17, -12, 34, 4.8);
-        ctx.strokeRect(-17, -12, 34, 4.8);
-        ctx.beginPath();
-        ctx.moveTo(-17, -10);
-        ctx.lineTo(-29 - Math.sin(animTime * 9) * 3, -15);
-        ctx.lineTo(-26 - Math.sin(animTime * 9) * 3, -5);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-      }
+      ctx.strokeStyle = 'rgba(5, 12, 26, 0.85)';
+      ctx.strokeText(label, 0, barY - 6);
+      ctx.fillStyle = isLofiYeti ? '#e0f2fe' : bossAura ? '#fde047' : '#fed7aa';
+      ctx.fillText(label, 0, barY - 6);
     }
-
-    // Hat Overlays for all Playable Characters
-    if (hatId === 'hat_crown') {
-      ctx.fillStyle = '#fbbf24';
-      ctx.strokeStyle = '#78350f';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-9, -18);
-      ctx.lineTo(-9, -28);
-      ctx.lineTo(-3, -22);
-      ctx.lineTo(1, -30);
-      ctx.lineTo(5, -22);
-      ctx.lineTo(10, -28);
-      ctx.lineTo(10, -18);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    } else if (hatId === 'hat_halo') {
-      ctx.strokeStyle = '#fde047';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.ellipse(0, -26, 12, 3.2, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    } else if (hatId === 'hat_beanie') {
-      ctx.fillStyle = accentColor;
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(0, -11, 16, Math.PI, 0);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#f8fafc';
-      ctx.beginPath();
-      ctx.arc(0, -27, 4.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else if (hatId === 'hat_ushanka') {
-      ctx.fillStyle = '#78350f';
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-16, -24, 32, 13, 5);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#fef3c7';
-      ctx.fillRect(-13, -19, 26, 6);
-    } else if (hatId === 'hat_visor') {
-      ctx.fillStyle = '#22d3ee';
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.roundRect(-2, -9, 19, 7, 3);
-      ctx.fill();
-      ctx.stroke();
-    } else if (hatId === 'hat_bucket') {
-      // Classic Brown Fisherman Bucket Hat (foreground Yeti)
-      ctx.fillStyle = '#926239';
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-14, -25, 28, 13, 4);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.ellipse(0, -12, 22, 4.5, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-    } else if (hatId === 'hat_headband') {
-      // Tied Arcade Headband with fluttering ribbon tails
-      ctx.fillStyle = '#64748b';
-      ctx.strokeStyle = '#071324';
-      ctx.lineWidth = 1.6;
-      ctx.fillRect(-16, -13, 32, 4.5);
-      ctx.strokeRect(-16, -13, 32, 4.5);
-      ctx.beginPath();
-      ctx.moveTo(-16, -11);
-      ctx.lineTo(-27 - Math.sin(animTime * 9) * 3, -15);
-      ctx.lineTo(-24 - Math.sin(animTime * 9) * 3, -6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-  } else if (imposterVisor) {
-    // Pressurized Astronaut / Tactical Imposter Helmet
-    const helmGrad = ctx.createRadialGradient(-4, -5, 3, 0, 0, 17);
-    helmGrad.addColorStop(0, flashHit ? '#ffffff' : bodyStroke);
-    helmGrad.addColorStop(1, '#450a0a');
-    ctx.fillStyle = helmGrad;
-    ctx.strokeStyle = '#040a14';
-    ctx.lineWidth = 2.8;
-    ctx.beginPath();
-    ctx.ellipse(0, -1, 15.5, 16.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Boss Warden Horns if Boss
-    if (bossAura) {
-      ctx.fillStyle = '#fbbf24';
-      ctx.strokeStyle = '#040a14';
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(-9, -12);
-      ctx.lineTo(-15, -27);
-      ctx.lineTo(-2, -16);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(5, -15);
-      ctx.lineTo(14, -27);
-      ctx.lineTo(12, -11);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-
-    // Curved Multi-Tone Tactical Visor + Glare + Glowing Cyber-Eye
-    const vGrad = ctx.createLinearGradient(0, -7, 15, 5);
-    vGrad.addColorStop(0, '#0c4a6e');
-    vGrad.addColorStop(0.5, '#38bdf8');
-    vGrad.addColorStop(1, '#bae6fd');
-    ctx.fillStyle = vGrad;
-    ctx.strokeStyle = '#040a14';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.roundRect(-1, -7.5, 16.5, 10, 5);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.beginPath();
-    ctx.roundRect(2, -5.8, 7.5, 2.2, 1);
-    ctx.fill();
-
-    // Sinister glowing red scanner pupil inside visor
-    ctx.fillStyle = '#ef4444';
-    ctx.beginPath();
-    ctx.arc(10.5, -2.2, 2.1, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Respirator vent grille on chin
-    ctx.fillStyle = '#0f172a';
-    ctx.fillRect(3, 5.5, 8, 5);
-    ctx.strokeStyle = '#64748b';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(5, 6.5);
-    ctx.lineTo(5, 9.5);
-    ctx.moveTo(8.5, 6.5);
-    ctx.lineTo(8.5, 9.5);
-    ctx.stroke();
-  } else {
-    // Upgraded Killer-Bean / Cyber-Operative Head (Shaded Dome + Tactical Shades + Furrowed Brow + Boss Helm)
-    const headGrad = ctx.createRadialGradient(-4, -5, 3, 1, 0, 16);
-    headGrad.addColorStop(0, flashHit ? '#ffffff' : bossAura ? '#475569' : '#334155');
-    headGrad.addColorStop(1, '#090e1a');
-    ctx.fillStyle = headGrad;
-    ctx.strokeStyle = bodyStroke;
-    ctx.lineWidth = 2.6;
-    ctx.beginPath();
-    ctx.ellipse(0, -1, 14.5, 15.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Combat Headband with Trailing Knot Ribbon
-    ctx.fillStyle = accentColor;
-    ctx.fillRect(-13.5, -8.5, 27, 4.5);
-    ctx.beginPath();
-    ctx.moveTo(-13.5, -7);
-    ctx.lineTo(-22 - Math.sin(animTime * 9) * 3, -10);
-    ctx.lineTo(-20 - Math.sin(animTime * 9) * 3, -4);
-    ctx.closePath();
-    ctx.fill();
-
-    // Sleek Wrap-Around Tactical Shades / Glowing Visor
-    ctx.fillStyle = '#020617';
-    ctx.strokeStyle = bossAura ? '#fbbf24' : '#94a3b8';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-1, -5.5);
-    ctx.lineTo(15, -6.5);
-    ctx.lineTo(14.5, 0.5);
-    ctx.lineTo(1, 0.5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Specular lens glint + crimson eye glow
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(2, -4.5, 5, 1.4);
-    ctx.fillStyle = bossAura ? '#fbbf24' : '#f43f5e';
-    ctx.fillRect(9.5, -3.5, 3.8, 1.8);
-
-    // Intense Scowl / Grimace
-    ctx.strokeStyle = '#94a3b8';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(3, 6.5);
-    ctx.quadraticCurveTo(8, 4.5, 12, 6);
-    ctx.stroke();
-
-    // Boss Helmet Crown Crest
-    if (bossAura) {
-      ctx.fillStyle = '#fbbf24';
-      ctx.strokeStyle = '#040a14';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(-8, -14);
-      ctx.lineTo(-10, -24);
-      ctx.lineTo(-2, -17);
-      ctx.lineTo(3, -27);
-      ctx.lineTo(7, -17);
-      ctx.lineTo(13, -23);
-      ctx.lineTo(11, -13);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
-
-  ctx.restore(); // head
-  ctx.restore(); // whole body
-
-  // Unflipped Floating Nameplate & Life Bar above character
-  ctx.scale(facing, 1);
-  const barY = -128;
-  const pct = Math.max(0, Math.min(1, hp / Math.max(1, maxHp)));
-  const barW = bossAura ? 68 : 54;
-  ctx.fillStyle = 'rgba(7, 19, 36, 0.88)';
-  ctx.fillRect(-barW / 2 - 1, barY - 1, barW + 2, 8);
-  ctx.fillStyle = pct > 0.5 ? '#22c55e' : pct > 0.25 ? '#f59e0b' : '#ef4444';
-  ctx.fillRect(-barW / 2, barY, barW * pct, 6);
-  ctx.strokeStyle = bossAura ? 'rgba(251, 191, 36, 0.75)' : 'rgba(148, 163, 184, 0.5)';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(-barW / 2 - 1, barY - 1, barW + 2, 8);
-
-  if (label) {
-    ctx.font = '700 11px Oxanium, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.fillStyle = isLofiYeti ? '#bae6fd' : bossAura ? '#fde047' : '#fed7aa';
-    ctx.fillText(label, 0, barY - 5);
   }
 
   ctx.restore();
@@ -2785,14 +2102,25 @@ export function drawStationHazard2D(
     x: number;
     y: number;
     radius: number;
-    kind: 'cryo_spill' | 'shock_wire' | 'cargo_block' | 'sabotage_mine';
+    kind: 'cryo_spill' | 'shock_wire' | 'cargo_block' | 'sabotage_mine' | 'sweep_laser';
     hp: number;
     maxHp: number;
   },
   timeSec: number
 ): void {
   ctx.save();
-  if (hz.kind === 'cryo_spill') {
+  if (hz.kind === 'sweep_laser') {
+    // Emitter sled with a waist-high beam
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(hz.x - 15, hz.y - 9, 30, 9);
+    const flicker = 0.75 + Math.sin(timeSec * 30) * 0.2;
+    ctx.fillStyle = `rgba(244, 63, 94, ${0.22 * flicker})`;
+    ctx.fillRect(hz.x - 13, hz.y - 80, 26, 72);
+    ctx.fillStyle = `rgba(253, 164, 175, ${flicker})`;
+    ctx.fillRect(hz.x - 3, hz.y - 80, 6, 72);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(hz.x - 10, hz.y - 86, 20, 8);
+  } else if (hz.kind === 'cryo_spill') {
     // Grounded flat frost slick sitting directly on deck floor hz.y
     ctx.fillStyle = 'rgba(56, 189, 248, 0.34)';
     ctx.strokeStyle = 'rgba(125, 211, 252, 0.8)';

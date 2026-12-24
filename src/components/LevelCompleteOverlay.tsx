@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ArrowRight,
   Award,
@@ -6,10 +6,33 @@ import {
   Grid2x2,
   RotateCcw,
   Star,
+  Swords,
   Trophy,
 } from 'lucide-react';
 import type { LevelConfig, SaveSyncStatus } from '../types';
+import { nextStarHint } from '../data/levelConfigs';
+import { CountUp, RecordLine, RunRewards } from './RunRewards';
 import { SaveStatusBadge } from './SaveStatusBadge';
+
+const CONFETTI = ['#38bdf8', '#fbbf24', '#fb7185', '#34d399', '#f0f9ff'];
+
+const Confetti: React.FC<{ amount: number }> = ({ amount }) => {
+  const bits = useMemo(
+    () => Array.from({ length: amount }, (_, i) => ({
+      left: `${Math.random() * 100}%`,
+      background: CONFETTI[i % CONFETTI.length],
+      animationDelay: `${Math.random() * 0.9}s`,
+      '--drift': `${(Math.random() - 0.5) * 160}px`,
+      '--turn': `${(Math.random() - 0.5) * 1400}deg`,
+    })),
+    [amount]
+  );
+  return (
+    <div className="pointer-events-none fixed inset-0 overflow-hidden" aria-hidden="true">
+      {bits.map((style, i) => <span key={i} className="confetti" style={style as React.CSSProperties} />)}
+    </div>
+  );
+};
 
 interface LevelCompleteOverlayProps {
   level: LevelConfig;
@@ -27,6 +50,7 @@ interface LevelCompleteOverlayProps {
   onNextLevel: () => void;
   onRetry: () => void;
   onLevelSelect: () => void;
+  onChallenge: () => void;
 }
 
 export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
@@ -45,18 +69,22 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
   onNextLevel,
   onRetry,
   onLevelSelect,
+  onChallenge,
 }) => {
+  const hint = nextStarHint(level, { stars, coins: collectiblesFound });
   return (
     <div
-      className="absolute inset-0 z-30 flex items-center justify-center bg-[#040B16]/88 p-2.5 sm:p-5 overflow-y-auto"
+      className="absolute inset-0 z-30 flex bg-[#040B16]/88 p-2.5 sm:p-5 overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-label="Level Complete"
     >
+      <Confetti amount={14 + stars * 18} />
       <div
-        className="w-full max-w-md arcade-panel p-4 sm:p-6 space-y-3.5 text-center"
+        className="relative m-auto grid w-full max-w-3xl items-center gap-4 arcade-panel rounded-2xl p-4 text-center sm:grid-cols-[1.15fr_1fr] sm:p-5"
         style={{ borderColor: `${level.themeTintHex}88` }}
       >
+        <div className="min-w-0 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <span
             className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-slate-950"
@@ -82,37 +110,38 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
             {[1, 2, 3].map((s) => (
               <Star
                 key={s}
-                className={`h-8 w-8 sm:h-10 sm:w-10 transition-transform ${
-                  stars >= s
-                    ? 'fill-amber-400 text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.65)] scale-105'
-                    : 'text-slate-700'
+                className={`${s === 2 ? 'h-12 w-12 sm:h-14 sm:w-14' : 'h-9 w-9 sm:h-11 sm:w-11'} ${
+                  stars >= s ? 'star-pop fill-amber-400 text-amber-300' : 'text-slate-600'
                 }`}
+                style={{ animationDelay: `${0.15 + s * 0.22}s` }}
               />
             ))}
           </div>
+          {hint && <p className="mt-1.5 text-sm font-semibold text-amber-200">{hint}</p>}
+          <RecordLine />
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 tabular-nums">
+        <div className="grid grid-cols-4 gap-1.5 tabular-nums">
           <div className="rounded-xl border border-slate-700 bg-slate-950/80 p-2">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Score</span>
+            <span className="text-xs font-semibold text-slate-300 block">Score</span>
             <span className="font-mono text-base sm:text-lg font-bold text-sky-300">
-              {score.toLocaleString()}
+              <CountUp value={score} />
             </span>
           </div>
           <div className="rounded-xl border border-slate-700 bg-slate-950/80 p-2">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">Time</span>
+            <span className="text-xs font-semibold text-slate-300 block">Time</span>
             <span className="font-mono text-base sm:text-lg font-bold text-white">
               {Math.round(timeSec)}s
             </span>
           </div>
           <div className="rounded-xl border border-slate-700 bg-slate-950/80 p-2">
-            <span className="text-[10px] font-bold uppercase text-slate-400 block">HP Left</span>
+            <span className="text-xs font-semibold text-slate-300 block">Health</span>
             <span className="font-mono text-base sm:text-lg font-bold text-emerald-300">
               {Math.round(hpPct)}%
             </span>
           </div>
           <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-2">
-            <span className="text-[10px] font-bold uppercase text-amber-200 inline-flex items-center gap-0.5">
+            <span className="text-xs font-semibold text-amber-200 inline-flex items-center gap-0.5">
               <Coins className="h-3 w-3" /> Coins
             </span>
             <span className="font-mono text-base sm:text-lg font-bold text-amber-300 block">
@@ -123,7 +152,7 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
 
         <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-semibold text-slate-300">
           <span>
-            Collectibles: <strong className="text-cyan-300">{collectiblesFound}/{collectiblesTotal}</strong>
+            Collectibles: <strong className="text-cyan-300">{collectiblesFound}</strong> of {collectiblesTotal} goal
           </span>
           {level.reward.label && (
             <span className="inline-flex items-center gap-1 rounded border border-amber-400/40 bg-amber-500/15 px-2 py-0.5 text-amber-200">
@@ -143,7 +172,7 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
             <button
               type="button"
               onClick={onNextLevel}
-              className="arcade-btn-primary inline-flex min-h-[46px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl px-5 text-sm whitespace-nowrap cursor-pointer"
+              className="arcade-btn-primary inline-flex min-h-[46px] flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-xl px-5 text-sm font-bold whitespace-nowrap cursor-pointer"
             >
               Next Level
               <ArrowRight className="h-4 w-4" />
@@ -160,12 +189,22 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
           <button
             type="button"
             onClick={onLevelSelect}
-            className="inline-flex min-h-[46px] w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-sky-400/45 bg-sky-500/15 px-4 text-xs sm:text-sm font-bold text-sky-200 hover:bg-sky-500/25 whitespace-nowrap cursor-pointer"
+            className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-slate-600 bg-slate-800 px-4 text-xs sm:text-sm font-bold text-white hover:border-sky-400 whitespace-nowrap cursor-pointer"
           >
             <Grid2x2 className="h-4 w-4" />
-            Level Select
+            Levels
+          </button>
+          <button
+            type="button"
+            onClick={onChallenge}
+            className="inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl border border-amber-300/60 bg-amber-400/15 px-4 text-sm font-bold text-amber-100 hover:bg-amber-400/25 whitespace-nowrap cursor-pointer"
+          >
+            <Swords className="h-4 w-4" />
+            Challenge a friend
           </button>
         </div>
+        </div>
+        <RunRewards />
       </div>
     </div>
   );

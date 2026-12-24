@@ -1,8 +1,7 @@
 import { useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
 import { ConnectButton } from '@mysten/dapp-kit-react/ui';
-import { Transaction } from '@mysten/sui/transactions';
-import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { BookOpen, Gamepad2, Home, Trophy, User } from 'lucide-react';
+import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { BookOpen, Flame, Gamepad2, Home, Trophy, User } from 'lucide-react';
 import type {
   CharacterId,
   CosmeticSlot,
@@ -10,7 +9,7 @@ import type {
   GameModeId,
   LeaderboardEntry,
   LevelCompletionMetrics,
-  MapId,
+  LevelId,
   NavTab,
   PlayerProgressDoc,
   RunSummary,
@@ -19,11 +18,9 @@ import type {
   YetiColorId,
   YetiObject,
 } from './types';
-import { LandingHero3D } from './components/LandingHero3D';
-import { YetiArenaCanvas } from './components/YetiArenaCanvas';
-import { SnowDrifterRacing3D } from './components/SnowDrifterRacing3D';
+import { LandingHero } from './components/LandingHero';
+import { Arcade2DStage } from './components/Arcade2DStage';
 import { StickmanArcadeCanvas } from './components/StickmanArcadeCanvas';
-import { FrostwellQuest3D } from './components/FrostwellQuest3D';
 import { MyYetiView } from './components/MyYetiView';
 import { LeaderboardWellView } from './components/LeaderboardWellView';
 import { DocsAndMoveView } from './components/DocsAndMoveView';
@@ -35,17 +32,21 @@ import {
   flushPendingLevelSaves,
   getSessionWallet,
   loadGuestProgress,
-  saveFrostwellProgress,
   saveSelectedYetiCloud,
   submitLevelComplete,
+  submitRun,
   unlockCharacterCloud,
 } from './lib/progressionClient';
-import { GAME_MODES, getGameModeSpec } from './data/gameCatalog';
-import { migrateGameModeId } from './data/levelConfigs';
+import { PLAYABLE_GAME_MODES, getGameModeSpec } from './data/gameCatalog';
+import { getTodayUtcDateString, isLevelUnlocked, migrateGameModeId } from './data/levelConfigs';
+import { currentStreak, readJourney, type RunReport, type RunStats } from './data/journey';
+import { toRosterCharacterId } from './data/characterRoster';
+import {
+  JourneyContext, challengeUrl, nextLevelFor, readChallenge, type JourneyApi, type QuickStart,
+} from './lib/journeyContext';
 import {
   anchorGameDataOnChain,
-  fetchSuiTestnetWalletInfo,
-  PLAYER_PROFILE_PACKAGE_ID,
+  loadWalletProfile,
   type SuiTestnetWalletInfo,
 } from './lib/blockchain';
 
@@ -53,6 +54,7 @@ const STORAGE_ADDR_KEY = 'yeti_flurry_owner_address';
 const STORAGE_COLOR_KEY = 'yeti_flurry_colorway';
 const STORAGE_CHAR_KEY = 'yeti_flurry_character';
 const STORAGE_CUSTOM_COLORS_KEY = 'yeti_flurry_custom_colors';
+const STORAGE_MODE_KEY = 'yeti_flurry_last_game';
 
 export default function App() {
   const dAppKit = useDAppKit();
@@ -61,8 +63,13 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>('home');
   const [isGamePlaying, setIsGamePlaying] = useState(false);
   const [autoLaunchMode, setAutoLaunchMode] = useState<'launcher' | 'choose_map' | 'tunnel' | null>(null);
-  const [selectedGameMode, setSelectedGameMode] = useState<GameModeId>('frostwell_quest');
-  const [selectedMapId, setSelectedMapId] = useState<MapId>('glacier_well');
+  const [selectedGameMode, setSelectedGameMode] = useState<GameModeId>(() => {
+    const last = localStorage.getItem(STORAGE_MODE_KEY);
+    return PLAYABLE_GAME_MODES.find((g) => g.id === last)?.id ?? 'car_racing';
+  });
+  const [quickStart, setQuickStart] = useState<QuickStart | null>(null);
+  const [runReport, setRunReport] = useState<RunReport | null>(null);
+  const [challenge] = useState(() => readChallenge(window.location.search));
   const [selectedCharacterId, setSelectedCharacterId] = useState<CharacterId>(() => {
     const saved = localStorage.getItem(STORAGE_CHAR_KEY) as CharacterId | null;
     return saved || 'lofi_yeti';
@@ -98,18 +105,9 @@ export default function App() {
   const bootstrappedWalletRef = useRef<string | null>(null);
   const progressDocRef = useRef(progressDoc);
   progressDocRef.current = progressDoc;
-  const bootstrapPayloadRef = useRef({
-    yeti,
-    selectedCharacterId,
-    selectedColorway,
-    customColors,
-  });
-  bootstrapPayloadRef.current = {
-    yeti,
-    selectedCharacterId,
-    selectedColorway,
-    customColors,
-  };
+  const userConnectingRef = useRef(false);
+  const [profileLoading, setProfileLoading] = useState(false);
+  if (walletConnection.status === 'connecting') userConnectingRef.current = true;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -160,11 +158,14 @@ export default function App() {
 
   const handleLevelComplete = useCallback(
     async (metrics: LevelCompletionMetrics): Promise<{ coinsEarned: number; unlockedNext: string | null }> => {
+      // A friend's challenge can open a level ahead of the player's own progress
+      if (!isLevelUnlocked(progressDocRef.current, metrics.game, metrics.level)) return { coinsEarned: 0, unlockedNext: null };
       setSaveStatus(walletSignedIn ? 'saving' : 'guest');
       const result = await submitLevelComplete(progressDocRef.current, {
         ...metrics,
         playerName: yeti?.name || 'Lofi Cub',
       });
+      progressDocRef.current = result.player;
       setProgressDoc(result.player);
       if (result.syncedToCloud) {
         setSaveStatus('saved');
@@ -181,22 +182,54 @@ export default function App() {
     [showToast, walletSignedIn, yeti?.name]
   );
 
-  const handleSaveFrostwell = useCallback(
-    async (
-      frostwellState: import('./types').FrostwellSaveState,
-      coinsDelta = 0
-    ): Promise<void> => {
-      setSaveStatus(walletSignedIn ? 'saving' : 'guest');
-      const result = await saveFrostwellProgress(
-        progressDocRef.current,
-        frostwellState,
-        coinsDelta
-      );
-      setProgressDoc(result.player);
-      setSaveStatus(result.syncedToCloud ? 'saved' : walletSignedIn ? 'idle' : 'guest');
-    },
-    [walletSignedIn]
+  const heroRef = useRef(selectedCharacterId);
+  heroRef.current = yeti?.characterId || selectedCharacterId;
+  const finishRun = useCallback((run: Omit<RunStats, 'hero'>) => {
+    void submitRun(progressDocRef.current, { ...run, hero: toRosterCharacterId(heroRef.current) }).then(({ player, report }) => {
+      progressDocRef.current = player;
+      setProgressDoc(player);
+      setRunReport(report);
+    });
+  }, []);
+  const clearReport = useCallback(() => setRunReport(null), []);
+  const quickStartHandled = useCallback(() => setQuickStart(null), []);
+
+  const startLevel = useCallback((mode: GameModeId, level: LevelId) => {
+    setSelectedGameMode(mode);
+    setQuickStart({ mode, level, id: Date.now() });
+    setActiveTab('arena');
+  }, []);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_MODE_KEY, selectedGameMode);
+  }, [selectedGameMode]);
+
+  // The link has been read; a refresh should not bring the challenge back
+  useEffect(() => {
+    if (window.location.search.includes('beat=')) window.history.replaceState(null, '', window.location.pathname);
+  }, []);
+
+  const shareChallenge = useCallback(async (mode: GameModeId, level: LevelId, score: number) => {
+    const name = yeti?.name || 'Lofi Cub';
+    const url = challengeUrl({ mode, level, score, name });
+    const text = `I scored ${score.toLocaleString()} in ${getGameModeSpec(mode).name}. Beat me!`;
+    try {
+      if (navigator.share && isMobileDevice) await navigator.share({ title: 'Yeti Flurry Rush', text, url });
+      else {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        showToast('Challenge link copied. Send it to a friend.');
+      }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'AbortError')) showToast('Could not copy the link. Try again.');
+    }
+  }, [isMobileDevice, showToast, yeti?.name]);
+
+  const journeyApi = useMemo<JourneyApi>(
+    () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, quickStartHandled, shareChallenge }),
+    [challenge, clearReport, finishRun, progressDoc, quickStart, quickStartHandled, runReport, shareChallenge]
   );
+  const streak = currentStreak(readJourney(progressDoc.journey), getTodayUtcDateString());
+  const upNext = { mode: selectedGameMode, level: nextLevelFor(progressDoc, selectedGameMode) };
 
   useEffect(() => {
     const onOnline = () => {
@@ -208,117 +241,75 @@ export default function App() {
     return () => window.removeEventListener('online', onOnline);
   }, [handleRetrySync]);
 
+  const applyHero = useCallback((hero: YetiObject) => {
+    const characterId = hero.characterId || 'lofi_yeti';
+    setYeti(hero);
+    setSelectedCharacterId(characterId);
+    setSelectedColorway(hero.colorway);
+    setCustomColors(hero.customColors);
+    localStorage.setItem(STORAGE_ADDR_KEY, hero.ownerAddress);
+    localStorage.setItem(STORAGE_CHAR_KEY, characterId);
+    localStorage.setItem(STORAGE_COLOR_KEY, hero.colorway);
+    if (hero.customColors) localStorage.setItem(STORAGE_CUSTOM_COLORS_KEY, JSON.stringify(hero.customColors));
+    else localStorage.removeItem(STORAGE_CUSTOM_COLORS_KEY);
+  }, []);
+
+  const signInRef = useRef(handleSignCloudSave);
+  signInRef.current = handleSignCloudSave;
+
+  // Connecting a wallet loads its on-chain profile, hero and saved progress
   useEffect(() => {
     const walletAddress = walletConnection.account?.address;
     if (!walletAddress) {
+      const previous = bootstrappedWalletRef.current;
       bootstrappedWalletRef.current = null;
       setWalletInfo(null);
       clearWalletSession();
       setWalletSignedIn(false);
       setSaveStatus('guest');
       setProgressDoc(loadGuestProgress() || createDefaultPlayerProgress('guest'));
+      if (previous) {
+        // The hero belongs to the wallet that just left
+        localStorage.removeItem(STORAGE_ADDR_KEY);
+        setYeti(null);
+      }
       return;
     }
-    if (bootstrappedWalletRef.current === walletAddress) return;
-    bootstrappedWalletRef.current = walletAddress;
     if (getSessionWallet() !== walletAddress.toLowerCase()) {
       clearWalletSession();
       setWalletSignedIn(false);
     }
+    const chosenByUser = userConnectingRef.current;
+    userConnectingRef.current = false;
 
     let cancelled = false;
-    const bootstrapWallet = async () => {
-      const info = await fetchSuiTestnetWalletInfo(walletAddress);
-      if (cancelled) return;
-      setWalletInfo(info);
-
-      if (!PLAYER_PROFILE_PACKAGE_ID || info.profileObjects.length > 0) {
-        return;
-      }
-
-      const {
-        yeti: currentYeti,
-        selectedCharacterId: currentCharId,
-        selectedColorway: currentColorway,
-        customColors: currentCustomColors,
-      } = bootstrapPayloadRef.current;
-
-      try {
-        const walrus = await anchorGameDataOnChain({
-          yeti: currentYeti || {
-            objectId: '0xpending',
-            ownerAddress: walletAddress,
-            name: `Hero ${walletAddress.slice(0, 6)}`,
-            authMethod: 'Sui Wallet',
-            characterId: currentCharId,
-            colorway: currentColorway,
-            customColors: currentCustomColors,
-            stage: 'Frost Cub',
-            level: 1,
-            xp: 0,
-            frostGems: 40,
-            wellDropsContributed: 0,
-            highScore: 0,
-            runsCompleted: 0,
-            version: 1,
-            mapsPlayed: ['glacier_well'],
-            totalHits: 0,
-            cratesSmashed: 0,
-            tasksCompleted: 0,
-            unlockedCosmetics: ['hat_goggles', 'scarf_lofi', 'outfit_hoodie', 'trail_powder'],
-            equipped: {
-              hat: 'hat_goggles',
-              scarf: 'scarf_lofi',
-              outfit: 'outfit_hoodie',
-              trail: 'trail_powder',
-            },
-            claimedQuests: [],
-            recentPtbs: [],
-          },
-          interactiveWalletSign: false,
-        });
+    setProfileLoading(true);
+    loadWalletProfile(walletAddress)
+      .then(({ info, yeti: hero, source }) => {
         if (cancelled) return;
-
-        const transaction = new Transaction();
-        transaction.moveCall({
-          target: `${PLAYER_PROFILE_PACKAGE_ID}::player_profile::create_profile`,
-          arguments: [
-            transaction.pure.string(currentYeti?.name || `Hero ${walletAddress.slice(0, 6)}`),
-            transaction.pure.string(currentCharId),
-            transaction.pure.string(currentColorway),
-            transaction.pure.string(JSON.stringify(currentCustomColors || {})),
-            transaction.pure.string(currentYeti?.equipped.hat || 'hat_goggles'),
-            transaction.pure.string(currentYeti?.equipped.scarf || 'scarf_lofi'),
-            transaction.pure.string(currentYeti?.equipped.outfit || 'outfit_hoodie'),
-            transaction.pure.string(currentYeti?.equipped.trail || 'trail_powder'),
-            transaction.pure.string(walrus.walrusBlobId),
-            transaction.pure.string(walrus.walrusUrl),
-            transaction.object('0x6'),
-          ],
-        });
-        const result = await dAppKit.signAndExecuteTransaction({ transaction });
-        if (cancelled) return;
-        if ('FailedTransaction' in result && result.FailedTransaction) {
-          throw new Error(
-            result.FailedTransaction.status?.error?.message || 'Profile transaction failed'
-          );
+        bootstrappedWalletRef.current = walletAddress;
+        setWalletInfo(info);
+        if (hero) {
+          applyHero(hero);
+          showToast(source === 'chain' ? `${hero.name} loaded from Sui` : `Welcome back, ${hero.name}`);
+        } else {
+          setYeti(null);
+          showToast(info.rpcOnline ? 'Wallet connected. Create your hero to start a profile.' : 'Wallet connected, but Sui is not responding.');
         }
-        const refreshed = await fetchSuiTestnetWalletInfo(walletAddress);
-        if (cancelled) return;
-        setWalletInfo(refreshed);
-        showToast('On-chain PlayerProfile created on Sui & Walrus');
-      } catch (error) {
-        if (!cancelled) {
-          showToast(error instanceof Error ? error.message : 'Could not initialize on-chain profile');
-        }
-      }
-    };
-
-    void bootstrapWallet();
+        // Only ask for a signature when the player just pressed Connect
+        if (chosenByUser) void signInRef.current();
+      })
+      .catch((error) => {
+        if (!cancelled) showToast(error instanceof Error ? error.message : 'Could not load this profile. Try again.');
+      })
+      .finally(() => {
+        if (!cancelled) setProfileLoading(false);
+      });
     return () => {
       cancelled = true;
+      setProfileLoading(false);
     };
-  }, [dAppKit, showToast, walletConnection.account?.address]);
+  }, [applyHero, showToast, walletConnection.account?.address]);
 
   const loadGlobalState = useCallback(async () => {
     try {
@@ -336,11 +327,12 @@ export default function App() {
   useEffect(() => {
     loadGlobalState();
     const savedAddress = localStorage.getItem(STORAGE_ADDR_KEY);
+    // A connected wallet loads its own profile below
     if (savedAddress) {
       fetch(`/api/yeti/${encodeURIComponent(savedAddress)}`)
         .then((r) => (r.ok ? r.json() : null))
         .then((data) => {
-          if (data?.yeti) {
+          if (data?.yeti && !bootstrappedWalletRef.current) {
             setYeti(data.yeti);
             if (data.yeti.colorway) setSelectedColorway(data.yeti.colorway);
             if (data.yeti.characterId) setSelectedCharacterId(data.yeti.characterId);
@@ -361,14 +353,17 @@ export default function App() {
   }, [wellImpact.blessingUntil, loadGlobalState]);
 
   const launchArena = useCallback(
-    (mode: 'launcher' | 'choose_map' | 'tunnel', mapId?: MapId, gameMode?: GameModeId) => {
-      if (mapId) setSelectedMapId(mapId);
+    (mode: 'launcher' | 'choose_map' | 'tunnel', gameMode?: GameModeId) => {
       if (gameMode) setSelectedGameMode(gameMode);
       setAutoLaunchMode(mode);
       setActiveTab('arena');
     },
     []
   );
+
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [activeTab]);
 
   useEffect(() => {
     if (activeTab !== 'arena') {
@@ -390,7 +385,7 @@ export default function App() {
             dAppKit.signPersonalMessage(args) as Promise<{ signature?: string; bytes?: string }>,
         },
         existingProfileObjectId:
-          walletInfo?.profileObjects[0]?.objectId || targetYeti.blockchain?.profileObjectId,
+          walletInfo?.profileObjects[0]?.objectId,
         interactiveWalletSign,
       });
 
@@ -406,6 +401,10 @@ export default function App() {
       if (syncRes.ok) {
         const syncData = await syncRes.json();
         if (syncData.yeti) setYeti(syncData.yeti);
+      }
+      if (result.txDigest && walletConnection.account?.address) {
+        const { info } = await loadWalletProfile(walletConnection.account.address);
+        setWalletInfo(info);
       }
       return result;
     },
@@ -522,19 +521,19 @@ export default function App() {
     if (!res.ok) {
       throw new Error(data.error || 'Mint failed');
     }
-    localStorage.setItem(STORAGE_ADDR_KEY, data.yeti.ownerAddress);
-    localStorage.setItem(STORAGE_CHAR_KEY, data.yeti.characterId || characterId);
-    localStorage.setItem(STORAGE_COLOR_KEY, data.yeti.colorway || colorway);
-    if (data.yeti.customColors) {
-      localStorage.setItem(STORAGE_CUSTOM_COLORS_KEY, JSON.stringify(data.yeti.customColors));
-    }
-    setYeti(data.yeti);
-    setSelectedCharacterId(data.yeti.characterId || characterId);
-    setSelectedColorway(data.yeti.colorway);
-    setCustomColors(data.yeti.customColors);
-    showToast(`Minted ${data.yeti.name} on Sui & archived to Walrus`);
+    applyHero(data.yeti);
     loadGlobalState();
-    void persistBlockchainSnapshot(data.yeti, false).catch(() => {});
+    if (!walletInfo?.configured) {
+      showToast(`${data.yeti.name} is ready to play`);
+      void persistBlockchainSnapshot(data.yeti, false).catch(() => {});
+      return;
+    }
+    try {
+      const result = await persistBlockchainSnapshot(data.yeti, true);
+      showToast(result.txDigest ? `${data.yeti.name} is now on Sui` : `${data.yeti.name} is ready to play`);
+    } catch (error) {
+      showToast(error instanceof Error ? `Saved here, not on Sui: ${error.message}` : 'Saved here, not on Sui yet.');
+    }
   };
 
   const handleEvolve = async () => {
@@ -604,9 +603,6 @@ export default function App() {
     if (!yeti) return;
     try {
       const result = await persistBlockchainSnapshot(yeti, true);
-      if (walletConnection.account?.address) {
-        void fetchSuiTestnetWalletInfo(walletConnection.account.address).then(setWalletInfo);
-      }
       showToast(
         result.txDigest
           ? 'Profile synced on Sui Testnet & Walrus!'
@@ -664,6 +660,7 @@ export default function App() {
   };
 
   return (
+    <JourneyContext.Provider value={journeyApi}>
     <div
       className={`min-h-screen bg-[#081322] text-slate-100 flex flex-col overflow-x-hidden ${
         hideMobileChrome ? 'overflow-hidden h-[100dvh]' : ''
@@ -674,11 +671,11 @@ export default function App() {
         <header
           className={`z-30 transition-colors duration-200 ${
             activeTab === 'home'
-              ? 'fixed top-0 inset-x-0 bg-[#061120]/85 md:bg-transparent md:bg-gradient-to-b md:from-[#061120]/75 md:via-[#061120]/30 md:to-transparent backdrop-blur-md md:backdrop-blur-[3px] border-b border-white/10'
+              ? 'fixed top-0 inset-x-0 bg-[#061120]/88 backdrop-blur-md border-b border-white/10'
               : 'sticky top-0 border-b border-slate-800/90 bg-[#0A1728]/92 backdrop-blur-md'
           }`}
         >
-          <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-2 md:gap-8 px-3 sm:px-6 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:py-3.5">
+          <div className="mx-auto flex max-w-[1200px] items-center justify-between gap-2 lg:gap-8 px-3 sm:px-6 pt-[max(0.5rem,env(safe-area-inset-top))] pb-2 md:py-3.5">
             {/* Zone 1: Pixel Forge 3D Brand Wordmark */}
             <button
               type="button"
@@ -689,10 +686,10 @@ export default function App() {
             </button>
 
             {/* Zone 2: Desktop-only single-line Navigation Links (mobile uses bottom tab bar) */}
-            <nav className="hidden md:flex items-center gap-6 md:gap-7 text-sm font-semibold tracking-wide">
+            <nav className="hidden md:flex items-center gap-4 lg:gap-7 text-sm font-semibold tracking-wide">
               {(
                 [
-                  { key: 'arena', label: 'Play Arena' },
+                  { key: 'arena', label: 'Play' },
                   { key: 'yeti', label: 'Characters & Chain' },
                   { key: 'leaderboard', label: 'Leaderboard' },
                   { key: 'docs', label: 'Game & Move' },
@@ -717,6 +714,12 @@ export default function App() {
 
             {/* Zone 3: Wallet (always visible; compact on mobile) + Desktop-only primary action */}
             <div className="flex items-center gap-2 shrink-0 max-w-[52%] md:max-w-none">
+              {streak > 0 && (
+                <span className="hidden items-center gap-1 text-sm font-bold tabular-nums text-orange-300 lg:inline-flex" title={`${streak} day streak`}>
+                  <Flame className="h-4 w-4 fill-current" />
+                  {streak}
+                </span>
+              )}
               <div className="scale-[0.88] origin-right md:scale-100">
                 <ConnectButton />
               </div>
@@ -725,7 +728,7 @@ export default function App() {
                 onClick={() =>
                   activeTab === 'home' ? launchArena('launcher') : setActiveTab('yeti')
                 }
-                className="hidden md:inline-flex rounded-lg bg-sky-500 px-4 py-2 text-xs font-bold tracking-wide text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.28)] hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="hidden lg:inline-flex rounded-lg bg-sky-500 px-4 py-2 text-xs font-bold tracking-wide text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.28)] hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {activeTab === 'home'
                   ? 'Launch Game'
@@ -738,15 +741,19 @@ export default function App() {
         </header>
       )}
 
-      {/* Full-Bleed 3D Landing Page OR Contained App Views */}
+      {/* Full-Bleed Landing Page OR Contained App Views */}
       {activeTab === 'home' ? (
         <main className="flex-1">
-          <LandingHero3D
+          <LandingHero
             yeti={yeti}
-            onLaunchGame={() => launchArena('launcher')}
-            onLaunchMode={(gm) => launchArena('choose_map', undefined, gm)}
-            onLaunchTunnel={(mapId) => launchArena('tunnel', mapId, 'shooting')}
-            onOpenMyYeti={() => setActiveTab('yeti')}
+            selectedCharacterId={yeti?.characterId || selectedCharacterId}
+            selectedColorway={selectedColorway}
+            wellImpact={wellImpact}
+            onPlayNow={() => startLevel(upNext.mode, upNext.level)}
+            onAcceptChallenge={() => challenge && startLevel(challenge.mode, challenge.level)}
+            upNext={upNext}
+            onLaunchMode={(gm) => launchArena('choose_map', gm)}
+            onOpenHeroes={() => setActiveTab('yeti')}
           />
         </main>
       ) : (
@@ -760,7 +767,7 @@ export default function App() {
           {activeTab === 'arena' && (
             <div className={hideMobileChrome ? 'flex-1 min-h-0 flex flex-col' : 'space-y-2.5 sm:space-y-3'}>
               {/* Game Picker: Snap-scroll strip on mobile, full ribbon on desktop; hidden during mobile gameplay */}
-              {!hideMobileChrome && (
+              {!hideMobileChrome && !isGamePlaying && (
                 <div className="flex items-center gap-1.5 rounded-xl arcade-hud px-2 py-1.5 overflow-x-auto no-scrollbar snap-x snap-mandatory">
                   <button
                     type="button"
@@ -772,9 +779,8 @@ export default function App() {
                     <span className="hidden md:inline">Home</span>
                   </button>
 
-                  {GAME_MODES.map((gm) => {
+                  {PLAYABLE_GAME_MODES.map((gm) => {
                     const isActive = selectedGameMode === gm.id;
-                    const is2D = gm.dimension === '2D';
                     return (
                       <button
                         key={gm.id}
@@ -785,98 +791,47 @@ export default function App() {
                         }}
                         className={`min-h-[44px] rounded-lg px-3.5 py-2 text-xs font-bold tracking-wide transition-all whitespace-nowrap shrink-0 snap-start cursor-pointer ${
                           isActive
-                            ? is2D
-                              ? 'bg-amber-400 text-slate-950 shadow-[0_0_12px_rgba(251,191,36,0.35)]'
-                              : 'bg-sky-400 text-slate-950 shadow-[0_0_12px_rgba(56,189,248,0.35)]'
-                            : is2D
-                            ? 'border border-amber-500/25 bg-[#081527] text-amber-200/85 hover:border-amber-400 hover:text-amber-100'
-                            : 'border border-sky-500/25 bg-[#081527] text-sky-100/85 hover:border-sky-400 hover:text-white'
+                            ? 'bg-sky-400 text-slate-950'
+                            : 'text-sky-100 hover:bg-sky-400/15 hover:text-white'
                         }`}
                       >
-                        {gm.shortLabel}
+                        {gm.name}
                       </button>
                     );
                   })}
                 </div>
               )}
 
-              {getGameModeSpec(selectedGameMode).dimension === '2D' ? (
+              {selectedGameMode === 'car_racing' || selectedGameMode === 'frostwell_quest' ? (
+                <Arcade2DStage
+                  key={selectedGameMode}
+                  mode={selectedGameMode}
+                  yeti={yeti}
+                  playerName={yeti?.name || 'Lofi Cub'}
+                  selectedCharacterId={yeti?.characterId || selectedCharacterId}
+                  selectedColorway={selectedColorway}
+                  customColors={yeti?.customColors || customColors}
+                  autoLaunchMode={autoLaunchMode}
+                  onAutoLaunchHandled={() => setAutoLaunchMode(null)}
+                  onRecordRun={handleRecordRun}
+                  onShareRun={handleShareRun}
+                  onReturnHome={() => setActiveTab('home')}
+                  onPlayingStateChange={setIsGamePlaying}
+                  progressDoc={progressDoc}
+                  saveStatus={saveStatus}
+                  onRetrySync={() => void handleRetrySync()}
+                  onLevelComplete={handleLevelComplete}
+                />
+              ) : (
                 <StickmanArcadeCanvas
                   yeti={yeti}
                   playerName={yeti?.name || 'Lofi Cub'}
                   selectedGameMode={selectedGameMode}
                   onChangeGameMode={setSelectedGameMode}
-                  selectedMapId={selectedMapId}
-                  onChangeMapId={setSelectedMapId}
                   selectedCharacterId={yeti?.characterId || selectedCharacterId}
                   selectedColorway={selectedColorway}
                   customColors={yeti?.customColors || customColors}
                   onChangeColorway={handleChangeColorway}
-                  autoLaunchMode={autoLaunchMode}
-                  onAutoLaunchHandled={() => setAutoLaunchMode(null)}
-                  onMintPrompt={() => setActiveTab('yeti')}
-                  onRecordRun={handleRecordRun}
-                  onShareRun={handleShareRun}
-                  onReturnHome={() => setActiveTab('home')}
-                  onPlayingStateChange={setIsGamePlaying}
-                  progressDoc={progressDoc}
-                  saveStatus={saveStatus}
-                  onRetrySync={() => void handleRetrySync()}
-                  onLevelComplete={handleLevelComplete}
-                />
-              ) : selectedGameMode === 'car_racing' ? (
-                <SnowDrifterRacing3D
-                  yeti={yeti}
-                  playerName={yeti?.name || 'Lofi Cub'}
-                  selectedGameMode={selectedGameMode}
-                  onChangeGameMode={setSelectedGameMode}
-                  selectedMapId={selectedMapId}
-                  onChangeMapId={setSelectedMapId}
-                  selectedCharacterId={yeti?.characterId || selectedCharacterId}
-                  selectedColorway={selectedColorway}
-                  customColors={yeti?.customColors || customColors}
-                  onChangeColorway={handleChangeColorway}
-                  autoLaunchMode={autoLaunchMode}
-                  onAutoLaunchHandled={() => setAutoLaunchMode(null)}
-                  onMintPrompt={() => setActiveTab('yeti')}
-                  onRecordRun={handleRecordRun}
-                  onShareRun={handleShareRun}
-                  onReturnHome={() => setActiveTab('home')}
-                  onPlayingStateChange={setIsGamePlaying}
-                  progressDoc={progressDoc}
-                  saveStatus={saveStatus}
-                  onRetrySync={() => void handleRetrySync()}
-                  onLevelComplete={handleLevelComplete}
-                />
-              ) : selectedGameMode === 'frostwell_quest' ? (
-                <FrostwellQuest3D
-                  yeti={yeti}
-                  playerName={yeti?.name || 'Lofi Cub'}
-                  selectedCharacterId={yeti?.characterId || selectedCharacterId}
-                  selectedColorway={selectedColorway}
-                  customColors={yeti?.customColors || customColors}
-                  progressDoc={progressDoc}
-                  saveStatus={saveStatus}
-                  onSaveFrostwell={handleSaveFrostwell}
-                  onRetrySync={() => void handleRetrySync()}
-                  onReturnHome={() => setActiveTab('home')}
-                  onOpenCharacters={() => setActiveTab('yeti')}
-                  onPlayingStateChange={setIsGamePlaying}
-                />
-              ) : (
-                <YetiArenaCanvas
-                  yeti={yeti}
-                  playerName={yeti?.name || 'Lofi Cub'}
-                  selectedGameMode={selectedGameMode}
-                  onChangeGameMode={setSelectedGameMode}
-                  selectedMapId={selectedMapId}
-                  onChangeMapId={setSelectedMapId}
-                  selectedCharacterId={yeti?.characterId || selectedCharacterId}
-                  selectedColorway={selectedColorway}
-                  customColors={yeti?.customColors || customColors}
-                  onChangeColorway={handleChangeColorway}
-                  wellImpact={wellImpact}
-                  onWellImpactUpdate={setWellImpact}
                   autoLaunchMode={autoLaunchMode}
                   onAutoLaunchHandled={() => setAutoLaunchMode(null)}
                   onMintPrompt={() => setActiveTab('yeti')}
@@ -918,7 +873,7 @@ export default function App() {
               progressDoc={progressDoc}
               saveStatus={saveStatus}
               walletSignedIn={walletSignedIn}
-              authBusy={authBusy}
+              authBusy={authBusy || profileLoading}
               onSignCloudSave={() => void handleSignCloudSave()}
               onRetrySync={() => void handleRetrySync()}
               onUnlockCharacter={async (charId, method) => {
@@ -994,5 +949,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </JourneyContext.Provider>
   );
 }
