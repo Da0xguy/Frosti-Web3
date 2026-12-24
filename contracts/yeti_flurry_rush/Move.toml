@@ -2,6 +2,12 @@
 name = "frosti"
 edition = "2024.beta"
 version = "0.1.0"
+implicit-dependencies = false
+
+# Pinned to the framework that ships with Sui 1.84.0, so building needs no fresh download
+[dependencies]
+std = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/move-stdlib", rev = "9dc25070cf2ed18bcda1ebb095f39708638195a8", override = true }
+sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "9dc25070cf2ed18bcda1ebb095f39708638195a8", override = true }
 
 # Devnet is wiped regularly and gets a new chain ID. Refresh this with: sui client chain-identifier
 [environments]
