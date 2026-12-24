@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Coins, Flame, Gift, Play, Wallet } from 'lucide-react';
+import { Check, Coins, Flame, Gift, Play } from 'lucide-react';
 import type { GameModeId, LevelId } from '../types';
 import { MISSION_CHEST, currentStreak, getDailyMissions, missionProgress, readJourney, streakReward } from '../data/journey';
 import { getGameModeSpec } from '../data/gameCatalog';
@@ -7,7 +7,7 @@ import { getLevelConfig, getTodayUtcDateString, toProgressionGameKey } from '../
 import { useJourney } from '../lib/journeyContext';
 
 /** Today at a glance: what to play next, the streak and three missions. */
-export const DailyBoard: React.FC<{ mode: GameModeId; level: LevelId; walletNeeded: boolean; onPlay: () => void }> = ({ mode, level, walletNeeded, onPlay }) => {
+export const DailyBoard: React.FC<{ mode: GameModeId; level: LevelId; onPlay: () => void }> = ({ mode, level, onPlay }) => {
   const { doc } = useJourney();
   const today = getTodayUtcDateString();
   const journey = readJourney(doc.journey);
@@ -50,8 +50,8 @@ export const DailyBoard: React.FC<{ mode: GameModeId; level: LevelId; walletNeed
             })}
           </ol>
           <button type="button" onClick={onPlay} className="arcade-btn-primary mt-6 inline-flex min-h-[52px] max-w-full items-center gap-2.5 rounded-xl px-6 text-left text-base font-bold cursor-pointer">
-            {walletNeeded ? <Wallet className="h-5 w-5 shrink-0" /> : <Play className="h-4 w-4 shrink-0 fill-current" />}
-            <span className="truncate">{walletNeeded ? 'Connect wallet to play' : `${getGameModeSpec(mode).shortLabel}: ${config.title}`}</span>
+            <Play className="h-4 w-4 shrink-0 fill-current" />
+            <span className="truncate">{`${getGameModeSpec(mode).shortLabel}: ${config.title}`}</span>
           </button>
         </div>
 

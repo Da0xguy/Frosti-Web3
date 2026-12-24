@@ -118,7 +118,7 @@ export default function App() {
   progressDocRef.current = progressDoc;
   const userConnectingRef = useRef(false);
   const [profileLoading, setProfileLoading] = useState(false);
-  /** Wallet whose profile has finished loading; games stay locked until it matches. */
+  /** Wallet whose profile has finished loading; connected-wallet play waits for this. */
   const [readyWallet, setReadyWallet] = useState<string | null>(null);
   /** What the player tried to start before connecting; no level means the next one. */
   const [pendingPlay, setPendingPlay] = useState<{ mode: GameModeId; level: LevelId | null } | null>(null);
@@ -130,7 +130,7 @@ export default function App() {
   }, []);
   const connectModalRef = useRef<ComponentRef<typeof ConnectModal>>(null);
   const walletAccount = walletConnection.account?.address;
-  const canPlay = Boolean(walletAccount) && readyWallet === walletAccount;
+  const canPlay = !walletAccount || readyWallet === walletAccount;
   if (walletConnection.status === 'connecting') userConnectingRef.current = true;
 
   const showToast = useCallback((msg: string) => {
@@ -835,7 +835,6 @@ export default function App() {
             selectedCharacterId={yeti?.characterId || selectedCharacterId}
             selectedColorway={selectedColorway}
             wellImpact={wellImpact}
-            walletNeeded={!walletAccount && walletConnection.status !== 'reconnecting'}
             onPlayNow={() => playLevel(upNext.mode, null)}
             onAcceptChallenge={() => challenge && playLevel(challenge.mode, challenge.level)}
             upNext={upNext}
