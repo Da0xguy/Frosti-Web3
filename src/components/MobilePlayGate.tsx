@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ChevronLeft,
+  ChevronRight,
   Maximize2,
   Minimize2,
   RotateCw,
@@ -8,6 +10,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
+import type { MoveControl } from './TouchControls';
 
 const PREFS_STORAGE_KEY = 'yeti_mobile_play_prefs_v1';
 const PREFS_SYNC_EVENT = 'yeti-mobile-prefs-updated';
@@ -16,6 +19,7 @@ export type TouchControlsMode = 'auto' | 'on' | 'off';
 
 export interface MobilePlayPrefs {
   touchControls: TouchControlsMode;
+  moveControl: MoveControl;
   requireLandscape: boolean;
   swapHands: boolean;
   autoFire: boolean;
@@ -23,6 +27,7 @@ export interface MobilePlayPrefs {
 
 const DEFAULT_PREFS: MobilePlayPrefs = {
   touchControls: 'auto',
+  moveControl: 'stick',
   requireLandscape: true,
   swapHands: false,
   autoFire: false,
@@ -39,6 +44,7 @@ function readStoredPrefs(): MobilePlayPrefs {
         parsed.touchControls === 'on' || parsed.touchControls === 'off'
           ? parsed.touchControls
           : 'auto',
+      moveControl: parsed.moveControl === 'arrows' ? 'arrows' : 'stick',
       requireLandscape:
         typeof parsed.requireLandscape === 'boolean' ? parsed.requireLandscape : true,
       swapHands: typeof parsed.swapHands === 'boolean' ? parsed.swapHands : false,
@@ -202,6 +208,38 @@ const SwitchRow: React.FC<SwitchRowProps> = ({
   </button>
 );
 
+/** Joystick or arrow buttons, each shown as it looks in the game. */
+const MoveControlPicker: React.FC<{ value: MoveControl; onChange: (value: MoveControl) => void }> = ({ value, onChange }) => (
+  <fieldset className="rounded-xl border border-slate-700/80 bg-slate-900/90 p-3.5">
+    <legend className="sr-only">Movement control</legend>
+    <span aria-hidden="true" className="block text-xs font-bold text-white">Movement</span>
+    <span className="block text-[11px] text-slate-400">What your thumb uses to move on a touch screen</span>
+    <div className="mt-2.5 grid grid-cols-2 gap-2">
+      {([['stick', 'Joystick'], ['arrows', 'Arrows']] as const).map(([id, label]) => (
+        <label
+          key={id}
+          className={`flex min-h-[92px] cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 text-sm font-bold transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-sky-300 ${
+            value === id ? 'border-sky-300 bg-sky-500/20 text-white' : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-sky-400/60'
+          }`}
+        >
+          <input type="radio" name="move-control" className="sr-only" checked={value === id} onChange={() => onChange(id)} />
+          {id === 'stick' ? (
+            <span aria-hidden="true" className="grid h-10 w-10 place-items-center rounded-full border-2 border-sky-300/60">
+              <span className="h-5 w-5 translate-x-1 rounded-full bg-sky-300" />
+            </span>
+          ) : (
+            <span aria-hidden="true" className="flex h-10 items-center gap-1">
+              <span className="grid h-9 w-9 place-items-center rounded-lg border-2 border-sky-300/60"><ChevronLeft className="h-5 w-5" /></span>
+              <span className="grid h-9 w-9 place-items-center rounded-lg bg-sky-300 text-slate-950"><ChevronRight className="h-5 w-5" /></span>
+            </span>
+          )}
+          {label}
+        </label>
+      ))}
+    </div>
+  </fieldset>
+);
+
 interface MobileRotatePromptProps {
   gameName: string;
   prefs: MobilePlayPrefs;
@@ -296,6 +334,7 @@ export const MobileRotateOverlay: React.FC<MobileRotatePromptProps> = ({
                 onUpdatePrefs({ touchControls: showTouchControls ? 'off' : 'on' })
               }
             />
+            <MoveControlPicker value={prefs.moveControl} onChange={(moveControl) => onUpdatePrefs({ moveControl })} />
             <SwitchRow
               label="Swap Sides"
               description="Move thumb pad to right and actions to left"
@@ -369,7 +408,7 @@ export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
         <div className="flex items-center justify-between gap-3 border-b border-slate-800 pb-2.5">
           <div className="flex items-center gap-2">
             <SlidersHorizontal className="h-4 w-4 text-sky-400" />
-            <h3 className="font-display text-lg text-white">Mobile &amp; Control Toggles</h3>
+            <h3 className="font-display text-lg text-white">Controls</h3>
           </div>
           <button
             type="button"
@@ -381,15 +420,16 @@ export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
           </button>
         </div>
 
-        <div className="space-y-2 max-h-[68vh] overflow-y-auto pr-0.5">
+        <div className="space-y-2 max-h-[min(68vh,calc(100dvh-12.5rem))] overflow-y-auto pr-0.5">
           <SwitchRow
             label="Touch Pad"
-            description="Show on-screen joystick and circular action buttons"
+            description="Show on-screen movement and action buttons"
             checked={showTouchControls}
             onToggle={() =>
               onUpdatePrefs({ touchControls: showTouchControls ? 'off' : 'on' })
             }
           />
+          <MoveControlPicker value={prefs.moveControl} onChange={(moveControl) => onUpdatePrefs({ moveControl })} />
           <SwitchRow
             label="Sideways Rotate Prompt"
             description="Remind to rotate phone sideways when launched vertically"

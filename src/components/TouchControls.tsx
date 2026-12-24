@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp } from 'lucide-react';
 
 export interface StickDirs {
@@ -7,6 +7,8 @@ export interface StickDirs {
   up: boolean;
   down: boolean;
 }
+
+export type MoveControl = 'stick' | 'arrows';
 
 export type TouchTone = 'sky' | 'emerald' | 'amber' | 'cyan' | 'rose' | 'violet';
 
@@ -26,6 +28,8 @@ export interface TouchButton {
 interface TouchControlsProps {
   buttons: TouchButton[];
   onStick: (dirs: StickDirs) => void;
+  /** What the moving thumb gets. */
+  moveControl: MoveControl;
   /** Large contextual button above the arc, such as Talk or Scan. */
   prompt?: { label: string; onPress: () => void } | null;
   swapHands: boolean;
@@ -135,6 +139,91 @@ const Stick: React.FC<{ axes: 'horizontal' | 'both'; onStick: (d: StickDirs) => 
   );
 };
 
+const KEYS = {
+  left: { Icon: ChevronLeft, cross: 'left-0 top-[52px] h-[52px] w-[52px]', row: 'left-0 top-0 h-[78px] w-[76px]' },
+  right: { Icon: ChevronRight, cross: 'right-0 top-[52px] h-[52px] w-[52px]', row: 'right-0 top-0 h-[78px] w-[76px]' },
+  up: { Icon: ChevronUp, cross: 'left-[52px] top-0 h-[52px] w-[52px]', row: '' },
+  down: { Icon: ChevronDown, cross: 'left-[52px] bottom-0 h-[52px] w-[52px]', row: 'bottom-0 left-0 h-[46px] w-full' },
+} as const;
+
+/** One touch surface, so a thumb can slide from key to key without lifting. */
+const Arrows: React.FC<{ axes: 'horizontal' | 'both'; onStick: (d: StickDirs) => void }> = ({ axes, onStick }) => {
+  const [dirs, setDirs] = useState<StickDirs>(NO_DIRS);
+  const owner = useRef<number | null>(null);
+  const last = useRef<StickDirs>(NO_DIRS);
+  const report = useRef(onStick);
+  report.current = onStick;
+  const cross = axes === 'both';
+
+  const settle = (next: StickDirs) => {
+    const p = last.current;
+    if (p.left === next.left && p.right === next.right && p.up === next.up && p.down === next.down) return;
+    if (next.left || next.right || next.up || next.down) buzz(8);
+    last.current = next;
+    setDirs(next);
+    report.current(next);
+  };
+
+  // Arrows that disappear mid-press must not leave the hero running
+  useEffect(() => () => report.current(NO_DIRS), []);
+
+  const move = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (owner.current !== e.pointerId) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - 0.5;
+    const y = (e.clientY - r.top) / r.height - 0.5;
+    if (cross) {
+      // The corners between two arrows press both
+      settle({ left: x < -1 / 6, right: x > 1 / 6, up: y < -1 / 6, down: y > 1 / 6 });
+    } else {
+      const down = y > 0.13;
+      settle({ left: !down && x < 0, right: !down && x >= 0, up: false, down });
+    }
+  };
+  const end = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (owner.current !== e.pointerId) return;
+    owner.current = null;
+    settle(NO_DIRS);
+  };
+
+  return (
+    <div
+      role="application"
+      aria-label="Movement arrows"
+      onPointerDown={(e) => {
+        e.preventDefault();
+        if (owner.current !== null) return;
+        owner.current = e.pointerId;
+        capture(e);
+        move(e);
+      }}
+      onPointerMove={move}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onLostPointerCapture={end}
+      className={`pointer-events-auto relative shrink-0 touch-none ${cross ? 'h-[156px] w-[156px]' : 'h-[132px] w-[160px]'}`}
+    >
+      {(['left', 'right', 'up', 'down'] as const).filter((k) => cross || k !== 'up').map((k) => {
+        const { Icon, cross: crossAt, row } = KEYS[k];
+        return (
+          <span
+            key={k}
+            data-key={k}
+            data-on={dirs[k]}
+            className={`pointer-events-none absolute grid place-items-center rounded-2xl border-2 transition-transform duration-75 ${cross ? crossAt : row} ${
+              dirs[k]
+                ? 'scale-95 border-white bg-sky-400 text-slate-950'
+                : 'border-sky-300/60 bg-[#061224]/65 text-sky-100 shadow-[0_3px_10px_rgba(2,8,23,0.5)]'
+            }`}
+          >
+            <Icon className={cross || k === 'down' ? 'h-7 w-7' : 'h-10 w-10'} strokeWidth={2.75} />
+          </span>
+        );
+      })}
+    </div>
+  );
+};
+
 const ArcButton: React.FC<{ button: TouchButton; swap: boolean }> = ({ button, swap }) => {
   const [side, bottom, size] = SLOTS[button.slot];
   const tone = TONES[button.tone];
@@ -191,8 +280,8 @@ const ArcButton: React.FC<{ button: TouchButton; swap: boolean }> = ({ button, s
   );
 };
 
-/** Thumb stick on one side, an arc of action buttons on the other. */
-export const TouchControls: React.FC<TouchControlsProps> = ({ buttons, onStick, prompt, swapHands, docked = false, axes }) => {
+/** Thumb stick or arrows on one side, an arc of action buttons on the other. */
+export const TouchControls: React.FC<TouchControlsProps> = ({ buttons, onStick, moveControl, prompt, swapHands, docked = false, axes }) => {
   const top = Math.max(...buttons.map((b) => SLOTS[b.slot][1] + SLOTS[b.slot][2]));
   return (
     <div
@@ -204,7 +293,7 @@ export const TouchControls: React.FC<TouchControlsProps> = ({ buttons, onStick, 
       }
     >
       <div className={`flex items-end justify-between ${swapHands ? 'flex-row-reverse' : ''}`}>
-        <Stick axes={axes} onStick={onStick} />
+        {moveControl === 'arrows' ? <Arrows axes={axes} onStick={onStick} /> : <Stick axes={axes} onStick={onStick} />}
         <div className="relative w-[202px] shrink-0" style={{ height: top }}>
           {buttons.map((b) => <ArcButton key={b.id} button={b} swap={swapHands} />)}
           {prompt && (

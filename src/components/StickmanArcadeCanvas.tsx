@@ -5648,6 +5648,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       <TouchControls
         buttons={buttons}
         prompt={prompt}
+        moveControl={mobilePrefs.moveControl}
         swapHands={mobilePrefs.swapHands}
         docked={!overlayMode}
         axes={isBrawl ? 'both' : 'horizontal'}
@@ -6559,7 +6560,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   className="col-span-2 inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-sky-200 hover:border-sky-400 cursor-pointer"
                 >
                   <SlidersHorizontal className="h-3.5 w-3.5 text-sky-400" />
-                  Mobile &amp; Control Toggles
+                  Controls
                 </button>
               </div>
             </div>

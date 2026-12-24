@@ -1,6 +1,8 @@
+import type { MoveControl } from './TouchControls';
 import React from 'react';
 import {
   ArrowLeft,
+  SlidersHorizontal,
   Clock,
   Coins,
   Compass,
@@ -79,6 +81,8 @@ interface ArcadeBriefingOverlayProps {
   stageName: string;
   level: LevelConfig;
   isTouchUI: boolean;
+  moveControl: MoveControl;
+  onControls: () => void;
   onStart: () => void;
   onBack: () => void;
 }
@@ -88,6 +92,8 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
   stageName,
   level,
   isTouchUI,
+  moveControl,
+  onControls,
   onStart,
   onBack,
 }) => {
@@ -212,14 +218,14 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
         <p className="text-[11px] font-medium text-slate-400">
           {isTouchUI
             ? mode === 'car_racing'
-              ? 'Push the stick left or right to steer and pull it down to brake. Tap Hop in the air to flip.'
+              ? `${moveControl === 'arrows' ? 'Press left or right to steer and down to brake.' : 'Push the stick left or right to steer and pull it down to brake.'} Tap Hop in the air to flip.`
               : mode === 'frostwell_quest'
-              ? 'Move with the stick. Tap Blade three times for a combo, and use the glowing buttons when charged.'
+              ? `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. Tap Blade three times for a combo, and use the glowing buttons when charged.`
               : mode === 'stickman_run'
-              ? 'Tap right side to Jump, hold left side to Slide, use action buttons to fire.'
+              ? 'Tap Jump to clear gaps, hold Slide to duck, and tap Fire to shoot.'
               : mode === 'stickman_brawl'
-              ? 'Use pad to move & climb ladders. Tap Scan near clues and Radar to locate the next objective.'
-              : 'Use pad to move & jump. Use Fire, Kick, Dive, and Special buttons to clear the stage.'
+              ? `Use the ${moveControl === 'arrows' ? 'arrows' : 'stick'} to move and climb ladders. Tap Scan near clues and Radar to locate the next objective.`
+              : `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'} and tap Jump. Use Fire, Kick, Dive and Hero to clear the stage.`
             : mode === 'car_racing'
             ? 'A/D Steer · W/S Gas and brake · K Hop, again to flip · Space Nitro · J Cannon · U Blade · L Blade storm'
             : mode === 'frostwell_quest'
@@ -239,6 +245,14 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
           >
             <ArrowLeft className="h-4 w-4" />
             Level Select
+          </button>
+          <button
+            type="button"
+            onClick={onControls}
+            className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 text-xs sm:text-sm font-bold text-slate-200 hover:border-sky-400 hover:text-white whitespace-nowrap cursor-pointer sm:mr-auto"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            Controls
           </button>
 
           <button

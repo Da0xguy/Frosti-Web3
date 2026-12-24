@@ -397,6 +397,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
       buttons={buttons}
       onStick={(d) => { stick.current = d; }}
       prompt={hud?.prompt ? { label: hud.prompt, onPress: press('interact') } : null}
+      moveControl={prefs.moveControl}
       swapHands={prefs.swapHands}
       docked={docked}
       axes={mode === 'car_racing' ? 'both' : 'horizontal'}
@@ -548,6 +549,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
             stageName={level.theme?.name ?? getMapSpec(getMapIdForTheme(level.theme?.id)).name}
             level={level}
             isTouchUI={showTouchControls}
+            moveControl={prefs.moveControl}
+            onControls={() => setTogglesOpen(true)}
             onStart={() => setPhase('COUNTDOWN')}
             onBack={toMenu}
           />
