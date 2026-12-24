@@ -155,7 +155,32 @@ class Build {
     this.exitAt = { x: this.at + dx, y: this.y };
     return this;
   }
+  /** Fills quiet stretches with extra foes and keeps only the pickups that matter. */
+  private harden(level: number): void {
+    const extra: FoeKind[] = level < 3 ? ['wolf'] : level < 6 ? ['wolf', 'stalker', 'sentry'] : ['stalker', 'warden', 'sentry', 'wolf'];
+    let n = level;
+    this.blocks.forEach((b, i) => {
+      const here = this.foes.filter((f) => f.x > b.x && f.x < b.x + b.w).length;
+      const arena = this.arena && this.arena.x0 < b.x + b.w && this.arena.x1 > b.x;
+      if (i < 2 || b.w < 500 || here > (level < 4 ? 1 : 2) || arena) return;
+      const taken = [
+        ...this.npcs.map((q) => q.x), ...this.checkpoints.map((q) => q.x), ...this.hazards.map((q) => q.x + q.w / 2), ...this.foes.map((q) => q.x), this.exitAt.x,
+      ];
+      for (const u of [0.72, 0.5, 0.86, 0.36]) {
+        const x = Math.round(b.x + b.w * u);
+        if (taken.some((q) => Math.abs(q - x) < 105)) continue;
+        this.foes.push({ kind: extra[n++ % extra.length], x, y: b.y, seal: false });
+        break;
+      }
+    });
+    const heal = this.powers.filter((p) => p.kind === 'heal').slice(-1);
+    const boost = this.powers.filter((p) => p.kind !== 'heal');
+    // Short levels carry one pickup, the long ones a heal and a weapon
+    this.powers = level < 4 ? [...boost.slice(-1), ...heal].slice(0, 1) : [...heal, ...boost.slice(-1)];
+  }
+
   done(level: number, goals: QuestGoal[]): QuestMap {
+    this.harden(level);
     const ys = [...this.blocks.map((b) => b.y), ...this.ledges.map((l) => l.y)];
     return {
       level, length: this.x, topY: Math.min(...ys), blocks: this.blocks, ledges: this.ledges, bridge: this.bridge,
@@ -334,11 +359,11 @@ export function getQuestSpec(level: number): QuestSpec {
   const n = Math.max(1, Math.min(10, Math.round(level)));
   const t = (n - 1) / 9;
   return {
-    foeHp: Math.round(44 + t * 74),
-    foeDamage: Math.round(8 + t * 11),
-    foeSpeed: Number((1 + t * 0.45).toFixed(2)),
-    tell: Number((0.56 - t * 0.2).toFixed(2)),
-    timeLimitSec: [200, 210, 230, 250, 270, 270, 270, 300, 300, 360][n - 1],
+    foeHp: Math.round(52 + t * 106),
+    foeDamage: Math.round(11 + t * 15),
+    foeSpeed: Number((1.12 + t * 0.5).toFixed(2)),
+    tell: Number((0.48 - t * 0.2).toFixed(2)),
+    timeLimitSec: [150, 165, 185, 205, 225, 225, 230, 255, 255, 310][n - 1],
     parTimeSec: [70, 78, 92, 110, 125, 120, 125, 145, 140, 190][n - 1],
     twist: TWISTS[n - 1],
   };

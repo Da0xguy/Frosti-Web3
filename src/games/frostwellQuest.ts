@@ -1,7 +1,8 @@
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
-import { drawGust, drawLampPost, drawNightVeil, drawStageBackdrop, mixHex, withAlpha } from '../lib/stageBackdrops';
+import { drawForeground, drawGust, drawLampPost, drawNightVeil, drawStageBackdrop, drawWeather, mixHex, withAlpha } from '../lib/stageBackdrops';
+import { drawScenery, hash, worldSet, type SceneryKind } from '../lib/sceneryKit';
 import { PLATFORMER, accelerateX, accelerateY, windGust } from '../lib/platformerPhysics';
 import { soundEngine } from '../lib/sound';
 import { StrikeFx } from '../lib/strikeFx';
@@ -86,6 +87,7 @@ export class FrostwellQuest implements StageEngine {
   private readonly fx = new StrikeFx();
   private readonly banner = new Banner();
   private readonly platforms: Platform[];
+  private readonly decor: { kind: SceneryKind; x: number; y: number; size: number; depth: number; flip: boolean }[] = [];
   private readonly goals: QuestGoal[];
   private foes: Foe[] = [];
   private shots: Shot[] = [];
@@ -208,6 +210,7 @@ export class FrostwellQuest implements StageEngine {
     this.powersAt = this.map.powers.map((p) => ({ ...p, goneUntil: -1 }));
     this.fires = this.map.braziers.map((b) => ({ ...b, litAt: -1 }));
     this.platforms = this.map.ledges.map((l, id) => ({ ...l, baseX: l.x, baseY: l.y, dx: 0, dy: 0, broken: 0, id }));
+    this.dress();
     this.goals = this.calm || this.endless ? [{ kind: 'exit', label: this.calm ? 'Grab coins, then reach the flag' : 'Hold the arena' }] : this.map.goals;
     if (this.map.cub && !this.calm && !this.endless) this.cub = { ...this.map.cub, run: 0, facing: -1, key: {} };
     if (!this.calm && !this.endless) for (const f of this.map.foes) this.spawn(f.kind, f.x, f.y, Boolean(f.seal));
@@ -811,11 +814,8 @@ export class FrostwellQuest implements StageEngine {
     } else {
       soundEngine.playIceShatter();
       if (f.seal) this.banner.show('Seal broken', this.goalText(), '#c084fc', 1.4);
-      // Beaten foes sometimes leave something useful
-      if (Math.random() < 0.24) {
-        const drops: QuestPower[] = this.hp < this.maxHp * 0.5 ? ['heal'] : ['triple_shot', 'frost_blade', 'shield', 'rage'];
-        this.powersAt.push({ kind: drops[Math.floor(Math.random() * drops.length)], x: f.homeX, y: f.homeY - 34, goneUntil: -1 });
-      }
+      // A foe rarely leaves bandages, and only for a hero in real trouble
+      if (this.hp < this.maxHp * 0.3 && Math.random() < 0.12) this.powersAt.push({ kind: 'heal', x: f.homeX, y: f.homeY - 34, goneUntil: -1 });
       for (let i = 0; i < 3; i++) this.coinsAt.push({ x: f.homeX - 40 + i * 40, y: f.homeY - 34, got: false });
     }
   }
@@ -1149,7 +1149,8 @@ export class FrostwellQuest implements StageEngine {
     soundEngine.playExplosion();
     this.banner.show(`Phase ${phase}`, this.level.boss?.attackPatterns[phase - 1] ?? 'It is getting faster', '#fda4af', 1.6);
     const b = this.map.arena;
-    if (b) this.powersAt.push({ kind: 'heal', x: (b.x0 + b.x1) / 2, y: b.y - 34, goneUntil: -1 });
+    // Only the last phase offers a heal
+    if (b && phase === phases) this.powersAt.push({ kind: 'heal', x: (b.x0 + b.x1) / 2, y: b.y - 34, goneUntil: -1 });
   }
 
   // --- world ----------------------------------------------------------------
@@ -1265,7 +1266,7 @@ export class FrostwellQuest implements StageEngine {
     for (const p of this.powersAt) {
       if (this.time < p.goneUntil || Math.hypot(p.x - this.x, p.y - cy) > 54) continue;
       if ((p.kind === 'slow_mo' || p.kind === 'mega_shot') && this.stored) continue;
-      p.goneUntil = this.endless ? this.time + 26 : Infinity;
+      p.goneUntil = this.endless ? this.time + 45 : Infinity;
       this.applyPower(p.kind);
     }
     this.map.checkpoints.forEach((c, i) => {
@@ -1458,6 +1459,32 @@ export class FrostwellQuest implements StageEngine {
 
   // --- drawing --------------------------------------------------------------
 
+  /** Fills the ground with scenery from the level's world, clear of anything the hero uses. */
+  private dress(): void {
+    const { map } = this;
+    const { big, small } = worldSet(this.theme);
+    const busy = [
+      ...map.npcs.map((n) => [n.x, 90]), ...map.braziers.map((b) => [b.x, 80]), ...map.hazards.map((h) => [h.x + h.w / 2, h.w / 2 + 70]),
+      ...map.checkpoints.map((c) => [c.x, 70]), ...map.items.map((i) => [i.x, 60]), ...map.powers.map((p) => [p.x, 60]), [map.exit.x, 110],
+      ...map.props.map((p) => [p.x, p.kind === 'cabin' || p.kind === 'ruin' ? 130 : 60]),
+    ];
+    const free = (x: number, pad: number) => busy.every(([bx, r]) => Math.abs(bx - x) > r + pad);
+    let n = 0;
+    for (const b of map.blocks) {
+      for (let x = b.x + 80; x < b.x + b.w - 70; x += 150) {
+        n += 1;
+        const at = x + hash(n, 101) * 90;
+        if (hash(n, 102) > 0.38) this.decor.push({ kind: big[Math.floor(hash(n, 103) * big.length)], x: at, y: b.y + 5, size: 0.82 + hash(n, 104) * 0.4, depth: 0.3, flip: n % 2 === 0 });
+        const near = at + 74;
+        if (near < b.x + b.w - 50 && hash(n, 105) > 0.45 && free(near, 20)) {
+          this.decor.push({ kind: small[Math.floor(hash(n, 106) * small.length)], x: near, y: b.y + 3, size: 0.42 + hash(n, 107) * 0.2, depth: 0, flip: n % 3 === 0 });
+        }
+      }
+    }
+    // Back row first
+    this.decor.sort((a, b) => b.depth - a.depth);
+  }
+
   draw(ctx: CanvasRenderingContext2D, t: number): void {
     const { theme, map } = this;
     const s = this.fx.shake;
@@ -1469,6 +1496,7 @@ export class FrostwellQuest implements StageEngine {
     ctx.translate(-camX, -camY);
     const seen = (x: number, pad = 220) => x > camX - pad && x < camX + VIEW_W + pad;
 
+    for (const q of this.decor) if (seen(q.x) && q.y < camY + VIEW_H + 60) drawScenery(ctx, theme, q.kind, q.x, q.y, q.size, q.depth, q.flip);
     for (const p of map.props) if (seen(p.x)) this.drawProp(ctx, p.kind, p.x, p.y, p.s, t);
     for (const h of map.hazards) if (h.kind !== 'boulder' && seen(h.x, h.w + 100)) this.drawHazard(ctx, h, t);
     this.drawGround(ctx, camX, camY);
@@ -1514,6 +1542,8 @@ export class FrostwellQuest implements StageEngine {
     const prompt = this.near();
     if (prompt) this.tag(ctx, prompt.label, this.x, this.y - 142, '#fde047', true);
     ctx.restore();
+    drawForeground(ctx, theme, camX, VIEW_W, VIEW_H);
+    drawWeather(ctx, theme, camX, VIEW_W, VIEW_H, t);
 
     if (this.dark) drawNightVeil(ctx, this.x - camX, this.y - 60 - camY, VIEW_W, VIEW_H, 0.9);
     if (this.wind) drawGust(ctx, windGust(this.time) * this.wind, VIEW_W, VIEW_H, t);
@@ -1605,11 +1635,7 @@ export class FrostwellQuest implements StageEngine {
       g.addColorStop(1, deep);
       ctx.fillStyle = g;
       ctx.fillRect(b.x, b.y, b.w, bottom - b.y);
-      // Strata
-      ctx.fillStyle = 'rgba(3,8,16,0.2)';
-      for (let y = b.y + 52; y < bottom; y += 58) {
-        for (let x = b.x + ((y * 7) % 90); x < b.x + b.w - 70; x += 170) ctx.fillRect(x, y, 66, 5);
-      }
+      this.drawCliff(ctx, b, bottom, camX);
       // Snow cap with drips over the edge
       ctx.fillStyle = theme.groundHex;
       ctx.beginPath();
@@ -1622,6 +1648,69 @@ export class FrostwellQuest implements StageEngine {
       ctx.fillStyle = withAlpha(theme.accentHex, 0.28);
       ctx.fillRect(b.x - 5, b.y, b.w + 10, 3);
     }
+  }
+
+  /** Broken rock faces, veins of the world's light and things buried in the cliff. */
+  private drawCliff(ctx: CanvasRenderingContext2D, b: QuestMap['blocks'][number], bottom: number, camX: number): void {
+    const { theme } = this;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(b.x, b.y, b.w, bottom - b.y);
+    ctx.clip();
+    const i0 = Math.floor((Math.max(b.x, camX - 120) - b.x) / 96);
+    const i1 = Math.ceil((Math.min(b.x + b.w, camX + VIEW_W + 120) - b.x) / 96);
+    for (let i = i0; i <= i1; i++) {
+      for (let r = 0; b.y + 18 + r * 74 < bottom; r++) {
+        const n = i * 13 + r * 7 + Math.round(b.x);
+        const x = b.x + i * 96 + (r % 2) * 48;
+        const y = b.y + 18 + r * 74;
+        const w = 78 + hash(n, 1) * 34;
+        const h = 50 + hash(n, 2) * 26;
+        ctx.fillStyle = hash(n, 3) > 0.5 ? 'rgba(255,255,255,0.055)' : 'rgba(3,8,16,0.2)';
+        ctx.beginPath();
+        ctx.moveTo(x, y + 9);
+        ctx.lineTo(x + w * 0.4, y);
+        ctx.lineTo(x + w, y + 13);
+        ctx.lineTo(x + w * 0.86, y + h);
+        ctx.lineTo(x + w * 0.2, y + h * 0.86);
+        ctx.closePath();
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.09)';
+        ctx.fillRect(x + w * 0.2, y + 5, w * 0.5, 3);
+        const find = hash(n, 4);
+        if (find > 0.93) {
+          // Glowing vein
+          for (const [dx, hh] of [[0, 24], [11, 34], [22, 20]] as const) {
+            ctx.fillStyle = withAlpha(theme.accentHex, 0.75);
+            ctx.beginPath();
+            ctx.moveTo(x + 24 + dx, y + 46);
+            ctx.lineTo(x + 30 + dx, y + 46 - hh);
+            ctx.lineTo(x + 36 + dx, y + 46);
+            ctx.fill();
+          }
+        } else if (find < 0.045) {
+          // Fossil spiral
+          ctx.strokeStyle = 'rgba(235,240,250,0.4)';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          for (let a = 0; a < 13; a += 0.4) ctx.lineTo(x + 46 + Math.cos(a) * a * 1.8, y + 32 + Math.sin(a) * a * 1.8);
+          ctx.stroke();
+        }
+      }
+    }
+    // Icicles hang under the snow cap
+    ctx.fillStyle = 'rgba(214,240,255,0.7)';
+    for (let i = i0 * 3; i <= i1 * 3; i++) {
+      const x = b.x + i * 32 + hash(i, 6) * 18;
+      const l = 12 + hash(i, 7) * 34;
+      if (hash(i, 8) < 0.4) continue;
+      ctx.beginPath();
+      ctx.moveTo(x - 4, b.y + 12);
+      ctx.lineTo(x + 5, b.y + 12);
+      ctx.lineTo(x, b.y + 16 + l);
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   private drawLedge(ctx: CanvasRenderingContext2D, p: Platform, t: number): void {

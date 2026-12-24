@@ -212,7 +212,7 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
         <p className="text-[11px] font-medium text-slate-400">
           {isTouchUI
             ? mode === 'car_racing'
-              ? 'Push the stick right for gas and up or down to change lane. Tap Hop in the air to flip.'
+              ? 'Push the stick left or right to steer and pull it down to brake. Tap Hop in the air to flip.'
               : mode === 'frostwell_quest'
               ? 'Move with the stick. Tap Blade three times for a combo, and use the glowing buttons when charged.'
               : mode === 'stickman_run'
@@ -221,7 +221,7 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
               ? 'Use pad to move & climb ladders. Tap Scan near clues and Radar to locate the next objective.'
               : 'Use pad to move & jump. Use Fire, Kick, Dive, and Special buttons to clear the stage.'
             : mode === 'car_racing'
-            ? 'A/D Brake and gas · W/S Lanes · K Hop, again to flip · Space Nitro · J Cannon · U Blade · L Blade storm'
+            ? 'A/D Steer · W/S Gas and brake · K Hop, again to flip · Space Nitro · J Cannon · U Blade · L Blade storm'
             : mode === 'frostwell_quest'
             ? 'A/D Move · W Jump · U Blade combo · J Blaster · Space Dash · O Blade storm · I Bullet storm · E Use'
             : mode === 'stickman_run'

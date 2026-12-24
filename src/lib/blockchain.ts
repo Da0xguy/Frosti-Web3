@@ -5,7 +5,7 @@ import { buildWalrusGameStateBlob, uploadPlayerGameState } from './walrus';
 export const PLAYER_PROFILE_PACKAGE_ID = import.meta.env
   .VITE_PLAYER_PROFILE_PACKAGE_ID as string | undefined;
 
-export interface SuiTestnetWalletInfo {
+export interface SuiWalletInfo {
   address: string;
   suiBalanceMist: string;
   suiBalanceFormatted: string;
@@ -16,7 +16,7 @@ export interface SuiTestnetWalletInfo {
 }
 
 export interface WalletProfile {
-  info: SuiTestnetWalletInfo;
+  info: SuiWalletInfo;
   yeti: YetiObject | null;
   source: 'server' | 'chain' | null;
 }
@@ -30,7 +30,7 @@ export interface BlockchainAnchorResult {
   profileObjectId?: string;
   walletSignature?: string;
   onChainVerified: boolean;
-  network: 'sui:testnet';
+  network: 'sui:devnet';
   syncedAt: string;
 }
 
@@ -216,7 +216,7 @@ export async function anchorGameDataOnChain(params: {
     profileObjectId,
     walletSignature,
     onChainVerified,
-    network: 'sui:testnet',
+    network: 'sui:devnet',
     syncedAt: new Date().toISOString(),
   };
 }

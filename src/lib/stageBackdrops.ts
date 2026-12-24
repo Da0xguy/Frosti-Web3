@@ -1,4 +1,5 @@
 import type { LevelThemeSpec } from '../types';
+import { drawScenery, worldSet } from './sceneryKit';
 
 /** Parallax scenery for each level theme, plus the ledges the runner lands on. */
 
@@ -47,6 +48,22 @@ function range(
   ctx.lineTo(pts[pts.length - 1].x, h);
   ctx.closePath();
   ctx.fill();
+  // Shaded faces give every peak a lit and a dark side
+  ctx.fillStyle = 'rgba(3,8,22,0.2)';
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p = pts[i];
+    if (!p.peak) continue;
+    const r = pts[i + 1];
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y);
+    ctx.lineTo(r.x, r.y);
+    ctx.lineTo(r.x + span * 0.1, h);
+    ctx.lineTo(p.x - span * 0.1, h);
+    ctx.lineTo(p.x + span * 0.08, p.y + (h - p.y) * 0.3);
+    ctx.lineTo(p.x - span * 0.03, p.y + (h - p.y) * 0.14);
+    ctx.closePath();
+    ctx.fill();
+  }
   if (!cap) return;
   ctx.fillStyle = cap;
   for (let i = 1; i < pts.length - 1; i++) {
@@ -140,6 +157,268 @@ function litWindows(ctx: Ctx, x: number, y: number, cols: number, rows: number, 
       ctx.fillRect(x + c * 17, y + r * 22, 9, 12);
     }
   }
+}
+
+function clouds(ctx: Ctx, scroll: number, w: number, top: number, t: number, color: string, alpha: number): void {
+  ctx.fillStyle = withAlpha(color, alpha);
+  eachTile(scroll + t * 90, 0.05, 420, w + 200, (x, i) => {
+    const y = top + hash(i, 21) * 120;
+    const s = 0.7 + hash(i, 22) * 0.9;
+    ctx.beginPath();
+    for (const [dx, dy, r] of [[0, 0, 34], [38, -16, 42], [86, -8, 36], [126, 4, 26], [-34, 6, 22]] as const) {
+      ctx.moveTo(x + dx * s + r * s, y + dy * s);
+      ctx.ellipse(x + dx * s, y + dy * s, r * s, r * s * 0.62, 0, 0, Math.PI * 2);
+    }
+    ctx.fill();
+  });
+}
+
+function flock(ctx: Ctx, w: number, t: number, color: string, count: number, y0: number): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  for (let i = 0; i < count; i++) {
+    const x = ((t * 34 + i * 38 + hash(i) * 30) % (w + 300)) - 120;
+    const y = y0 + Math.sin(t * 0.8 + i) * 12 + (i % 3) * 20;
+    const f = Math.sin(t * 9 + i * 1.3) * 6;
+    ctx.moveTo(x - 11, y - f);
+    ctx.quadraticCurveTo(x - 4, y - 5, x, y);
+    ctx.quadraticCurveTo(x + 4, y - 5, x + 11, y - f);
+  }
+  ctx.stroke();
+}
+
+/** One huge sight per world, far enough away to stay in view for a while. */
+function wonder(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, ground: number, t: number): void {
+  const far = mixHex(theme.skyBotHex, theme.fogHex, 0.62);
+  const lit = withAlpha(theme.accentHex, 0.85);
+  eachTile(scroll, 0.12, 1500, w, (x0, i) => {
+    const x = x0 + 620;
+    ctx.save();
+    ctx.translate(x, ground);
+    ctx.fillStyle = far;
+    if (theme.id === 'dawn_village') {
+      // Lodge castle on a hill, with hot-air balloons drifting past
+      ctx.beginPath();
+      ctx.moveTo(-260, 0);
+      ctx.quadraticCurveTo(-90, -130, 0, -136);
+      ctx.quadraticCurveTo(110, -130, 280, 0);
+      ctx.fill();
+      for (const [bx, bw, bh] of [[-74, 34, 92], [-34, 62, 70], [34, 38, 118]] as const) {
+        ctx.fillStyle = far;
+        ctx.fillRect(bx, -130 - bh, bw, bh + 10);
+        ctx.beginPath();
+        ctx.moveTo(bx - 8, -130 - bh);
+        ctx.lineTo(bx + bw / 2, -176 - bh);
+        ctx.lineTo(bx + bw + 8, -130 - bh);
+        ctx.fill();
+        ctx.fillStyle = '#ffd98a';
+        for (let k = 0; k < 3; k++) ctx.fillRect(bx + bw / 2 - 4, -118 - bh + k * 24, 8, 11);
+      }
+      for (const [k, tint] of [[0, '#f43f5e'], [1, '#38bdf8'], [2, '#facc15']] as const) {
+        const bx = -330 + k * 300 + Math.sin(t * 0.18 + k * 2 + i) * 50;
+        const by = -330 + (k % 2) * 74 + Math.sin(t * 0.5 + k) * 10;
+        ctx.fillStyle = tint;
+        ctx.beginPath();
+        ctx.arc(bx, by, 32, Math.PI * 0.9, Math.PI * 2.1);
+        ctx.lineTo(bx + 8, by + 44);
+        ctx.lineTo(bx - 8, by + 44);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.beginPath();
+        ctx.ellipse(bx, by, 10, 32, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#5b3a20';
+        ctx.fillRect(bx - 8, by + 52, 16, 11);
+      }
+    } else if (theme.id === 'aurora_ridge' || theme.id === 'blizzard_night') {
+      // Yeti carved into the mountainside, or a watch light sweeping the storm
+      if (theme.id === 'aurora_ridge') {
+        ctx.beginPath();
+        ctx.moveTo(-230, 0);
+        ctx.lineTo(-190, -160);
+        ctx.quadraticCurveTo(-150, -250, -92, -262);
+        ctx.quadraticCurveTo(-96, -350, 0, -356);
+        ctx.quadraticCurveTo(96, -350, 92, -262);
+        ctx.quadraticCurveTo(150, -250, 190, -160);
+        ctx.lineTo(230, 0);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(3,10,22,0.35)';
+        ctx.beginPath();
+        ctx.ellipse(0, -284, 58, 48, 0, 0, Math.PI * 2);
+        ctx.fill();
+        for (const ex of [-22, 22]) disc(ctx, ex, -292, 7, theme.accentHex);
+      } else {
+        ctx.fillRect(-20, -230, 40, 230);
+        ctx.fillRect(-32, -262, 64, 34);
+        const a = Math.sin(t * 0.5 + i);
+        const g = ctx.createLinearGradient(0, 0, a * 700, 0);
+        g.addColorStop(0, 'rgba(255,240,190,0.5)');
+        g.addColorStop(1, 'rgba(255,240,190,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(0, -246);
+        ctx.lineTo(a * 700, -330);
+        ctx.lineTo(a * 700, -170);
+        ctx.fill();
+        disc(ctx, 0, -246, 10, '#fff1c2');
+      }
+    } else if (theme.id === 'storm_canyon' || theme.id === 'ice_cave_tunnel') {
+      // Waterfall between two cliffs
+      ctx.beginPath();
+      ctx.moveTo(-250, 0);
+      ctx.lineTo(-214, -300);
+      ctx.lineTo(-60, -326);
+      ctx.lineTo(-40, 0);
+      ctx.moveTo(44, 0);
+      ctx.lineTo(58, -310);
+      ctx.lineTo(210, -288);
+      ctx.lineTo(262, 0);
+      ctx.fill();
+      const g = ctx.createLinearGradient(0, -310, 0, 0);
+      g.addColorStop(0, 'rgba(224,247,255,0.85)');
+      g.addColorStop(1, 'rgba(150,215,245,0.4)');
+      ctx.fillStyle = g;
+      ctx.fillRect(-58, -304, 114, 304);
+      ctx.fillStyle = 'rgba(255,255,255,0.65)';
+      for (let k = 0; k < 16; k++) ctx.fillRect(-52 + hash(k, 31) * 100, -304 + ((t * (190 + hash(k) * 120) + k * 60) % 290), 3, 34);
+      for (let k = 0; k < 6; k++) {
+        ctx.fillStyle = 'rgba(235,250,255,0.28)';
+        ctx.beginPath();
+        ctx.arc(-60 + k * 24, -4 + Math.sin(t * 2 + k) * 4, 30, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (theme.id === 'frozen_lake') {
+      // Tall ship locked in the ice
+      drawScenery(ctx, theme, 'ship', 0, -14, 1.35, 0.5);
+      drawScenery(ctx, theme, 'berg', -330, -6, 1.5, 0.55);
+      drawScenery(ctx, theme, 'berg', 320, -6, 1.1, 0.55, true);
+    } else if (theme.id === 'neon_arcade') {
+      // Ferris wheel
+      ctx.strokeStyle = lit;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(0, -190, 142, 0, Math.PI * 2);
+      ctx.moveTo(-84, 0);
+      ctx.lineTo(0, -190);
+      ctx.lineTo(84, 0);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      for (let k = 0; k < 12; k++) {
+        const a = t * 0.22 + (k / 12) * Math.PI * 2;
+        const px = Math.cos(a) * 142;
+        const py = -190 + Math.sin(a) * 142;
+        ctx.beginPath();
+        ctx.moveTo(0, -190);
+        ctx.lineTo(px, py);
+        ctx.stroke();
+        ctx.fillStyle = ['#22d3ee', '#fde047', '#f472b6'][k % 3];
+        ctx.fillRect(px - 10, py, 20, 15);
+      }
+    } else if (theme.id === 'volcanic_vents') {
+      // Fire fountain
+      for (let k = 0; k < 34; k++) {
+        const u = (t * 0.55 + hash(k, 41)) % 1;
+        const vx = (hash(k, 42) - 0.5) * 300;
+        ctx.fillStyle = k % 3 ? `rgba(255,120,30,${1 - u})` : `rgba(255,224,130,${1 - u})`;
+        ctx.beginPath();
+        ctx.arc(vx * u, -250 - 420 * u + 520 * u * u, 7 * (1 - u) + 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = 'rgb(30,14,12)';
+      ctx.beginPath();
+      ctx.moveTo(-310, 0);
+      ctx.lineTo(-54, -250);
+      ctx.lineTo(54, -250);
+      ctx.lineTo(310, 0);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255,120,30,0.9)';
+      for (const [dx, bw] of [[-24, 14], [10, 22]] as const) {
+        ctx.beginPath();
+        ctx.moveTo(dx, -250);
+        ctx.quadraticCurveTo(dx - 30, -130, dx - 10 + Math.sin(t) * 3, 0);
+        ctx.lineTo(dx + bw, 0);
+        ctx.quadraticCurveTo(dx + bw - 26, -130, dx + bw, -250);
+        ctx.fill();
+      }
+    } else if (theme.id === 'orbital_space') {
+      // Launch tower with a rocket leaving now and then
+      const u = (t * 0.07 + hash(i, 51)) % 1;
+      const y = u < 0.35 ? 0 : -((u - 0.35) ** 2) * 2400;
+      if (y < 0) {
+        const g = ctx.createLinearGradient(0, y, 0, y + 170);
+        g.addColorStop(0, 'rgba(255,214,130,0.95)');
+        g.addColorStop(1, 'rgba(255,120,60,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(-13, y, 26, 170);
+      }
+      drawScenery(ctx, theme, 'rocket', 0, y, 0.85, 0.3);
+      drawScenery(ctx, theme, 'dome', -250, 0, 0.95, 0.5);
+      drawScenery(ctx, theme, 'dish', 230, 0, 0.9, 0.5);
+    } else {
+      // Fortress keep under a burning eye
+      ctx.fillStyle = far;
+      for (const [bx, bw, bh] of [[-240, 74, 170], [-150, 96, 240], [-46, 92, 330], [58, 96, 236], [166, 74, 164]] as const) {
+        ctx.fillRect(bx, -bh, bw, bh);
+        ctx.beginPath();
+        ctx.moveTo(bx - 8, -bh);
+        ctx.lineTo(bx + bw / 2, -bh - 76);
+        ctx.lineTo(bx + bw + 8, -bh);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#ffae6b';
+      for (let k = 0; k < 22; k++) ctx.fillRect(-226 + (k % 11) * 42, -60 - Math.floor(k / 11) * 62, 7, 14);
+      const pulse = 0.75 + Math.sin(t * 1.7) * 0.25;
+      disc(ctx, 0, -440, 22 * pulse + 6, theme.accentHex);
+      ctx.fillStyle = '#1a060e';
+      ctx.beginPath();
+      ctx.ellipse(Math.sin(t * 0.6) * 6, -440, 5, 20, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  });
+}
+
+/** Rows of detailed scenery between the far landmarks and the playfield. */
+function midground(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, ground: number): void {
+  const set = worldSet(theme).big;
+  for (const [speed, span, size, depth, salt, drop] of [[0.3, 230, 0.62, 0.8, 61, 6], [0.56, 390, 1.02, 0.45, 71, 16]] as const) {
+    eachTile(scroll, speed, span, w + 200, (x, i) => {
+      if (hash(i, salt) < 0.16) return;
+      const kind = set[Math.floor(hash(i, salt + 1) * set.length)];
+      drawScenery(ctx, theme, kind, x + hash(i, salt + 2) * span * 0.6, ground + drop, size * (0.8 + hash(i, salt + 3) * 0.45), depth, i % 2 === 0);
+    });
+  }
+}
+
+/** Snow, embers, rain or spores drifting in front of everything. */
+export function drawWeather(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, h: number, t: number): void {
+  const { id } = theme;
+  const storm = id === 'blizzard_night';
+  const rain = id === 'storm_canyon';
+  const up = id === 'volcanic_vents' || id === 'ice_cave_tunnel' || id === 'aurora_ridge';
+  const count = storm ? 120 : rain ? 0 : 64;
+  ctx.fillStyle = withAlpha(theme.particleHex, 0.8);
+  for (let i = 0; i < count; i++) {
+    const near = 0.35 + hash(i, 83);
+    const speed = (up ? -34 : id === 'orbital_space' ? 5 : storm ? 170 : 58) * near;
+    const y = (((hash(i, 81) * h + t * speed) % h) + h) % h;
+    const x = (((hash(i, 82) * (w + 80) - scroll * near * 0.8 - t * (storm ? 210 : 16) * near + Math.sin(t + i) * 16) % (w + 80)) + w + 80) % (w + 80) - 40;
+    ctx.globalAlpha = up ? 0.35 + 0.5 * Math.abs(Math.sin(t * 2 + i)) : 0.35 + near * 0.4;
+    ctx.beginPath();
+    ctx.arc(x, y, near * (up ? 2.3 : 3.1), 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Dark shapes that slide past close to the lens. */
+export function drawForeground(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, h: number): void {
+  const set = worldSet(theme).small;
+  eachTile(scroll, 1.35, 980, w + 400, (x, i) => {
+    if (hash(i, 91) < 0.3) return;
+    drawScenery(ctx, theme, set[Math.floor(hash(i, 92) * set.length)], x + hash(i, 93) * 300, h + 130, 1.15, -1, i % 2 === 0);
+  });
 }
 
 /** Landmarks standing in the middle distance; every theme has its own silhouette. */
@@ -430,7 +709,8 @@ export function drawStageBackdrop(
 ): void {
   const sky = ctx.createLinearGradient(0, 0, 0, ground);
   sky.addColorStop(0, theme.skyTopHex);
-  sky.addColorStop(1, theme.skyBotHex);
+  sky.addColorStop(0.62, theme.skyBotHex);
+  sky.addColorStop(1, mixHex(theme.skyBotHex, theme.sunHex, theme.isNight ? 0.16 : 0.42));
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, h);
 
@@ -449,10 +729,34 @@ export function drawStageBackdrop(
   if (theme.id === 'aurora_ridge') aurora(ctx, w, t, ['#34d399', '#22d3ee', '#a78bfa']);
   if (theme.id === 'frozen_lake') aurora(ctx, w, t, ['#38bdf8', '#818cf8']);
 
-  const cap = withAlpha(theme.particleHex, cave ? 0.12 : 0.5);
+  if (!cave && theme.id !== 'orbital_space') {
+    clouds(ctx, scroll, w, Math.max(20, ground - 440), t, theme.id === 'volcanic_vents' ? '#3a1a14' : theme.isNight ? theme.fogHex : '#ffffff', theme.isNight ? 0.5 : 0.36);
+  }
+  if (theme.isNight && !cave) {
+    // A shooting star every few seconds
+    const u = (t % 7) / 0.9;
+    if (u < 1) {
+      const sx = 200 + hash(Math.floor(t / 7), 11) * (w - 400) + u * 260;
+      const sy = 40 + hash(Math.floor(t / 7), 12) * 90 + u * 90;
+      const g = ctx.createLinearGradient(sx - 90, sy - 31, sx, sy);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(1, `rgba(255,255,255,${1 - u})`);
+      ctx.strokeStyle = g;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(sx - 90, sy - 31);
+      ctx.lineTo(sx, sy);
+      ctx.stroke();
+    }
+  }
+  const cap = withAlpha(theme.particleHex, cave ? 0.12 : 0.62);
   range(ctx, scroll, 0.07, w, h, ground, 330, 330, 1, mixHex(theme.skyBotHex, theme.fogHex, 0.45), cap);
-  range(ctx, scroll, 0.17, w, h, ground, 210, 250, 2, mixHex(theme.skyBotHex, theme.fogHex, 0.8), cap);
+  wonder(ctx, theme, scroll, w, ground, t);
+  range(ctx, scroll, 0.17, w, h, ground, 150, 250, 2, mixHex(theme.skyBotHex, theme.fogHex, 0.8), cap);
   landmarks(ctx, theme, scroll, w, ground, t);
+  if (theme.id === 'dawn_village' || theme.id === 'frozen_lake') flock(ctx, w, t, 'rgba(20,34,58,0.6)', 9, Math.max(40, ground - 380));
+  else if (theme.id === 'monarch_citadel' || cave) flock(ctx, w, t * 1.7, 'rgba(6,8,18,0.75)', 12, Math.max(40, ground - 330));
+  midground(ctx, theme, scroll, w, ground);
 
   // Ground haze separates the scenery from the playfield
   const haze = ctx.createLinearGradient(0, ground - 170, 0, ground);

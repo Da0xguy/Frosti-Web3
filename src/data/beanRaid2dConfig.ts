@@ -14,8 +14,8 @@ export const BEAN_RAID_2D_CONFIG = {
   fireRateBase: 0.9,
   fireRatePerLevel: 0.7,
   checkpoints: [0.34, 0.68],
-  powerUpLimit: 4,
-  powerUpLimitFromLevel5: 3,
+  powerUpLimit: 2,
+  powerUpLimitFromLevel5: 2,
   powerUpLimitFromLevel8: 2,
   checkpointProgress: [0.34, 0.68],
   movement: {

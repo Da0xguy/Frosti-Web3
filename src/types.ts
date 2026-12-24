@@ -235,7 +235,7 @@ export interface ArenaTaskProgress {
 }
 
 export interface BlockchainSyncState {
-  network: 'sui:testnet';
+  network: 'sui:devnet';
   walrusBlobId?: string;
   walrusUrl?: string;
   profileObjectId?: string;

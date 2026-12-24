@@ -44,7 +44,7 @@ import {
 import {
   anchorGameDataOnChain,
   loadWalletProfile,
-  type SuiTestnetWalletInfo,
+  type SuiWalletInfo,
 } from './lib/blockchain';
 
 // Loaded after the landing page, which needs none of them
@@ -98,7 +98,7 @@ export default function App() {
     }
   });
   const [yeti, setYeti] = useState<YetiObject | null>(null);
-  const [walletInfo, setWalletInfo] = useState<SuiTestnetWalletInfo | null>(null);
+  const [walletInfo, setWalletInfo] = useState<SuiWalletInfo | null>(null);
   const [progressDoc, setProgressDoc] = useState<PlayerProgressDoc>(
     () => loadGuestProgress() || createDefaultPlayerProgress('guest')
   );
@@ -685,7 +685,7 @@ export default function App() {
       const result = await persistBlockchainSnapshot(yeti, true);
       showToast(
         result.txDigest
-          ? 'Profile synced on Sui Testnet & Walrus!'
+          ? 'Profile synced on Sui Devnet & Walrus!'
           : result.walletSignature
           ? 'Signed state root & archived to Walrus!'
           : 'Player snapshot anchored on Walrus!'

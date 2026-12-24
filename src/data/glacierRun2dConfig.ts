@@ -14,8 +14,8 @@ export const GLACIER_RUN_2D_CONFIG = {
   hazardBase: 0.75,
   hazardGrowth: 1.05,
   checkpoints: [0.3, 0.62],
-  powerUpLimit: 4,
-  powerUpLimitFromLevel5: 3,
+  powerUpLimit: 2,
+  powerUpLimitFromLevel5: 2,
   powerUpLimitFromLevel8: 2,
   checkpointProgress: [0.3, 0.62],
   movement: {

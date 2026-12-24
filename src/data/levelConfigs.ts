@@ -372,13 +372,8 @@ const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
 };
 
 /**
- * Hand-crafted strategic power-up placements per level (2–4 per level, fewer on harder levels).
- * Rules:
- *  - Heal: before hard sections / after checkpoints (never mid-fight spawn center).
- *  - Shield: right before dangerous hazard corridors / boss arenas.
- *  - Rage: start of big waves / boss arenas.
- *  - Magnet: right before coin-dense / bonus routes.
- *  - Risky side paths rewarded via riskySidePath: true.
+ * Strategic power-up placements. Pickups are scarce on purpose: one or two per level,
+ * a heal before a boss, and slow respawns in endless runs.
  */
 function buildHandPlacedPowerUps(
   game: ProgressionGameKey,
@@ -398,17 +393,13 @@ function buildHandPlacedPowerUps(
   if (kind === 'bonus') {
     return [
       { id: 'pu_mag_bonus_1', kind: 'magnet', nx: is2D ? 0.14 : 0.34, ny: is2D ? 0.62 : 0.42, zoneLabel: 'Coin Strip Entry' },
-      { id: 'pu_mag_bonus_2', kind: 'magnet', nx: is2D ? 0.52 : 0.66, ny: is2D ? 0.38 : 0.58, zoneLabel: 'Vault Side Path', riskySidePath: true },
-      { id: 'pu_shield_bonus', kind: 'shield', nx: is2D ? 0.78 : 0.5, ny: is2D ? 0.55 : 0.28, zoneLabel: 'Bonus Arc' },
     ];
   }
 
   if (kind === 'endless') {
     return [
-      { id: 'pu_end_heal', kind: 'heal', nx: is2D ? 0.22 : 0.5, ny: is2D ? 0.68 : 0.72, zoneLabel: 'Safe Alcove', respawnSeconds: 28 },
-      { id: 'pu_end_shield', kind: 'shield', nx: is2D ? 0.48 : 0.28, ny: is2D ? 0.5 : 0.48, zoneLabel: 'West Barrier', respawnSeconds: 32 },
-      { id: 'pu_end_rage', kind: 'rage', nx: is2D ? 0.72 : 0.72, ny: is2D ? 0.44 : 0.46, zoneLabel: 'East Overdrive', respawnSeconds: 38 },
-      { id: 'pu_end_magnet', kind: 'magnet', nx: is2D ? 0.86 : 0.5, ny: is2D ? 0.28 : 0.25, zoneLabel: 'High Side Path', riskySidePath: true, respawnSeconds: 35 },
+      { id: 'pu_end_heal', kind: 'heal', nx: is2D ? 0.22 : 0.5, ny: is2D ? 0.68 : 0.72, zoneLabel: 'Safe Alcove', respawnSeconds: 45 },
+      { id: 'pu_end_shield', kind: 'shield', nx: is2D ? 0.48 : 0.28, ny: is2D ? 0.5 : 0.48, zoneLabel: 'West Barrier', respawnSeconds: 50 },
     ];
   }
 
@@ -464,11 +455,11 @@ function getConfigured2DPowerUps(
     : game === 'glacierRun2d' ? GLACIER_RUN_2D_CONFIG.powerUpsByLevel[levelNum]
     : undefined;
   if (!base) return undefined;
-  // Weapon upgrades alternate, and longer levels carry both
-  const [first, second] = levelNum % 2 ? (['frost_blade', 'triple_shot'] as const) : (['triple_shot', 'frost_blade'] as const);
-  const weapons: PowerUp2DPlacement[] = [{ id: `pu_weapon_${levelNum}_a`, kind: first, nx: 0.31, ny: 0.62, zoneLabel: 'Weapon Cache' }];
-  if (levelNum >= 5) weapons.push({ id: `pu_weapon_${levelNum}_b`, kind: second, nx: 0.71, ny: 0.62, zoneLabel: 'Weapon Cache' });
-  return [...base, ...weapons];
+  // One helper from the level's own list (a heal before bosses) plus one weapon from level 3 on
+  const boss = levelNum === 5 || levelNum === 10;
+  const helper = boss ? base.filter((p) => p.kind === 'heal').slice(0, 1) : [base[levelNum % base.length]];
+  if (levelNum < 3) return helper;
+  return [...helper, { id: `pu_weapon_${levelNum}`, kind: levelNum % 2 ? 'frost_blade' : 'triple_shot', nx: 0.55, ny: 0.62, zoneLabel: 'Weapon Cache' }];
 }
 
 function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
@@ -554,7 +545,7 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
       enemyCount: spec.rivals,
       enemyHpMult: Number((baseScale * bossBump).toFixed(2)),
       enemySpeedMult: Number((0.88 + t * 0.42 + (isBoss ? 0.08 : 0)).toFixed(2)),
-      enemyDamageMult: Number((0.8 + t * 0.6).toFixed(2)),
+      enemyDamageMult: Number((0.95 + t * 0.55).toFixed(2)),
       spawnRateMult: Number((0.9 + t * 0.5).toFixed(2)),
       waveCount: laps,
       unlockedEnemyTypes: getUnlockedEnemies(game, num),
@@ -601,9 +592,9 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
       themeTintHex,
       themeTintLabel,
       enemyCount: map.foes.length,
-      enemyHpMult: Number((spec.foeHp / 44).toFixed(2)),
+      enemyHpMult: Number((spec.foeHp / 52).toFixed(2)),
       enemySpeedMult: spec.foeSpeed,
-      enemyDamageMult: Number((spec.foeDamage / 8).toFixed(2)),
+      enemyDamageMult: Number((spec.foeDamage / 11).toFixed(2)),
       spawnRateMult: 1,
       waveCount: 1,
       unlockedEnemyTypes: getUnlockedEnemies(game, num),

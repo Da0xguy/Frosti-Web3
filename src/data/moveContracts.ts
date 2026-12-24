@@ -198,12 +198,8 @@ name = "frosti"
 edition = "2024.beta"
 version = "0.1.0"
 
-[dependencies]
-Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }
-
-[addresses]
-frosti = "0x0"
-lofi_treasury = "0xLOFI_TREASURY_PLACEHOLDER"`,
+[environments]
+devnet = "1125f2ed"`,
   },
   {
     filename: 'sources/yeti_core.move',

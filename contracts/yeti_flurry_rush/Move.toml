@@ -3,8 +3,6 @@ name = "frosti"
 edition = "2024.beta"
 version = "0.1.0"
 
-[dependencies]
-Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }
-
-[addresses]
-frosti = "0x0"
+# Devnet is wiped regularly and gets a new chain ID. Refresh this with: sui client chain-identifier
+[environments]
+devnet = "1125f2ed"

@@ -60,7 +60,7 @@ const KEYS: Record<Arcade2DStageProps['mode'], Record<string, StageButton>> = {
 };
 
 const HINTS: Record<Arcade2DStageProps['mode'], [string, string][]> = {
-  car_racing: [['A/D', 'Brake / gas'], ['W/S', 'Lanes'], ['K', 'Hop, flip'], ['SPC', 'Nitro'], ['J', 'Cannon'], ['U', 'Blade'], ['L', 'Blade storm']],
+  car_racing: [['A/D', 'Steer'], ['W/S', 'Gas / brake'], ['K', 'Hop, flip'], ['SPC', 'Nitro'], ['J', 'Cannon'], ['U', 'Blade'], ['L', 'Blade storm']],
   frostwell_quest: [['A/D', 'Move'], ['W', 'Jump'], ['U', 'Blade combo'], ['J', 'Blaster'], ['SPC', 'Dash'], ['O', 'Blade storm'], ['I', 'Bullet storm'], ['E', 'Use']],
 };
 

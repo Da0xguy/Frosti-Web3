@@ -6,7 +6,11 @@ import {
   drawRaidParallaxBuildings,
   drawStickmanCharacter,
 } from '../lib/stickmanRenderer';
-import { drawBuggy } from '../games/driftRace';
+import { drawRearBuggy } from '../games/rearBuggy';
+import { RoadView } from '../games/roadView';
+import { buildRaceTrack, roadAt } from '../games/raceTracks';
+import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
+import { getYetiColorway } from '../data/gameCatalog';
 import { drawWolf } from '../games/frostwellQuest';
 import { StrikeFx } from '../lib/strikeFx';
 import { useCanvasLoop } from './useCanvasLoop';
@@ -25,6 +29,7 @@ export const GameScene: React.FC<GameSceneProps> = ({ mode, characterId, colorwa
   const fx = useRef<StrikeFx | null>(null);
   fx.current ??= new StrikeFx();
   const beat = useRef(-1);
+  const road = useRef<RoadView | null>(null);
 
   const canvasRef = useCanvasLoop((ctx, cw, ch, t, dt) => {
     // Author at a fixed height so every card frames the action the same way
@@ -68,47 +73,39 @@ export const GameScene: React.FC<GameSceneProps> = ({ mode, characterId, colorwa
     ctx.fillRect(0, 0, W, H);
 
     if (mode === 'car_racing') {
-      const scroll = t * 330;
-      drawArcticOutpostParallax(ctx, scroll * 0.5, W, floor - 46, '#fda4af', t);
-      const road = (x: number) => floor - 14 - Math.max(0, Math.sin((x + scroll) * 0.0072)) * 34;
-      ctx.beginPath();
-      ctx.moveTo(0, H);
-      for (let x = 0; x <= W + 8; x += 8) ctx.lineTo(x, road(x) - 12);
-      ctx.lineTo(W + 8, H);
-      ctx.fillStyle = '#eef6fd';
-      ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(0, H);
-      for (let x = 0; x <= W + 8; x += 8) ctx.lineTo(x, road(x) - 2);
-      ctx.lineTo(W + 8, H);
-      ctx.fillStyle = '#8fb2d3';
-      ctx.fill();
-      const buggy = (x: number, paint: string, key: object, driver: CharacterId, colors: YetiColorId, boost: boolean, s2: number) => {
-        // Crests throw the buggy clear of the road
-        const crest = Math.max(0, Math.sin((x + scroll) * 0.0072 - 2.1)) ** 2 * 34;
-        const slope = Math.atan((road(x + 24) - road(x - 24)) / 48);
-        ctx.save();
-        ctx.translate(x, road(x) + 12 - crest);
-        ctx.scale(s2, s2);
-        ctx.rotate(slope - crest * 0.004);
-        drawBuggy(ctx, {
-          paint, wheel: t * 20, t, boost, throttle: 1,
-          driver: () => drawStickmanCharacter(ctx, {
-            ...hero, animKey: key, characterId: driver, colorwayId: colors, x: -8, y: 8, facing: 1, scale: 0.86, animTime: t,
-            pose: 'guard',
-          }),
-        });
-        ctx.restore();
-        for (let i = 0; i < 5 && crest < 6; i++) {
-          const q = (t * 3 + i / 5) % 1;
-          ctx.fillStyle = `rgba(255,255,255,${0.7 * (1 - q)})`;
-          ctx.beginPath();
-          ctx.arc(x - 46 * s2 - q * 52, road(x) + 8 - q * 18 * (i % 3), 3 + q * 7, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      };
-      buggy(W * 0.74 + Math.sin(t * 0.7) * 20, '#f97316', foeKey, 'walrus', 'classic_lofi', false, 0.82);
-      buggy(W * 0.34 + Math.sin(t * 0.9 + 1) * 16, '#0ea5e9', heroKey, characterId, colorwayId, Math.sin(t * 0.9 + 1) > 0, 0.98);
+      // The real chase camera on a real circuit, framed to the card
+      const track = buildRaceTrack(6, true);
+      road.current ??= new RoadView(track, LEVEL_THEMES.dawn_village);
+      const s = 1400 + t * 560;
+      const lane = 1.5 + Math.sin(t * 0.8) * 1.1;
+      const steer = Math.cos(t * 0.8) * 0.7;
+      const boost = Math.sin(t * 0.9) > 0.3;
+      const height = (at: number) => roadAt(track, at % track.length).h;
+      road.current.follow({ s, lane, y: height(s), steer, boost, speed: 560 }, dt);
+      const cars = [
+        { s, lane, steer, boost, paint: '#0ea5e9', id: characterId },
+        { s: s + 210 + Math.sin(t * 0.6) * 60, lane: 2.6 + Math.sin(t * 0.5) * 0.4, steer: Math.cos(t * 0.5) * 0.3, boost: false, paint: '#f97316', id: 'walrus' as const },
+        { s: s + 520 + Math.sin(t * 0.4) * 80, lane: 0.5, steer: 0, boost: false, paint: '#e11d48', id: 'ika' as const },
+      ];
+      ctx.save();
+      const zoom = Math.max(H / 675, W / 1200);
+      ctx.translate(W / 2 - 600 * zoom, H - 675 * zoom);
+      ctx.scale(zoom, zoom);
+      road.current.render(ctx, t, 0, cars.map((c, i) => ({
+        s: c.s, lane: c.lane, up: height(c.s),
+        draw: (g, p) => {
+          g.save();
+          g.translate(p.x, p.y);
+          g.scale(p.k * 0.92, p.k * 0.92);
+          const way = getYetiColorway(colorwayId);
+          drawRearBuggy(g, {
+            characterId: c.id, customColors: i === 0 && characterId === 'lofi_yeti' ? { furHex: way.furHex, accentHex: way.accentHex } : undefined,
+            paint: c.paint, t: t + i, wheel: t * 22, steer: c.steer, throttle: 1, boost: c.boost, pose: 'guard', act: 0,
+          });
+          g.restore();
+        },
+      })));
+      ctx.restore();
     } else if (mode === 'frostwell_quest') {
       drawArcticOutpostParallax(ctx, 140 + Math.sin(t * 0.25) * 30, W, floor - 30, '#fbbf24', t);
       ctx.fillStyle = '#e6f4fd';

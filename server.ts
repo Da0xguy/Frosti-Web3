@@ -168,7 +168,7 @@ function normalizeYeti(y: YetiObject): YetiObject {
   };
   const rootHash = computeServerStateRoot(normalized);
   normalized.blockchain = {
-    network: 'sui:testnet',
+    network: 'sui:devnet',
     stateRootHash: normalized.blockchain?.stateRootHash || rootHash,
     walrusBlobId: normalized.blockchain?.walrusBlobId,
     walrusUrl: normalized.blockchain?.walrusUrl,
@@ -1271,7 +1271,7 @@ async function startServer() {
 
     const yeti = normalizeYeti(yetiBase);
     yeti.blockchain = {
-      network: 'sui:testnet',
+      network: 'sui:devnet',
       stateRootHash: computeServerStateRoot(yeti),
       lastTxDigest: digest,
       lastSyncedAt: new Date().toISOString(),
@@ -1388,7 +1388,7 @@ async function startServer() {
         if (anchored && (!blockchain.walrusBlobId || anchored.walrusBlobId === blockchain.walrusBlobId)) break;
       }
       yeti.blockchain = {
-        network: 'sui:testnet',
+        network: 'sui:devnet',
         walrusBlobId: blockchain.walrusBlobId || yeti.blockchain?.walrusBlobId,
         walrusUrl: blockchain.walrusUrl || yeti.blockchain?.walrusUrl,
         lastTxDigest: blockchain.txDigest || blockchain.lastTxDigest || yeti.blockchain?.lastTxDigest,

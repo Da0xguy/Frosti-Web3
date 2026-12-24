@@ -35,7 +35,7 @@ import {
 } from '../src/data/characterRoster';
 
 /** Google and other social-login accounts can only be verified by a Sui node. */
-const zkLoginClients = (['testnet', 'mainnet'] as const).map(
+const zkLoginClients = (['devnet', 'testnet', 'mainnet'] as const).map(
   (network) => new SuiGrpcClient({ network, baseUrl: `https://fullnode.${network}.sui.io:443` })
 );
 
@@ -43,7 +43,7 @@ class InvalidSignature extends Error {}
 
 /** True when `address` signed `message`. Throws only if a Sui node was needed and did not answer. */
 export async function isSignedBy(address: string, message: Uint8Array, signature: string): Promise<boolean> {
-  // A social login is valid until an epoch, and wallets may count epochs on either network
+  // A social login is valid until an epoch, and wallets may count epochs on any of these networks
   const checks = zkLoginClients.map(async (client) => {
     const check = isValidPersonalMessageSignature(message, signature, { address, client });
     const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Sui node timed out')), 20_000).unref());

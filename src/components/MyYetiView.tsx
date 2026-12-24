@@ -43,7 +43,7 @@ import {
   getCharacterSpec,
   resolveCharacterPalette,
 } from '../data/gameCatalog';
-import type { SuiTestnetWalletInfo } from '../lib/blockchain';
+import type { SuiWalletInfo } from '../lib/blockchain';
 import { HeroPreview } from './HeroPreview';
 import { CharacterSelectPanel } from './CharacterSelectPanel';
 
@@ -56,7 +56,7 @@ interface MyYetiViewProps {
   customColors?: CustomCharacterColors;
   onChangeCustomColors: (colors?: CustomCharacterColors) => Promise<void>;
   walletAddress?: string;
-  walletInfo?: SuiTestnetWalletInfo | null;
+  walletInfo?: SuiWalletInfo | null;
   onMintYeti: (
     yetiName: string,
     authMethod: YetiObject['authMethod'],
@@ -522,7 +522,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             </div>
             <div className="flex items-center justify-between gap-2">
               <span>State Version</span>
-              <span className="text-slate-50 tabular-nums">v{yeti.version} · Sui Testnet</span>
+              <span className="text-slate-50 tabular-nums">v{yeti.version} · Sui Devnet</span>
             </div>
           </div>
         </div>
@@ -823,7 +823,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
 
         <div className="grid gap-3 md:grid-cols-3 font-mono text-xs">
           <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3.5 space-y-1">
-            <span className="text-slate-200 block">Sui Wallet &amp; Testnet Balance</span>
+            <span className="text-slate-200 block">Sui Wallet &amp; Devnet Balance</span>
             <span className="text-white font-semibold block truncate">
               {walletAddress
                 ? `${walletAddress.slice(0, 8)}...${walletAddress.slice(-6)}`
@@ -838,7 +838,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                       ? 'profile on Sui'
                       : 'no profile on Sui yet'
                   }`
-                : 'Sui Testnet Anchor Active'}
+                : 'Sui Devnet Anchor Active'}
             </span>
           </div>
 

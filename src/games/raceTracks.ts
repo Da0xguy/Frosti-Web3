@@ -1,7 +1,6 @@
 /** Ten hand-ordered circuits. Shared by the race, the level map and the star goals. */
 
 export const LANES = 4;
-export const LANE_H = 30;
 /** Start line, measured along a lap. */
 export const START_X = 400;
 const BEAT = 880;
@@ -22,6 +21,8 @@ export interface RaceSpec {
   gap: number;
   /** Rolling hills: [height, waves per lap]. */
   hills: [number, number][];
+  /** Bends: [tightness, turns per lap]. */
+  bends: [number, number][];
   beats: Beat[];
   gravity: number;
   /** Rivals shoot back. */
@@ -57,62 +58,72 @@ export interface RaceTrack {
 
 const LAYOUTS: Omit<RaceSpec, 'level' | 'timeLimitSec' | 'parTimeSec' | 'coinGoal'>[] = [
   {
-    laps: 2, goal: 'podium', rivals: 3, pace: 0.8, gap: 0, gravity: 1, armed: false,
+    laps: 2, goal: 'podium', rivals: 3, pace: 0.955, gap: 0, gravity: 1, armed: false,
     hills: [[34, 3], [12, 7]],
+    bends: [[3.4, 2], [2.2, 5]],
     beats: ['coins', 'coast', 'ramp', 'coins', 'rocks', 'boost', 'coins', 'ramp', 'power', 'barrels', 'coins'],
-    twist: 'Gentle hills and one ramp per straight',
+    twist: 'Sweeping bends and one ramp per straight',
   },
   {
-    laps: 2, goal: 'clock', rivals: 3, pace: 0.83, gap: 0, gravity: 1, armed: false,
+    laps: 2, goal: 'clock', rivals: 3, pace: 0.965, gap: 0, gravity: 1, armed: false,
     hills: [[52, 2], [20, 9]],
+    bends: [[4.2, 3], [2.4, 7]],
     beats: ['coast', 'rocks', 'coins', 'slalom', 'boost', 'ramp', 'coins', 'rocks', 'power', 'slalom', 'boost', 'coins'],
     twist: 'Night race. Every checkpoint adds seconds',
   },
   {
-    laps: 2, goal: 'coins', rivals: 3, pace: 0.86, gap: 130, gravity: 1, armed: false,
+    laps: 2, goal: 'coins', rivals: 3, pace: 0.965, gap: 130, gravity: 1, armed: false,
     hills: [[40, 4], [18, 6]],
+    bends: [[4.4, 2], [3.2, 5]],
     beats: ['coins', 'barrels', 'jump', 'coins', 'barrels', 'power', 'slalom', 'coins', 'jump', 'barrels', 'coins', 'boost'],
     twist: 'Rolling barrels and the first crevasses',
   },
   {
-    laps: 3, goal: 'knockout', rivals: 4, pace: 0.88, gap: 140, gravity: 1, armed: true,
+    laps: 3, goal: 'knockout', rivals: 4, pace: 0.98, gap: 140, gravity: 1, armed: true,
     hills: [[62, 3], [10, 11]],
+    bends: [[4.6, 3], [3, 6]],
     beats: ['coast', 'ice', 'coins', 'rocks', 'ice', 'jump', 'power', 'ice', 'slalom', 'coins'],
     twist: 'Sheet ice. Last racer each lap is out',
   },
   {
-    laps: 3, goal: 'boss', rivals: 3, pace: 0.9, gap: 150, gravity: 1, armed: true,
+    laps: 3, goal: 'boss', rivals: 3, pace: 0.985, gap: 150, gravity: 1, armed: true,
     hills: [[22, 2], [9, 8]],
+    bends: [[4.4, 1], [4.2, 4]],
     beats: ['boost', 'ice', 'coins', 'jump', 'power', 'logs', 'ice', 'boost', 'coins', 'double'],
     twist: 'Flat, fast lake with Turbo Phantom ahead',
   },
   {
-    laps: 3, goal: 'podium', rivals: 4, pace: 0.92, gap: 165, gravity: 1, armed: true,
+    laps: 3, goal: 'podium', rivals: 4, pace: 1, gap: 165, gravity: 1, armed: true,
     hills: [[84, 3], [24, 7]],
+    bends: [[5, 3], [3.6, 7]],
     beats: ['coins', 'vents', 'rocks', 'jump', 'vents', 'coins', 'power', 'logs', 'vents', 'jump', 'boost'],
     twist: 'Steep canyon with erupting vents',
   },
   {
-    laps: 3, goal: 'clock', rivals: 4, pace: 0.94, gap: 175, gravity: 1, armed: true,
+    laps: 3, goal: 'clock', rivals: 4, pace: 1.01, gap: 175, gravity: 1, armed: true,
     hills: [[70, 4], [26, 9]],
+    bends: [[5.4, 4], [3.4, 9]],
     beats: ['slalom', 'jump', 'coins', 'barrels', 'double', 'power', 'boost', 'slalom', 'jump', 'coins', 'barrels'],
     twist: 'Crosswinds shove you between lanes',
   },
   {
-    laps: 3, goal: 'coins', rivals: 4, pace: 0.955, gap: 185, gravity: 1, armed: true,
+    laps: 3, goal: 'coins', rivals: 4, pace: 1.02, gap: 185, gravity: 1, armed: true,
     hills: [[46, 5], [30, 8]],
+    bends: [[5.8, 3], [4, 6]],
     beats: ['gate', 'slalom', 'coins', 'double', 'gate', 'barrels', 'coins', 'logs', 'gate', 'jump', 'power', 'coins'],
     twist: 'Thread the neon gates for speed and coins',
   },
   {
-    laps: 3, goal: 'knockout', rivals: 5, pace: 0.97, gap: 260, gravity: 0.6, armed: true,
+    laps: 3, goal: 'knockout', rivals: 5, pace: 1.03, gap: 260, gravity: 0.6, armed: true,
     hills: [[96, 3], [34, 6]],
+    bends: [[5.4, 2], [4.6, 5]],
     beats: ['ramp', 'coins', 'jump', 'rocks', 'double', 'slalom', 'power', 'jump', 'coins', 'barrels', 'double', 'boost'],
-    twist: 'Raced backwards in low gravity',
+    twist: 'Mirrored bends in low gravity',
   },
   {
-    laps: 3, goal: 'boss', rivals: 5, pace: 0.985, gap: 200, gravity: 1, armed: true,
+    laps: 3, goal: 'boss', rivals: 5, pace: 1.04, gap: 200, gravity: 1, armed: true,
     hills: [[88, 4], [30, 9]],
+    bends: [[6.2, 3], [4.4, 8]],
     beats: ['crack', 'vents', 'coins', 'double', 'ice', 'logs', 'power', 'crack', 'barrels', 'jump', 'boost', 'crack', 'coins'],
     twist: 'The road breaks up more every lap',
   },
@@ -161,19 +172,19 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
       coins(at(0.56), 5, (ln + 1 + Math.floor(rand() * 2)) % LANES);
     } else if (beat === 'rocks') {
       const open = lane();
-      for (let l = 0; l < LANES; l++) if (l !== open && (n > 3 || l !== (open + 2) % LANES)) features.push({ kind: 'rock', x: at(0.3) + l * 14, lane: l, z: 0 });
+      for (let l = 0; l < LANES; l++) if (l !== open && (n > 1 || l !== (open + 2) % LANES)) features.push({ kind: 'rock', x: at(0.3) + l * 14, lane: l, z: 0 });
       const second = (open + 1 + Math.floor(rand() * 2)) % LANES;
-      for (let l = 0; l < LANES; l++) if (l !== second && (n > 5 || l % 2 === open % 2)) features.push({ kind: 'rock', x: at(0.82) + l * 12, lane: l, z: 0 });
+      for (let l = 0; l < LANES; l++) if (l !== second && (n > 3 || l % 2 === open % 2)) features.push({ kind: 'rock', x: at(0.82) + l * 12, lane: l, z: 0 });
     } else if (beat === 'slalom') {
-      const rows = n > 6 ? 4 : 3;
+      const rows = 3;
       for (let r = 0; r < rows; r++) {
         const side = r % 2;
         for (const l of side ? [0, 1] : [2, 3]) features.push({ kind: 'rock', x: at(0.08 + (r * 0.9) / rows), lane: l, z: 0 });
         coins(at(0.08 + (r * 0.9) / rows) - 40, 2, side ? 3 : 0);
       }
     } else if (beat === 'barrels') {
-      for (let b = 0; b < (n > 6 ? 4 : 3); b++) {
-        features.push({ kind: 'barrel', x: at(0.12 + b * 0.24), lane: lane(), z: 0, roam: n >= 3 ? 0.7 + n * 0.06 : 0 });
+      for (let b = 0; b < (n > 4 ? 4 : 3); b++) {
+        features.push({ kind: 'barrel', x: at(0.12 + b * 0.24), lane: lane(), z: 0, roam: n >= 2 ? 0.7 + n * 0.07 : 0 });
       }
     } else if (beat === 'logs') {
       for (const f of n > 7 ? [0.15, 0.5, 0.85] : [0.25, 0.75]) {
@@ -213,12 +224,10 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
       coins(at(0.3), 4, lane(), 70);
     } else if (beat === 'power') {
       const l = lane();
+      // One pickup per race, guarded from the second level on
       features.push({ kind: 'power', x: at(0.25), lane: l, z: 26, power: nextPower() });
-      features.push({ kind: 'power', x: at(0.25), lane: (l + 2) % LANES, z: 26, power: nextPower() });
-      if (!calm && n > 2) features.push({ kind: 'rock', x: at(0.6), lane: l, z: 0 });
+      if (!calm && n > 1) features.push({ kind: 'rock', x: at(0.6), lane: l, z: 0 });
     }
-    // Pickups never sit only in the power beat
-    if (beat === 'boost' && i % 2 === 1) features.push({ kind: 'power', x: at(0.92), lane: lane(), z: 26, power: nextPower() });
   });
 
   const length = START_X + 500 + beats.length * BEAT;
@@ -227,17 +236,32 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
   const spec: RaceSpec = {
     ...layout,
     level: n,
-    timeLimitSec: Math.round(seconds * (1.62 - n * 0.035)),
+    timeLimitSec: Math.round(seconds * (1.4 - n * 0.022) * (layout.goal === 'clock' ? 0.8 : layout.goal === 'coins' ? 0.92 : 1)),
     parTimeSec: Math.round(seconds * 1.06),
-    coinGoal: Math.round(coinCount * (0.55 + n * 0.02)),
+    coinGoal: Math.round(coinCount * (0.62 + n * 0.022)),
   };
   const track: RaceTrack = { spec, length, features, zones, ramps, coinCount };
   cache.set(key, track);
   return track;
 }
 
-/** Road height and slope at a lap position. Loops without a seam. */
-export function roadAt(track: RaceTrack, x: number): { h: number; m: number } {
+/** Sideways offset, heading and curvature of the road. Positive curvature turns right. */
+export function bendAt(track: RaceTrack, x: number): { c: number; m: number; k: number } {
+  let c = 0;
+  let m = 0;
+  let k = 0;
+  for (const [tight, turns] of track.spec.bends) {
+    const w = (Math.PI * 2 * turns) / track.length;
+    const a = tight * 1e-4;
+    c -= (a / (w * w)) * Math.sin(w * x);
+    m -= (a / w) * Math.cos(w * x);
+    k += a * Math.sin(w * x);
+  }
+  return { c, m, k };
+}
+
+/** Height and slope of the land, without the ramps built on it. */
+export function hillAt(track: RaceTrack, x: number): { h: number; m: number } {
   let h = 0;
   let m = 0;
   for (const [amp, k] of track.spec.hills) {
@@ -245,6 +269,12 @@ export function roadAt(track: RaceTrack, x: number): { h: number; m: number } {
     h += amp * (1 - Math.cos(w * x));
     m += amp * w * Math.sin(w * x);
   }
+  return { h, m };
+}
+
+/** Road height and slope at a lap position. Loops without a seam. */
+export function roadAt(track: RaceTrack, x: number): { h: number; m: number } {
+  let { h, m } = hillAt(track, x);
   for (const r of track.ramps) {
     if (x >= r.x && x < r.x + r.w) {
       const u = (x - r.x) / r.w;

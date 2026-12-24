@@ -9,8 +9,8 @@ const PACKAGE_ID = (process.env.VITE_PLAYER_PROFILE_PACKAGE_ID || '').trim();
 const configured = PACKAGE_ID.startsWith('0x') && isValidSuiAddress(normalizeSuiAddress(PACKAGE_ID));
 
 const client = new SuiGrpcClient({
-  network: process.env.SUI_NETWORK || 'testnet',
-  baseUrl: process.env.SUI_RPC_URL || 'https://fullnode.testnet.sui.io:443',
+  network: process.env.SUI_NETWORK || 'devnet',
+  baseUrl: process.env.SUI_RPC_URL || 'https://fullnode.devnet.sui.io:443',
 });
 
 /** Field order mirrors PlayerProfile in player_profile.move. */

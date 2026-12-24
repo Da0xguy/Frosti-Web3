@@ -2449,7 +2449,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     const spawnDropBurst = (x: number, y: number, count: number, includePowerUp = false) => {
       const st = stateRef.current;
       if (!st) return;
-      if (includePowerUp && Math.random() < 0.28) {
+      if (includePowerUp && Math.random() < 0.06) {
         const hurt = st.player.hp < st.player.maxHp * 0.5;
         const kinds: Pickup2D['kind'][] = hurt ? ['medkit', 'shield'] : ['frost_blade', 'triple_shot', 'rage', 'shield'];
         st.pickups.push({

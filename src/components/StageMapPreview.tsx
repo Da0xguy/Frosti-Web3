@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import type { GameModeId, LevelConfig } from '../types';
 import { buildQuestMap } from '../games/questMaps';
-import { buildRaceTrack, roadAt } from '../games/raceTracks';
+import { bendAt, buildRaceTrack } from '../games/raceTracks';
 import { DECK_FLOORS, RAID_FLOOR_Y, RunCourse, buildRaidMap, buildStationMap } from '../lib/stageMaps';
 
 /** Miniature of the level exactly as it will be built when it starts. */
@@ -13,33 +13,38 @@ export const StageMapPreview: React.FC<{ mode: GameModeId; level: LevelConfig }>
 
   const { box, art } = useMemo(() => {
     if (mode === 'car_racing') {
+      // Seen from above: one lap unrolled, with its bends
       const track = buildRaceTrack(spec, safe);
       const k = 3600 / track.length;
-      const road = (x: number) => 520 - roadAt(track, x).h * 0.9;
-      const strip = (a: number, b: number) => {
-        const n = Math.max(2, Math.ceil((b - a) / 40));
-        const xs = Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n);
-        return `M${xs.map((x) => `${(x * k).toFixed(1)} ${road(x).toFixed(1)}`).join('L')}L${(b * k).toFixed(1)} 640L${(a * k).toFixed(1)} 640Z`;
+      const mid = (x: number) => 440 + Math.max(-95, Math.min(95, bendAt(track, x).c * 0.2));
+      const lane = (x: number, l: number) => mid(x) + (l - 1.5) * 36;
+      const line = (a: number, b: number) => {
+        const n = Math.max(2, Math.ceil((b - a) / 60));
+        return `M${Array.from({ length: n + 1 }, (_, i) => a + ((b - a) * i) / n).map((x) => `${(x * k).toFixed(1)} ${mid(x).toFixed(1)}`).join('L')}`;
       };
       return {
-        box: '0 230 3600 420',
+        box: '-40 230 3680 420',
         art: (
           <>
-            <path d={strip(0, track.length)} fill="#35527a" stroke={accent} strokeWidth={9} />
-            {track.zones.map((z, i) =>
-              z.kind === 'ice'
-                ? <path key={i} d={strip(z.x, z.x + z.w)} fill="#a5f3fc" opacity={0.75} />
-                : <rect key={i} x={z.x * k} y={road(z.x) - 60} width={Math.max(16, z.w * k)} height={500} fill={z.kind === 'crack' ? '#7c2d12' : '#050c18'} />
-            )}
+            <path d={line(0, track.length)} fill="none" stroke={accent} strokeWidth={176} strokeLinejoin="round" />
+            <path d={line(0, track.length)} fill="none" stroke="#2b4568" strokeWidth={158} strokeLinejoin="round" />
+            <path d={line(0, track.length)} fill="none" stroke="#e2e8f0" strokeOpacity={0.45} strokeWidth={5} strokeDasharray="34 30" />
+            {track.zones.map((z, i) => (
+              <path
+                key={i} d={line(z.x, z.x + Math.max(z.w, 70))} fill="none" strokeWidth={z.kind === 'ice' ? 158 : 184}
+                stroke={z.kind === 'ice' ? '#a5f3fc' : z.kind === 'crack' ? '#7c2d12' : '#050c18'}
+              />
+            ))}
+            {track.ramps.map((r, i) => <path key={i} d={line(r.x, r.x + r.w)} fill="none" stroke="#fde047" strokeWidth={158} strokeOpacity={0.75} />)}
             {track.features.map((f, i) => {
-              const x = f.x * k;
-              const y = road(f.x);
               if (f.kind === 'coin') return null;
-              if (f.kind === 'boost' || f.kind === 'gate') return <rect key={i} x={x - 16} y={y - 30} width={32} height={18} fill={f.kind === 'gate' ? '#e879f9' : '#22d3ee'} />;
-              if (f.kind === 'power') return <circle key={i} cx={x} cy={y - 74} r={17} fill="#fde047" />;
-              return <circle key={i} cx={x} cy={y - 24} r={15} fill="#fb7185" />;
+              const x = f.x * k;
+              const y = lane(f.x, f.lane);
+              if (f.kind === 'boost' || f.kind === 'gate') return <rect key={i} x={x - 18} y={y - 13} width={36} height={26} rx={5} fill={f.kind === 'gate' ? '#e879f9' : '#22d3ee'} />;
+              if (f.kind === 'power') return <circle key={i} cx={x} cy={y} r={24} fill="#fde047" stroke="#ffffff" strokeWidth={6} />;
+              return <circle key={i} cx={x} cy={y} r={14} fill="#fb7185" />;
             })}
-            <path d="M70 500V330L150 356L70 384" fill="#34d399" stroke="#34d399" strokeWidth={9} />
+            <path d={`M${400 * k} ${mid(400) - 88}V${mid(400) + 88}`} stroke="#ffffff" strokeWidth={22} strokeDasharray="16 12" />
           </>
         ),
       };

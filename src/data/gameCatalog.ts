@@ -46,7 +46,7 @@ export const GAME_MODES: GameModeSpec[] = [
     subtitle: '10 circuits · Ramps, flips and crevasses · 2 boss rivals',
     description:
       'Race the crew in snow buggies over ten side-view circuits. Switch lanes, launch off ramps, flip for boost, and knock rivals aside with ice blades and a frost cannon.',
-    controlsSummary: 'A / D Brake and Gas · W / S Lanes · K Hop and Flip · Space Nitro · J Cannon · U Blade · L Blade Storm',
+    controlsSummary: 'A / D Steer · W / S Gas and Brake · K Hop and Flip · Space Nitro · J Cannon · U Blade · L Blade Storm',
     supportsTunnel: false,
   },
   {

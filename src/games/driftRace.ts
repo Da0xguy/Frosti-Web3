@@ -1,16 +1,20 @@
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind, YetiColorId } from '../types';
 import { CHARACTER_ROSTER, getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
-import { drawGust, drawStageBackdrop, mixHex, withAlpha } from '../lib/stageBackdrops';
+import { drawGust, withAlpha } from '../lib/stageBackdrops';
 import { windGust } from '../lib/platformerPhysics';
 import { soundEngine } from '../lib/sound';
-import { StrikeFx } from '../lib/strikeFx';
-import { drawPowerUpIcon, drawStickmanCharacter, type StickmanPose } from '../lib/stickmanRenderer';
+import { getYetiColorway } from '../data/gameCatalog';
+import type { StickmanPose } from '../lib/stickmanRenderer';
 import {
   Banner, VIEW_H, VIEW_W, clamp,
   type HeldInput, type StageButton, type StageEngine, type StageHero, type StageHud, type StageResult,
 } from './engine';
-import { LANES, LANE_H, START_X, buildRaceTrack, roadAt, type RaceFeature, type RaceTrack } from './raceTracks';
+import { LANES, START_X, bendAt, buildRaceTrack, roadAt, type RaceFeature, type RaceTrack } from './raceTracks';
+import { drawRearBuggy } from './rearBuggy';
+import { RoadFx } from './roadFx';
+import { drawMine, drawRoadFeature } from './roadProps';
+import { LANE_W, RoadView, type RoadItem, type Spot } from './roadView';
 
 const TOP_SPEED = 620;
 const GRAVITY = 1500;
@@ -80,7 +84,7 @@ export class DriftRace implements StageEngine {
   private readonly theme: LevelThemeSpec;
   private readonly laps: number;
   private readonly finishS: number;
-  private readonly mirrored: boolean;
+  private readonly view: RoadView;
   private readonly g: number;
   private readonly wind: number;
   private readonly night: boolean;
@@ -89,7 +93,7 @@ export class DriftRace implements StageEngine {
   private readonly racers: Racer[] = [];
   private readonly me: Racer;
   private readonly boss: Racer | null = null;
-  private readonly fx = new StrikeFx();
+  private readonly fx = new RoadFx((s, lane, up) => this.view.onLane(s, lane, up));
   private readonly banner = new Banner();
   private readonly gone = new Map<RaceFeature, number>();
   private readonly coinLap = new Map<RaceFeature, number>();
@@ -120,8 +124,6 @@ export class DriftRace implements StageEngine {
   private lapSeen = 0;
   private lastCall = false;
   private nagLap = -1;
-  private camS = 0;
-  private camY = 0;
   private ending = 0;
   private endWon = false;
   private headline = '';
@@ -135,7 +137,7 @@ export class DriftRace implements StageEngine {
     const { spec } = this.track;
     this.laps = this.endless ? 99 : this.calm ? 1 : spec.laps;
     this.finishS = START_X + this.laps * this.track.length;
-    this.mirrored = Boolean(level.isReversedTrack);
+    this.view = new RoadView(this.track, this.theme);
     this.g = GRAVITY * spec.gravity;
     this.wind = level.signatureMechanic === 'wind_gusts' ? level.windStrength ?? 1 : (spec.level === 10 ? 0.6 : 0);
     this.night = Boolean(level.isNightLevel) && level.signatureMechanic === 'night_visibility';
@@ -175,8 +177,7 @@ export class DriftRace implements StageEngine {
     }
     this.me.s = START_X - 60;
     for (const r of this.racers) r.y = roadAt(this.track, r.s).h;
-    this.camS = this.me.s;
-    this.camY = this.me.y;
+    this.follow(0);
     this.lapSeen = 0;
     this.banner.show(spec.twist, this.goalText(), this.theme.accentHex, 2.6);
   }
@@ -272,7 +273,7 @@ export class DriftRace implements StageEngine {
     r.vy = HOP + r.v * Math.max(-0.1, roadAt(this.track, this.lapX(r.s)).m) * 0.6;
     r.squash = -0.18;
     if (r.isPlayer) soundEngine.playDash();
-    this.fx.dust(r.s, this.groundY(r), 6, this.theme.particleHex, -80);
+    this.fx.dust(r.s, r.lane, r.y, 6, this.theme.particleHex);
   }
 
   private nitro(): void {
@@ -347,7 +348,7 @@ export class DriftRace implements StageEngine {
       s: r.s + 74, lane: r.lane, y: r.y + 52, v: r.v + (mega ? 1150 : 940), vl: laneV, from: r, life: 0.85, mega,
       color: mega ? '#facc15' : r.isPlayer ? '#7dd3fc' : '#fb7185',
     });
-    this.fx.muzzle(r.s + 72, this.groundLine(r.lane) - r.y - 54, 0, mega ? '#facc15' : '#fbbf24', mega ? 1.7 : 1);
+    this.fx.muzzle(r.s + 72, r.lane, r.y + 54, mega ? '#facc15' : '#fbbf24', mega ? 1.7 : 1);
   }
 
   private swing(r: Racer): void {
@@ -364,7 +365,7 @@ export class DriftRace implements StageEngine {
 
   step(dt: number, held: HeldInput): void {
     if (this.result) return;
-    this.held = this.mirrored ? { ...held, left: held.right, right: held.left } : held;
+    this.held = held;
     this.fx.update(dt);
     this.banner.update(dt);
     if (this.freeze > 0) {
@@ -398,10 +399,14 @@ export class DriftRace implements StageEngine {
     this.countLaps();
 
     const me = this.me;
-    this.camS += (me.s + clamp(me.v * 0.16, 0, 130) - this.camS) * (1 - Math.exp(-9 * dt));
-    this.camY += (me.y * 0.72 - this.camY) * (1 - Math.exp(-5 * dt));
-    soundEngine.setEngine(me.v / TOP_SPEED + (me.air ? 0.15 : 0), this.held.right || me.boost > 0 ? 1 : 0.25);
+    this.follow(dt);
+    soundEngine.setEngine(me.v / TOP_SPEED + (me.air ? 0.15 : 0), this.held.up || me.boost > 0 ? 1 : 0.4);
     if (this.boss || this.lapOf(me.s) === this.laps - 1) soundEngine.setMusicIntensity(1);
+  }
+
+  private follow(dt: number): void {
+    const { me } = this;
+    this.view.follow({ s: me.s, lane: me.lane, y: me.y, steer: clamp(me.laneV / 3.2, -1, 1), boost: me.boost > 0, speed: me.v }, dt);
   }
 
   private drive(r: Racer, dt: number): void {
@@ -421,8 +426,8 @@ export class DriftRace implements StageEngine {
     r.squash *= Math.exp(-9 * dt);
 
     if (r.isPlayer && !done) {
-      gas = this.held.right ? 1 : this.held.left ? -1 : 0.55;
-      steer = (this.held.down ? 1 : 0) - (this.held.up ? 1 : 0);
+      gas = this.held.down ? -1 : this.held.up ? 1 : 0.86;
+      steer = (this.held.right ? 1 : 0) - (this.held.left ? 1 : 0);
     } else if (done) {
       gas = -0.3;
     } else {
@@ -438,7 +443,7 @@ export class DriftRace implements StageEngine {
 
     // Close races: rivals ease off far ahead and push when dropped
     const lead = r.isPlayer ? 0 : (r.s - this.me.s) / 1500;
-    const band = r.isPlayer ? 1 : clamp(1 - lead * 0.09, 0.88, 1.1);
+    const band = r.isPlayer ? 1 : clamp(1 - lead * 0.07, 0.93, 1.12);
     const top = r.topSpeed * band * (r.boost > 0 ? 1.42 : 1) * (r.rageT > 0 ? 1.14 : 1);
 
     if (!r.air) {
@@ -453,6 +458,8 @@ export class DriftRace implements StageEngine {
     const grip = icy ? 3.2 : r.air ? 4 : 13;
     r.laneV += (steer * 3.5 - r.laneV) * (1 - Math.exp(-grip * dt)) + gust * 2.2 * dt;
     r.lane += r.laneV * dt * clamp(r.v / 260, 0.35, 1);
+    // Bends throw the buggy outward, twice as hard on ice
+    if (!r.air) r.lane -= ((bendAt(this.track, x).k * r.v * r.v) / LANE_W) * (icy ? 0.4 : 0.2) * dt;
     if (r.lane < 0 || r.lane > LANES - 1) {
       r.lane = clamp(r.lane, 0, LANES - 1);
       r.laneV *= -0.2;
@@ -494,7 +501,7 @@ export class DriftRace implements StageEngine {
     }
     r.wheel += (r.v * dt) / 17;
     if (!r.air && r.v > 260 && Math.random() < dt * (r.boost > 0 ? 46 : 16)) {
-      this.fx.dust(r.s - 40, this.groundY(r), 1, r.boost > 0 ? '#fdba74' : withAlpha(this.theme.groundHex, 0.8), -90);
+      this.fx.dust(r.s - 40, r.lane, r.y, 1, r.boost > 0 ? '#fdba74' : withAlpha(this.theme.groundHex, 0.8));
     }
     this.cut(r);
   }
@@ -521,7 +528,7 @@ export class DriftRace implements StageEngine {
     }
     r.flip = 0;
     r.vy = r.v * m;
-    this.fx.dust(r.s, this.groundY(r), 9, this.theme.particleHex, -40);
+    this.fx.dust(r.s, r.lane, r.y, 9, this.theme.particleHex);
   }
 
   /** Into the crevasse: winched out on the far side. */
@@ -549,7 +556,7 @@ export class DriftRace implements StageEngine {
     if (r.shieldT > 0) {
       r.shieldT = 0;
       r.invuln = 0.8;
-      this.fx.ring(r.s, this.bodyY(r), 70, '#38bdf8');
+      this.fx.ring(r.s, r.lane, r.y + 34, 70, '#38bdf8');
       if (r.isPlayer) soundEngine.playClash();
       return;
     }
@@ -557,11 +564,11 @@ export class DriftRace implements StageEngine {
     r.spin = Math.max(r.spin, 0.42);
     r.invuln = 0.9;
     r.flash = 0.18;
-    this.fx.impact(r.s + 30, this.bodyY(r), -1, '#fde68a', 0.8);
+    this.fx.impact(r.s + 30, r.lane, r.y + 34, '#fde68a', 0.8);
     if (r.isPlayer) {
       this.hurt(r, damage);
       soundEngine.playPunch(true);
-      if (label) this.fx.label(r.s, this.bodyY(r) - 60, label, '#fda4af', 20);
+      if (label) this.fx.label(r.s, r.lane, r.y + 94, label, '#fda4af', 20);
     }
   }
 
@@ -569,9 +576,9 @@ export class DriftRace implements StageEngine {
     const dealt = Math.round(damage * r.toughness * (r.isPlayer ? this.level.enemyDamageMult || 1 : 1));
     r.hp = Math.max(0, r.hp - dealt);
     if (r.isPlayer) {
-      this.fx.label(r.s, this.bodyY(r) - 40, `-${dealt}`, '#fb7185', 20);
+      this.fx.label(r.s, r.lane, r.y + 74, `-${dealt}`, '#fb7185', 20);
       if (r.hp <= 0) {
-        this.fx.shards(r.s, this.bodyY(r), '#cbd5e1', 18, 420);
+        this.fx.shards(r.s, r.lane, r.y + 34, '#cbd5e1', 18, 420);
         soundEngine.playExplosion();
         this.end(false, 'Buggy wrecked');
       }
@@ -603,22 +610,24 @@ export class DriftRace implements StageEngine {
       }
       r.wantLane = best;
       // Skill grows with the level: early rivals miss some jumps
-      const alert = Math.random() < 0.72 + this.track.spec.level * 0.028;
+      const alert = Math.random() < 0.82 + this.track.spec.level * 0.018;
       const ahead = this.track.features.some((f) => f.kind === 'log' && f.x - x > 20 && f.x - x < 105);
       if (!r.air && alert && (ahead || this.zoneAt(r.s + 60, lap) === 'gap')) this.hop(r);
       if (this.track.spec.armed && r.fireCd === 0 && this.time > 6) {
         const target = this.racers.find((o) => o !== r && !o.out && o.s > r.s + 90 && o.s < r.s + 620 && Math.abs(o.lane - r.lane) < 0.7);
         if (target) {
           this.shoot(r);
-          r.fireCd = (r.boss ? 1.5 : 3.6) - this.track.spec.level * 0.1 + Math.random();
+          r.fireCd = (r.boss ? 1.4 : 3) - this.track.spec.level * 0.1 + Math.random();
           if (Math.abs(r.s - this.me.s) < 900) soundEngine.playGunshot('burst');
         }
       }
       const near = this.me;
-      if (r.act === 0 && !near.out && Math.abs(near.s - r.s) < 88 && Math.abs(near.lane - r.lane) < 1.25 && this.track.spec.level >= 4 && Math.random() < 0.12) {
+      if (r.act === 0 && !near.out && Math.abs(near.s - r.s) < 88 && Math.abs(near.lane - r.lane) < 1.25 && this.track.spec.level >= 3 && Math.random() < 0.14) {
         this.swing(r);
       }
     }
+    // Rivals burn nitro to chase you down, more often on later tracks
+    if (!r.boss && r.boost === 0 && !r.air && r.s < this.me.s + 260 && Math.random() < dt * (0.16 + this.track.spec.level * 0.016)) this.boostRacer(r, 0.9);
     if (r.boss) {
       const weak = r.hp < r.maxHp * 0.5;
       if (r.mineCd === 0 && r.s > this.me.s) {
@@ -637,7 +646,7 @@ export class DriftRace implements StageEngine {
     const p = 1 - r.act / r.actDur;
     if (p < 0.22) return;
     if (r.bladeHits.size === 0 && p < 0.5) {
-      this.fx.slash(r.s + 14, this.bodyY(r) - 16, 1, r.bladeStep, r.color, 104, () => [r.s + 14, this.bodyY(r) - 16]);
+      this.fx.slash(() => [r.s + 14, r.lane, r.y + 50], r.bladeStep === 2 ? -1 : 1, r.bladeStep, r.color, 104);
       r.bladeHits.add(r);
     }
     for (const o of this.racers) {
@@ -656,7 +665,7 @@ export class DriftRace implements StageEngine {
       this.shots = this.shots.filter((q) => {
         const parry = !q.from.isPlayer && Math.abs(q.s - r.s) < 100 && Math.abs(q.lane - r.lane) < 0.8;
         if (parry) {
-          this.fx.impact(q.s, this.groundLine(q.lane) - q.y, -1, '#e0f2fe', 0.5);
+          this.fx.impact(q.s, q.lane, q.y, '#e0f2fe', 0.5);
           soundEngine.playClash();
         }
         return !parry;
@@ -679,8 +688,8 @@ export class DriftRace implements StageEngine {
       this.score += 60;
       this.charge = Math.min(100, this.charge + 14);
       this.freeze = heavy ? 0.075 : 0.045;
-      this.fx.impact(to.s - dir * 18, this.bodyY(to), dir, blade ? '#bae6fd' : '#fde68a', heavy ? 1.3 : 0.9);
-      this.fx.label(to.s, this.bodyY(to) - 52, String(dealt), heavy ? '#fde047' : '#ffffff', heavy ? 26 : 20);
+      this.fx.impact(to.s - dir * 18, to.lane, to.y + 34, blade ? '#bae6fd' : '#fde68a', heavy ? 1.3 : 0.9);
+      this.fx.label(to.s, to.lane, to.y + 86, String(dealt), heavy ? '#fde047' : '#ffffff', heavy ? 26 : 20);
       if (blade) soundEngine.playBladeHit(heavy);
       else soundEngine.playPunch(true);
       if (to.boss) {
@@ -689,8 +698,8 @@ export class DriftRace implements StageEngine {
           to.out = true;
           this.knockouts += 1;
           this.score += 800;
-          this.fx.shards(to.s, this.bodyY(to), to.color, 24, 460);
-          this.fx.ring(to.s, this.bodyY(to), 150, '#fde047', 0.6);
+          this.fx.shards(to.s, to.lane, to.y + 34, to.color, 24, 460);
+          this.fx.ring(to.s, to.lane, to.y + 34, 150, '#fde047', 0.6);
           soundEngine.playExplosion();
           this.banner.show(`${to.name} wrecked`, 'Bring it home', '#fde047', 2);
         }
@@ -716,7 +725,7 @@ export class DriftRace implements StageEngine {
     this.overdriveTick = 0.24;
     me.pose = 'spin';
     me.act = me.actDur = 0.26;
-    this.fx.slash(me.s, this.bodyY(me) - 10, 1, 4, me.color, 128, () => [me.s, this.bodyY(me) - 10]);
+    this.fx.slash(() => [me.s, me.lane, me.y + 44], 1, 4, me.color, 128);
     soundEngine.playSlash(3);
     this.launch(me, 0, false);
     this.launch(me, 2.2, false);
@@ -749,7 +758,7 @@ export class DriftRace implements StageEngine {
           back.v -= shove * 1.1;
           if ((a.isPlayer || b.isPlayer) && shove > 40) {
             soundEngine.playPunch(false);
-            this.fx.impact(back.s + 40, this.bodyY(back), -1, '#fde68a', 0.3);
+            this.fx.impact(back.s + 40, back.lane, back.y + 34, '#fde68a', 0.3);
           }
         }
       }
@@ -770,16 +779,17 @@ export class DriftRace implements StageEngine {
     const mult = Math.min(8, this.chain);
     this.score += points * mult;
     this.charge = Math.min(100, this.charge + charge + mult);
-    this.fx.label(this.me.s, this.bodyY(this.me) - 74, mult > 1 ? `${name} x${mult}` : name, mult >= 5 ? '#fb7185' : mult >= 3 ? '#fdba74' : '#fde047', 20 + mult * 2);
+    this.fx.label(this.me.s, this.me.lane, this.me.y + 108, mult > 1 ? `${name} x${mult}` : name, mult >= 5 ? '#fb7185' : mult >= 3 ? '#fdba74' : '#fde047', 20 + mult * 2);
     soundEngine.playChain(mult);
   }
 
   private smash(f: RaceFeature, by: Racer): void {
     this.gone.set(f, this.time + 9);
     const s = by.s + (f.x - this.lapX(by.s));
-    const y = this.groundLine(this.laneOf(f)) - roadAt(this.track, f.x).h - 20;
-    this.fx.shards(s, y, f.kind === 'rock' ? '#bfdbfe' : '#fb923c', 12, 300);
-    this.fx.impact(s, y, 1, '#fde68a', 0.6);
+    const lane = this.laneOf(f);
+    const up = roadAt(this.track, f.x).h + 20;
+    this.fx.shards(s, lane, up, f.kind === 'rock' ? '#bfdbfe' : '#fb923c', 12, 300);
+    this.fx.impact(s, lane, up, '#fde68a', 0.6);
     if (f.kind === 'rock') soundEngine.playIceShatter();
     else soundEngine.playExplosion();
     this.smashed += 1;
@@ -805,7 +815,7 @@ export class DriftRace implements StageEngine {
           this.score += 20;
           this.charge = Math.min(100, this.charge + 1.6);
           soundEngine.playPickup('drop');
-          this.fx.impact(r.s + dx, this.groundLine(lane) - roadAt(this.track, f.x).h - f.z, 1, '#fde047', 0);
+          this.fx.ring(r.s + dx, lane, roadAt(this.track, f.x).h + f.z, 26, '#fde047', 0.22);
         }
         continue;
       }
@@ -816,7 +826,8 @@ export class DriftRace implements StageEngine {
       }
       if (f.kind === 'power') {
         if (!r.isPlayer || Math.abs(dx) > 48 || side > 0.62 || Math.abs(up) > 90) continue;
-        this.gone.set(f, this.time + 11);
+        // Used up for the rest of the race; endless runs get it back
+        this.gone.set(f, this.endless ? this.time + 40 : Infinity);
         this.collect(f.power ?? 'shield');
         continue;
       }
@@ -841,7 +852,7 @@ export class DriftRace implements StageEngine {
         r.airTime = 0;
         r.vy = 620;
         r.v = Math.max(r.v, 420);
-        this.fx.dust(r.s, this.groundY(r), 14, '#fecaca', 0);
+        this.fx.dust(r.s, r.lane, r.y, 14, '#fecaca');
         if (r.isPlayer) {
           soundEngine.playNitro();
           if (r.shieldT <= 0) this.hurt(r, 4);
@@ -864,7 +875,7 @@ export class DriftRace implements StageEngine {
   private collect(kind: NonNullable<RaceFeature['power']>): void {
     const me = this.me;
     soundEngine.playPickup('power');
-    this.fx.ring(me.s, this.bodyY(me), 80, '#7dd3fc');
+    this.fx.ring(me.s, me.lane, me.y + 34, 80, '#7dd3fc');
     const tell: Record<typeof kind, [string, string]> = {
       shield: ['Shield up', '#38bdf8'],
       magnet: ['Coin magnet', '#c084fc'],
@@ -897,7 +908,7 @@ export class DriftRace implements StageEngine {
         if (o === q.from || o.out || Math.abs(o.s - q.s) > 48 || Math.abs(o.lane - q.lane) > 0.62 || Math.abs(o.y + 30 - q.y) > 62) continue;
         if (o.shieldT > 0) {
           o.shieldT = 0;
-          this.fx.ring(o.s, this.bodyY(o), 70, '#38bdf8');
+          this.fx.ring(o.s, o.lane, o.y + 34, 70, '#38bdf8');
           return false;
         }
         this.strike(q.from, o, q.mega ? 95 : 24, false);
@@ -908,8 +919,7 @@ export class DriftRace implements StageEngine {
         for (const f of this.track.features) {
           if ((f.kind === 'rock' || f.kind === 'barrel') && Math.abs(f.x - x) < 26 && Math.abs(this.laneOf(f) - q.lane) < 0.5 && !this.isGone(f)) {
             this.gone.set(f, this.time + 9);
-            const y = this.groundLine(q.lane) - q.y;
-            this.fx.shards(q.s, y, f.kind === 'rock' ? '#bfdbfe' : '#fb923c', 10, 260);
+            this.fx.shards(q.s, q.lane, q.y, f.kind === 'rock' ? '#bfdbfe' : '#fb923c', 10, 260);
             if (f.kind === 'rock') soundEngine.playIceShatter();
             else soundEngine.playExplosion();
             this.smashed += 1;
@@ -927,8 +937,8 @@ export class DriftRace implements StageEngine {
       mn.life -= dt;
       for (const r of this.racers) {
         if (r.boss || r.out || r.invuln > 0 || Math.abs(r.s - mn.s) > 40 || Math.abs(r.lane - mn.lane) > 0.6 || r.y - mn.y > 34) continue;
-        this.fx.ring(mn.s, this.groundLine(mn.lane) - mn.y - 14, 110, '#22d3ee', 0.5);
-        this.fx.shards(mn.s, this.groundLine(mn.lane) - mn.y - 14, '#a5f3fc', 12, 320);
+        this.fx.ring(mn.s, mn.lane, mn.y + 14, 110, '#22d3ee', 0.5);
+        this.fx.shards(mn.s, mn.lane, mn.y + 14, '#a5f3fc', 12, 320);
         this.crash(r, 12, 0.4);
         if (r.isPlayer) soundEngine.playExplosion();
         return false;
@@ -949,7 +959,7 @@ export class DriftRace implements StageEngine {
       if (goal === 'clock' && !this.calm && !this.endless && cp < this.laps * 4) {
         const add = (this.startTime * 0.55) / (this.laps * 4 - 1);
         this.timeLeft += add;
-        this.fx.label(me.s, this.bodyY(me) - 80, `+${add.toFixed(1)}s`, '#4ade80', 24);
+        this.fx.label(me.s, me.lane, me.y + 114, `+${add.toFixed(1)}s`, '#4ade80', 24);
         soundEngine.playPickup('gem');
       } else if (this.endless) {
         this.timeLeft = Math.min(900, this.timeLeft + 4);
@@ -1025,7 +1035,7 @@ export class DriftRace implements StageEngine {
       this.score += 500 + Math.round(this.timeLeft * 6);
       this.banner.show(headline, '', '#fde047', 1.7);
       soundEngine.playLap(true);
-      for (let i = 0; i < 3; i++) this.fx.shards(this.me.s + i * 60, this.bodyY(this.me) - 70, ['#fde047', '#7dd3fc', '#fb7185'][i], 14, 420);
+      for (let i = 0; i < 3; i++) this.fx.shards(this.me.s + i * 60, this.me.lane, this.me.y + 104, ['#fde047', '#7dd3fc', '#fb7185'][i], 14, 420);
     } else this.banner.show(headline, '', '#fda4af', 1.3);
   }
 
@@ -1088,463 +1098,197 @@ export class DriftRace implements StageEngine {
 
   // --- drawing --------------------------------------------------------------
 
-  /** Screen line of a lane at road height 0. */
-  private groundLine(lane: number): number {
-    return lane * LANE_H;
-  }
-
-  private groundY(r: Racer): number {
-    return this.groundLine(r.lane) - r.y;
-  }
-
-  private bodyY(r: Racer): number {
-    return this.groundY(r) - 34;
-  }
-
   draw(ctx: CanvasRenderingContext2D, t: number): void {
-    const { theme, track } = this;
-    const shake = this.fx.shake;
-    const ground = 455;
-    ctx.save();
-    if (this.mirrored) {
-      ctx.translate(VIEW_W, 0);
-      ctx.scale(-1, 1);
+    const { me, theme } = this;
+    const { shake } = this.fx;
+    const items: RoadItem[] = [];
+    const lapLen = this.track.length;
+    const from = me.s - 260;
+    const to = me.s + 3300;
+    for (let lap = Math.floor(from / lapLen); lap <= Math.floor(to / lapLen); lap++) {
+      for (const f of this.track.features) {
+        const s = f.x + lap * lapLen;
+        if (s < from || s > to || s < START_X - 1 || this.isGone(f)) continue;
+        if (f.kind === 'coin' && (this.coinLap.get(f) ?? -1) >= this.lapOf(s)) continue;
+        const up = roadAt(this.track, f.x).h + (f.kind === 'coin' ? f.z : 0);
+        items.push({
+          s, lane: this.laneOf(f), up,
+          draw: (c, p) => drawRoadFeature(c, f, p, t, theme, f.kind === 'vent' && this.ventLive(f), f.roam ? this.time * f.roam * 1.6 : 0),
+        });
+      }
     }
+    for (const mn of this.mines) items.push({ s: mn.s, lane: mn.lane, up: mn.y, draw: (c, p) => drawMine(c, p, t) });
+    for (const q of this.shots) items.push({ s: q.s, lane: q.lane, up: q.y, draw: (c, p) => this.drawShot(c, q, p) });
+    for (const r of this.racers) {
+      if (!r.out && r.s > from && r.s < to) items.push({ s: r.s, lane: r.lane, up: r.y, draw: (c, p) => this.drawRacer(c, r, p, t) });
+    }
+
     ctx.save();
     ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
-    drawStageBackdrop(ctx, theme, this.camS, VIEW_W, VIEW_H, ground, t);
-    const left = this.camS - VIEW_W * 0.33;
-    ctx.translate(-left, ground + this.camY);
-
-    this.drawRoad(ctx, left);
-    const x0 = left - 160;
-    const x1 = left + VIEW_W + 160;
-    const items: { lane: number; draw: () => void }[] = [];
-    const lapLen = track.length;
-    for (let lap = Math.floor(x0 / lapLen); lap <= Math.floor(x1 / lapLen); lap++) {
-      for (const f of track.features) {
-        const s = f.x + lap * lapLen;
-        if (s < x0 || s > x1 || this.isGone(f)) continue;
-        if (f.kind === 'coin' && (this.coinLap.get(f) ?? -1) >= this.lapOf(s)) continue;
-        const lane = this.laneOf(f);
-        items.push({ lane: lane - 0.02, draw: () => this.drawFeature(ctx, f, s, this.groundLine(lane) - roadAt(track, f.x).h, t) });
-      }
-      this.drawArch(ctx, START_X + lap * lapLen, t);
-    }
-    for (const mn of this.mines) items.push({ lane: mn.lane, draw: () => this.drawMine(ctx, mn.s, this.groundLine(mn.lane) - mn.y, t) });
-    for (const r of this.racers) if (!r.out && r.s > x0 && r.s < x1) items.push({ lane: r.lane, draw: () => this.drawRacer(ctx, r, t) });
-    items.sort((a, b) => a.lane - b.lane).forEach((i) => i.draw());
-    for (const q of this.shots) this.drawShot(ctx, q);
-    this.fx.draw(ctx, this.mirrored);
+    this.view.render(ctx, t, this.lapOf(me.s), items);
+    this.fx.draw(ctx);
     ctx.restore();
 
-    if (this.night) this.drawHeadlights(ctx, this.me.s - left, ground + this.camY + this.bodyY(this.me));
+    if (this.night) this.drawHeadlights(ctx);
     if (this.wind) drawGust(ctx, windGust(this.time) * this.wind, VIEW_W, VIEW_H, t);
-    if (this.me.boost > 0) this.drawSpeedLines(ctx, t);
-    ctx.restore();
+    if (me.boost > 0) this.drawSpeedLines(ctx, t);
+    this.drawPursuers(ctx, t);
     if (this.slowMo > 0) {
       ctx.fillStyle = 'rgba(34,211,238,0.1)';
+      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+    }
+    const low = me.hp / me.maxHp;
+    if (low < 0.3 && this.ending <= 0) {
+      const g = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, 300, VIEW_W / 2, VIEW_H / 2, 720);
+      g.addColorStop(0, 'rgba(225,29,72,0)');
+      g.addColorStop(1, `rgba(225,29,72,${0.34 + Math.sin(t * 5) * 0.1})`);
+      ctx.fillStyle = g;
       ctx.fillRect(0, 0, VIEW_W, VIEW_H);
     }
     this.banner.draw(ctx);
   }
 
-  private drawRoad(ctx: CanvasRenderingContext2D, left: number): void {
-    const { theme, track } = this;
-    const lap = this.lapOf(this.me.s);
-    const step = 14;
-    const from = Math.floor((left - 40) / step) * step;
-    const to = left + VIEW_W + 40;
-    const depth = this.groundLine(LANES - 1) + 24;
-    const face = mixHex(theme.groundHex, theme.fogHex, 0.42);
-    const deep = mixHex(theme.fogHex, '#03070f', 0.55);
-    const road = mixHex(theme.roadHex, theme.fogHex, theme.isNight ? 0.34 : 0.16);
-    const holes = track.zones.filter((z) => z.kind === 'gap' || (z.kind === 'crack' && lap >= 1));
-    const isHole = (s: number) => {
-      const x = this.lapX(s);
-      return holes.some((z) => x >= z.x && x <= z.x + z.w);
-    };
-
-    // Solid stretches between crevasses, each with its own cliff ends
-    let run: [number, number][] = [];
-    const flush = () => {
-      if (run.length > 1) this.drawStretch(ctx, run, depth, road, face, deep);
-      run = [];
-    };
-    for (let s = from; s <= to; s += step) {
-      if (isHole(s)) flush();
-      else run.push([s, -roadAt(track, this.lapX(s)).h]);
-    }
-    flush();
-
-    for (let l = Math.floor(from / track.length); l <= Math.floor(to / track.length); l++) {
-      for (const z of track.zones) {
-        const a = z.x + l * track.length;
-        if (a > to || a + z.w < from) continue;
-        if (z.kind === 'ice') {
-          ctx.beginPath();
-          for (let s = a; s <= a + z.w; s += 20) ctx.lineTo(s, -roadAt(track, this.lapX(s)).h - 13);
-          for (let s = a + z.w; s >= a; s -= 20) ctx.lineTo(s, -roadAt(track, this.lapX(s)).h + depth - 8);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(165,232,255,0.55)';
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(255,255,255,0.7)';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          for (let s = a + 30; s < a + z.w - 60; s += 92) {
-            const y = -roadAt(track, this.lapX(s)).h;
-            ctx.moveTo(s, y + 8 + ((s * 7) % 60));
-            ctx.lineTo(s + 44, y - 2 + ((s * 7) % 60));
-          }
-          ctx.stroke();
-        } else if (z.kind === 'crack' && lap < 1) {
-          ctx.strokeStyle = 'rgba(8,20,40,0.65)';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          for (let c = 0; c < 4; c++) {
-            const sx = a + 14 + c * (z.w / 4);
-            const y = -roadAt(track, this.lapX(sx)).h;
-            ctx.moveTo(sx, y - 12);
-            ctx.lineTo(sx + 12, y + 22);
-            ctx.lineTo(sx - 4, y + 52);
-            ctx.lineTo(sx + 14, y + depth - 6);
-          }
-          ctx.stroke();
-        }
-      }
-    }
-  }
-
-  private drawStretch(
-    ctx: CanvasRenderingContext2D, pts: [number, number][], depth: number, road: string, face: string, deep: string
-  ): void {
-    const a = pts[0][0];
-    const b = pts[pts.length - 1][0];
-    const band = (top: number, bottom: number, fill: string | CanvasGradient) => {
-      ctx.fillStyle = fill;
-      ctx.beginPath();
-      for (const [x, y] of pts) ctx.lineTo(x, y + top);
-      for (let i = pts.length - 1; i >= 0; i--) ctx.lineTo(pts[i][0], pts[i][1] + bottom);
-      ctx.closePath();
-      ctx.fill();
-    };
-    const g = ctx.createLinearGradient(0, 40, 0, 400);
-    g.addColorStop(0, face);
-    g.addColorStop(1, deep);
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    for (const [x, y] of pts) ctx.lineTo(x, y + depth);
-    ctx.lineTo(b, 700);
-    ctx.lineTo(a, 700);
-    ctx.closePath();
-    ctx.fill();
-    band(-26, depth + 9, this.theme.groundHex);
-    band(-16, depth - 2, road);
-    // Ruts and lane marks sell the speed
-    ctx.strokeStyle = withAlpha(this.theme.groundHex, 0.5);
-    ctx.lineWidth = 3;
-    for (let l = 0; l < LANES - 1; l++) {
-      ctx.beginPath();
-      for (const [x, y] of pts) {
-        if (Math.floor(x / 56) % 2 === 0) ctx.lineTo(x, y + (l + 0.5) * LANE_H);
-        else ctx.moveTo(x, y + (l + 0.5) * LANE_H);
-      }
-      ctx.stroke();
-    }
-    ctx.fillStyle = withAlpha(this.theme.accentHex, 0.85);
-    for (const [x, y] of pts) {
-      if (Math.round(x / 14) % 16 !== 0) continue;
-      ctx.fillRect(x - 2.5, y - 46, 5, 26);
-      ctx.fillRect(x - 2.5, y + depth - 14, 5, 26);
-    }
-  }
-
-  private drawArch(ctx: CanvasRenderingContext2D, s: number, t: number): void {
-    const y = -roadAt(this.track, this.lapX(s)).h;
-    const bottom = this.groundLine(LANES - 1) + 14;
-    for (let i = 0; i < 12; i++) {
-      for (let j = 0; j < 2; j++) {
-        ctx.fillStyle = (i + j) % 2 ? '#f8fafc' : '#0f172a';
-        ctx.fillRect(s + j * 13, y - 14 + (i * (bottom + 14)) / 12, 13, (bottom + 14) / 12);
-      }
-    }
-    ctx.fillStyle = '#1e293b';
-    ctx.fillRect(s + 4, y - 206, 9, 192);
-    ctx.fillStyle = this.theme.accentHex;
-    ctx.beginPath();
-    ctx.moveTo(s + 13, y - 204);
-    for (let i = 0; i <= 10; i++) ctx.lineTo(s + 13 + i * 11, y - 204 + Math.sin(t * 6 - i * 0.6) * (i * 0.8));
-    for (let i = 10; i >= 0; i--) ctx.lineTo(s + 13 + i * 11, y - 160 + Math.sin(t * 6 - i * 0.6) * (i * 0.8));
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  private drawFeature(ctx: CanvasRenderingContext2D, f: RaceFeature, x: number, y: number, t: number): void {
-    ctx.save();
-    ctx.translate(x, y);
-    const shadow = (w: number) => {
-      ctx.fillStyle = 'rgba(2,8,23,0.3)';
-      ctx.beginPath();
-      ctx.ellipse(0, 2, w, w * 0.24, 0, 0, Math.PI * 2);
-      ctx.fill();
-    };
-    if (f.kind === 'coin') {
-      ctx.translate(0, -f.z);
-      ctx.scale(0.35 + Math.abs(Math.cos(t * 4 + x * 0.02)) * 0.65, 1);
-      ctx.fillStyle = '#b45309';
-      ctx.beginPath();
-      ctx.arc(1.5, 1, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.arc(0, 0, 11, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#fef3c7';
-      ctx.beginPath();
-      ctx.arc(-1, -1, 6, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (f.kind === 'power' && f.power) {
-      shadow(15);
-      drawPowerUpIcon(ctx, f.power === 'heal' ? 'medkit' : f.power, 0, -f.z - 10, t);
-    } else if (f.kind === 'rock') {
-      shadow(28);
-      const g = ctx.createLinearGradient(-20, -40, 18, 0);
-      g.addColorStop(0, '#f0f9ff');
-      g.addColorStop(0.5, '#93c5fd');
-      g.addColorStop(1, '#1e3a5f');
-      ctx.fillStyle = g;
-      ctx.strokeStyle = '#0f2440';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.moveTo(-26, 1);
-      ctx.lineTo(-20, -22);
-      ctx.lineTo(-6, -40);
-      ctx.lineTo(9, -34);
-      ctx.lineTo(23, -15);
-      ctx.lineTo(27, 1);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(-6, -40);
-      ctx.lineTo(-2, -16);
-      ctx.lineTo(9, 0);
-      ctx.moveTo(-2, -16);
-      ctx.lineTo(-20, -22);
-      ctx.strokeStyle = 'rgba(255,255,255,0.6)';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-    } else if (f.kind === 'barrel') {
-      shadow(22);
-      ctx.translate(0, -19);
-      ctx.rotate(f.roam ? Math.sin(this.time * f.roam * 1.6 + f.x * 0.013) * 6 : 0);
-      ctx.fillStyle = '#ea580c';
-      ctx.strokeStyle = '#431407';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.arc(0, 0, 19, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = '#fde047';
-      ctx.fillRect(-19, -4, 38, 8);
-      ctx.beginPath();
-      ctx.arc(0, 0, 6, 0, Math.PI * 2);
-      ctx.fillStyle = '#7c2d12';
-      ctx.fill();
-    } else if (f.kind === 'log') {
-      ctx.fillStyle = '#7c4a25';
-      ctx.strokeStyle = '#2e1808';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.roundRect(-9, -22, 18, LANE_H + 14, 8);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = this.theme.groundHex;
-      ctx.beginPath();
-      ctx.roundRect(-9, -23, 12, LANE_H + 6, 6);
-      ctx.fill();
-    } else if (f.kind === 'boost') {
-      ctx.fillStyle = 'rgba(8,47,73,0.8)';
-      ctx.beginPath();
-      ctx.roundRect(-46, -13, 92, 24, 5);
-      ctx.fill();
-      for (let i = 0; i < 3; i++) {
-        const on = (t * 5 + 3 - i) % 3 < 1;
-        ctx.fillStyle = on ? '#a5f3fc' : '#0891b2';
+  private drawRacer(ctx: CanvasRenderingContext2D, r: Racer, p: Spot, t: number): void {
+    const road = roadAt(this.track, this.lapX(r.s)).h;
+    if (this.zoneAt(r.s, this.lapOf(r.s)) !== 'gap') {
+      const q = this.view.onLane(r.s, r.lane, road);
+      const lift = clamp(1 - (r.y - road) / 260, 0.25, 1);
+      if (q) {
+        ctx.fillStyle = `rgba(2,8,23,${0.4 * lift})`;
         ctx.beginPath();
-        const cx = -30 + i * 28;
-        ctx.moveTo(cx - 8, -10);
-        ctx.lineTo(cx + 6, -1);
-        ctx.lineTo(cx - 8, 8);
-        ctx.lineTo(cx, -1);
-        ctx.closePath();
+        ctx.ellipse(q.x, q.y, 62 * q.k * lift, 13 * q.k * lift, 0, 0, Math.PI * 2);
         ctx.fill();
       }
-    } else if (f.kind === 'gate') {
-      const glow = 0.6 + Math.sin(t * 7) * 0.3;
-      ctx.strokeStyle = `rgba(232,121,249,${glow})`;
-      ctx.lineWidth = 7;
-      ctx.beginPath();
-      ctx.ellipse(0, -44, 17, 54, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = '#fdf4ff';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    } else if (f.kind === 'vent') {
-      const live = this.ventLive(f);
-      ctx.fillStyle = '#1c1917';
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 26, 9, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = live ? '#fb923c' : '#7c2d12';
-      ctx.lineWidth = 3;
-      ctx.stroke();
-      if (live) {
-        for (let i = 0; i < 6; i++) {
-          const u = (t * 2.4 + i / 6) % 1;
-          ctx.fillStyle = `rgba(255,${190 + i * 8},170,${0.5 * (1 - u)})`;
-          ctx.beginPath();
-          ctx.arc(Math.sin(i * 2 + t * 5) * 9, -u * 120, 9 + u * 17, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
     }
-    ctx.restore();
-  }
-
-  private drawMine(ctx: CanvasRenderingContext2D, x: number, y: number, t: number): void {
-    const on = Math.sin(t * 12) > 0;
-    ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = on ? '#67e8f9' : '#0e7490';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(x, y - 9, 12, Math.PI, 0);
-    ctx.lineTo(x + 17, y);
-    ctx.lineTo(x - 17, y);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = on ? '#cffafe' : '#155e75';
-    ctx.beginPath();
-    ctx.arc(x, y - 13, 4, 0, Math.PI * 2);
-    ctx.fill();
-  }
-
-  private drawShot(ctx: CanvasRenderingContext2D, q: Shot): void {
-    const y = this.groundLine(q.lane) - q.y;
-    const len = q.mega ? 110 : 62;
-    const g = ctx.createLinearGradient(q.s - len, 0, q.s, 0);
-    g.addColorStop(0, withAlpha(q.color, 0));
-    g.addColorStop(1, q.color);
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = g;
-    ctx.lineWidth = q.mega ? 18 : 7;
-    ctx.beginPath();
-    ctx.moveTo(q.s - len, y);
-    ctx.lineTo(q.s, y);
-    ctx.stroke();
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = q.mega ? 7 : 3;
-    ctx.beginPath();
-    ctx.moveTo(q.s - 16, y);
-    ctx.lineTo(q.s, y);
-    ctx.stroke();
-  }
-
-  private drawRacer(ctx: CanvasRenderingContext2D, r: Racer, t: number): void {
-    const road = this.groundLine(r.lane) - roadAt(this.track, this.lapX(r.s)).h;
-    const y = this.groundY(r);
-    if (this.zoneAt(r.s, this.lapOf(r.s)) !== 'gap') {
-      const k = clamp(1 - (road - y) / 260, 0.25, 1);
-      ctx.fillStyle = `rgba(2,8,23,${0.36 * k})`;
-      ctx.beginPath();
-      ctx.ellipse(r.s, road + 3, 62 * k, 11 * k, 0, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // A rival tucked in behind you turns to glass instead of blocking the road
+    const tail = r.isPlayer ? 0 : clamp((this.me.s - r.s - 30) / 70, 0, 1);
+    ctx.globalAlpha *= 1 - tail * 0.76;
+    const size = p.k * 0.84 * (r.boss ? 1.28 : 1);
     ctx.save();
-    ctx.translate(r.s, y);
-    if (r.invuln > 0 && r.isPlayer && this.overdrive <= 0 && Math.floor(t * 18) % 2) ctx.globalAlpha = 0.55;
-    const wobble = r.spin > 0 ? Math.sin(r.spin * 26) * 0.16 : 0;
-    ctx.translate(0, -26);
-    ctx.rotate(-r.pitch - r.flip * Math.PI * 2 + wobble);
+    ctx.translate(p.x, p.y);
+    ctx.scale(size, size);
+    if (r.invuln > 0 && r.isPlayer && this.overdrive <= 0 && Math.floor(t * 18) % 2) ctx.globalAlpha *= 0.55;
+    ctx.translate(0, -34);
+    // Flips tumble end over end; from behind that reads as a fast vertical roll
+    if (r.flip > 0) {
+      const turn = Math.cos(r.flip * Math.PI * 2);
+      ctx.scale(1, Math.sign(turn || 1) * Math.max(0.22, Math.abs(turn)));
+    }
+    const slide = r.spin > 0 ? Math.sin(r.spin * 22) * 0.24 : 0;
+    ctx.rotate(slide + clamp(r.laneV * 0.035, -0.13, 0.13));
     ctx.scale(1 + r.squash * 0.5, 1 - r.squash);
-    ctx.translate(0, 26);
-    drawBuggy(ctx, {
-      paint: r.color, wheel: r.wheel, t, boost: r.boost > 0, boss: r.boss, flash: r.flash > 0,
-      throttle: r.v / TOP_SPEED,
-      driver: () => {
-        const swinging = r.pose.startsWith('slash') || r.pose === 'spin';
-        drawStickmanCharacter(ctx, {
-          x: -8, y: 8, facing: 1, pose: r.pose, scale: 0.86, animTime: t, animKey: r.key,
-          actionProgress: r.actDur ? 1 - r.act / r.actDur : 0,
-          isLofiYeti: true,
-          characterId: r.characterId,
-          colorwayId: r.colorway,
-          customColors: r.isPlayer ? this.hero.customColors : undefined,
-          hatId: r.isPlayer ? this.hero.hatId : 'hat_none',
-          scarfId: r.isPlayer ? this.hero.scarfId : 'scarf_lofi',
-          outfitId: r.isPlayer ? this.hero.outfitId : 'outfit_hoodie',
-          weapon: swinging ? 'sword' : r.pose === 'shoot' ? 'blaster' : undefined,
-          hp: r.hp, maxHp: r.maxHp, hideNameplate: true, flashHit: r.flash > 0,
-        });
-      },
+    ctx.translate(0, 34);
+    drawRearBuggy(ctx, {
+      characterId: r.characterId,
+      customColors: r.isPlayer && this.hero.customColors ? this.hero.customColors
+        : toRosterCharacterId(r.characterId) === 'lofi_yeti' ? { furHex: getYetiColorway(r.colorway).furHex, accentHex: getYetiColorway(r.colorway).accentHex } : undefined,
+      paint: r.color, t, wheel: r.wheel, steer: clamp(r.laneV / 3.2, -1, 1), throttle: r.v / TOP_SPEED,
+      boost: r.boost > 0, braking: r.isPlayer && this.held.down, boss: r.boss, flash: r.flash > 0,
+      pose: r.pose, act: r.actDur ? 1 - r.act / r.actDur : 0,
     });
     if (r.shieldT > 0) {
       ctx.strokeStyle = 'rgba(125,211,252,0.9)';
       ctx.fillStyle = 'rgba(56,189,248,0.16)';
       ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.ellipse(0, -44, 84, 66, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -58, 78, 78, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
     ctx.restore();
-
-    ctx.save();
-    ctx.translate(r.s, y - 140);
-    if (this.mirrored) ctx.scale(-1, 1);
+    if (r.isPlayer || tail > 0 || p.k < 0.22) return;
+    const y = p.y - 150 * size;
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';
-    ctx.font = '700 13px Oxanium, sans-serif';
+    ctx.font = `700 ${Math.round(clamp(9 + p.k * 5, 11, 18))}px Oxanium, sans-serif`;
     ctx.lineWidth = 4;
     ctx.strokeStyle = 'rgba(4,10,22,0.8)';
-    ctx.strokeText(r.name, 0, 0);
-    ctx.fillStyle = r.isPlayer ? '#e0f2fe' : r.boss ? '#fde047' : '#fed7aa';
-    ctx.fillText(r.name, 0, 0);
-    ctx.restore();
+    ctx.strokeText(r.name, p.x, y);
+    ctx.fillStyle = r.boss ? '#fde047' : '#fed7aa';
+    ctx.fillText(r.name, p.x, y);
   }
 
-  private drawHeadlights(ctx: CanvasRenderingContext2D, x: number, y: number): void {
-    const veil = ctx.createRadialGradient(x + 150, y, 90, x + 150, y, 640);
+  private drawShot(ctx: CanvasRenderingContext2D, q: Shot, p: Spot): void {
+    const tail = this.view.onLane(q.s - (q.mega ? 170 : 100), q.lane - q.vl * 0.08, q.y);
+    if (!tail) return;
+    const g = ctx.createLinearGradient(tail.x, tail.y, p.x, p.y);
+    g.addColorStop(0, withAlpha(q.color, 0));
+    g.addColorStop(1, q.color);
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = g;
+    ctx.lineWidth = (q.mega ? 26 : 10) * p.k;
+    ctx.beginPath();
+    ctx.moveTo(tail.x, tail.y);
+    ctx.lineTo(p.x, p.y);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, (q.mega ? 11 : 5) * p.k, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  /** Arrows along the bottom warn of rivals closing in from behind. */
+  private drawPursuers(ctx: CanvasRenderingContext2D, t: number): void {
+    for (const r of this.racers) {
+      const gap = this.me.s - r.s;
+      if (r.out || r.isPlayer || gap < 170 || gap > 900) continue;
+      const a = 1 - (gap - 170) / 730;
+      const x = VIEW_W / 2 + (r.lane - this.me.lane) * 190;
+      ctx.globalAlpha = 0.35 + a * 0.65;
+      ctx.fillStyle = r.boss ? '#fde047' : '#fb7185';
+      ctx.beginPath();
+      const y = VIEW_H - 34 - Math.sin(t * 9) * 4 * a;
+      ctx.moveTo(x, y - 16 - a * 8);
+      ctx.lineTo(x + 17 + a * 8, y + 8);
+      ctx.lineTo(x - 17 - a * 8, y + 8);
+      ctx.fill();
+      ctx.font = '700 13px Oxanium, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(r.name, x, y + 24);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawHeadlights(ctx: CanvasRenderingContext2D): void {
+    const at = this.view.onLane(this.me.s + 420, this.me.lane, roadAt(this.track, this.lapX(this.me.s + 420)).h);
+    const x = at?.x ?? VIEW_W / 2;
+    const y = (at?.y ?? 340) + 60;
+    const veil = ctx.createRadialGradient(x, y, 110, x, y + 40, 760);
     veil.addColorStop(0, 'rgba(2,6,16,0)');
-    veil.addColorStop(0.5, 'rgba(2,6,16,0.4)');
-    veil.addColorStop(1, 'rgba(2,6,16,0.84)');
+    veil.addColorStop(0.42, 'rgba(2,6,16,0.36)');
+    veil.addColorStop(1, 'rgba(2,6,16,0.86)');
     ctx.fillStyle = veil;
     ctx.fillRect(-20, -20, VIEW_W + 40, VIEW_H + 40);
+    const p = this.view.onLane(this.me.s + 40, this.me.lane, this.me.y + 20);
+    if (!p) return;
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
-    const beam = ctx.createLinearGradient(x + 50, 0, x + 560, 0);
-    beam.addColorStop(0, 'rgba(254,240,190,0.36)');
+    const beam = ctx.createLinearGradient(0, p.y, 0, y - 60);
+    beam.addColorStop(0, 'rgba(254,240,190,0.3)');
     beam.addColorStop(1, 'rgba(254,240,190,0)');
     ctx.fillStyle = beam;
-    ctx.beginPath();
-    ctx.moveTo(x + 50, y + 2);
-    ctx.lineTo(x + 560, y - 90);
-    ctx.lineTo(x + 560, y + 130);
-    ctx.closePath();
-    ctx.fill();
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(p.x + side * 60, p.y);
+      ctx.lineTo(x + side * 150, y - 60);
+      ctx.lineTo(x - side * 20, y - 60);
+      ctx.fill();
+    }
     ctx.restore();
   }
 
   private drawSpeedLines(ctx: CanvasRenderingContext2D, t: number): void {
-    ctx.strokeStyle = 'rgba(255,255,255,0.4)';
-    ctx.lineWidth = 2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    for (let i = 0; i < 22; i++) {
-      const u = 1 - ((t * (2.4 + (i % 5) * 0.3) + i * 0.137) % 1);
-      const y = (i * 97) % VIEW_H;
-      ctx.moveTo(u * (VIEW_W + 260) - 130, y);
-      ctx.lineTo(u * (VIEW_W + 260) - 10, y);
+    for (let i = 0; i < 34; i++) {
+      const u = (t * (2.2 + (i % 5) * 0.3) + i * 0.137) % 1;
+      const a = i * 2.399;
+      const r = 330 + u * 480;
+      const x = Math.cos(a);
+      const y = Math.sin(a) * 0.72;
+      ctx.moveTo(VIEW_W / 2 + x * r, 300 + y * r);
+      ctx.lineTo(VIEW_W / 2 + x * (r + 50 + u * 90), 300 + y * (r + 50 + u * 90));
     }
     ctx.stroke();
   }
@@ -1552,154 +1296,4 @@ export class DriftRace implements StageEngine {
 
 export function ordinal(n: number): string {
   return `${n}${n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th'}`;
-}
-
-export interface BuggyLook {
-  paint: string;
-  wheel: number;
-  t: number;
-  boost: boolean;
-  boss?: boolean;
-  flash?: boolean;
-  throttle: number;
-  /** Draws the driver standing on the ground line; the tub hides the legs. */
-  driver: () => void;
-}
-
-/** Fat-tyred snow buggy, 130 px long, standing on y = 0. */
-export function drawBuggy(ctx: CanvasRenderingContext2D, look: BuggyLook): void {
-  const { paint, wheel, t, boost } = look;
-  const jitter = Math.sin(t * 46) * Math.min(1, look.throttle) * 0.9;
-  ctx.lineJoin = 'round';
-  if (boost) {
-    for (const [len, w, c] of [[72, 11, '#f97316'], [50, 7, '#fde047'], [26, 4, '#ffffff']] as const) {
-      const flick = len * (0.8 + Math.sin(t * 60 + len) * 0.2);
-      ctx.fillStyle = c;
-      ctx.beginPath();
-      ctx.moveTo(-60, -34 - w);
-      ctx.quadraticCurveTo(-60 - flick * 0.5, -34 - w * 0.8, -60 - flick, -34);
-      ctx.quadraticCurveTo(-60 - flick * 0.5, -34 + w * 0.8, -60, -34 + w);
-      ctx.closePath();
-      ctx.fill();
-    }
-  }
-  const tyre = (x: number, r: number, far: boolean) => {
-    ctx.save();
-    ctx.translate(x, -r);
-    if (far) ctx.globalAlpha *= 0.85;
-    ctx.rotate(wheel);
-    ctx.fillStyle = far ? '#0b1220' : '#1e293b';
-    ctx.strokeStyle = '#020617';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      const q = i % 2 ? r : r - 3;
-      ctx.lineTo(Math.cos(a) * q, Math.sin(a) * q);
-    }
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    if (!far) {
-      ctx.fillStyle = '#cbd5e1';
-      ctx.beginPath();
-      ctx.arc(0, 0, r * 0.5, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = paint;
-      ctx.lineWidth = 3;
-      for (let i = 0; i < 5; i++) {
-        const a = (i / 5) * Math.PI * 2;
-        ctx.beginPath();
-        ctx.moveTo(0, 0);
-        ctx.lineTo(Math.cos(a) * r * 0.46, Math.sin(a) * r * 0.46);
-        ctx.stroke();
-      }
-    }
-    ctx.restore();
-  };
-  tyre(-34, 19, true);
-  tyre(46, 17, true);
-
-  ctx.save();
-  ctx.translate(0, jitter);
-  // Roll cage behind the driver
-  ctx.strokeStyle = '#334155';
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(-46, -34);
-  ctx.lineTo(-36, -86);
-  ctx.lineTo(-24, -34);
-  ctx.stroke();
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(-190, -260, 400, 226);
-  ctx.clip();
-  look.driver();
-  ctx.restore();
-
-  const body = ctx.createLinearGradient(0, -52, 0, -12);
-  body.addColorStop(0, mixHex(paint.startsWith('#') ? paint : '#38bdf8', '#ffffff', 0.35));
-  body.addColorStop(0.55, paint);
-  body.addColorStop(1, mixHex(paint.startsWith('#') ? paint : '#38bdf8', '#020617', 0.45));
-  ctx.fillStyle = look.flash ? '#ffffff' : body;
-  ctx.strokeStyle = '#0b1220';
-  ctx.lineWidth = 2.6;
-  ctx.beginPath();
-  ctx.moveTo(-60, -44);
-  ctx.quadraticCurveTo(-42, -52, -28, -46);
-  ctx.lineTo(-18, -34);
-  ctx.lineTo(14, -34);
-  ctx.quadraticCurveTo(24, -48, 40, -44);
-  ctx.quadraticCurveTo(66, -38, 70, -24);
-  ctx.lineTo(62, -13);
-  ctx.lineTo(-56, -13);
-  ctx.quadraticCurveTo(-66, -28, -60, -44);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  ctx.beginPath();
-  ctx.moveTo(-50, -27);
-  ctx.lineTo(44, -27);
-  ctx.lineTo(56, -22);
-  ctx.lineTo(-46, -22);
-  ctx.closePath();
-  ctx.fill();
-  // Windscreen bar, lamp, bull bar and cannon
-  ctx.strokeStyle = '#e2e8f0';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(20, -42);
-  ctx.lineTo(13, -62);
-  ctx.stroke();
-  ctx.fillStyle = '#fef9c3';
-  ctx.beginPath();
-  ctx.ellipse(66, -29, 4.5, 6.5, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.strokeStyle = '#475569';
-  ctx.lineWidth = 4.5;
-  ctx.beginPath();
-  ctx.moveTo(62, -14);
-  ctx.lineTo(76, -18);
-  ctx.lineTo(77, -34);
-  ctx.stroke();
-  ctx.fillStyle = '#334155';
-  ctx.fillRect(-68, -40, 12, 11);
-  if (look.boss) {
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#0b1220';
-    ctx.lineWidth = 2;
-    for (const x of [30, 44, 58]) {
-      ctx.beginPath();
-      ctx.moveTo(x - 6, -42);
-      ctx.lineTo(x + 5, -64);
-      ctx.lineTo(x + 6, -39);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
-  ctx.restore();
-  tyre(-42, 22, false);
-  tyre(42, 20, false);
 }
