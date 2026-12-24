@@ -21,7 +21,7 @@ import {
 const GUEST_STORAGE_KEY = 'yeti_flurry_guest_progress_v1';
 const PENDING_QUEUE_KEY = 'yeti_flurry_pending_saves_v1';
 
-// Security: keep the JWT session token in JS memory only (never in localStorage/sessionStorage).
+// Security: the session token stays in memory, never in localStorage. An HttpOnly cookie the page cannot read renews it.
 let inMemorySessionToken: string | null = null;
 let inMemoryWalletAddress: string | null = null;
 
@@ -59,6 +59,67 @@ export function getSessionWallet(): string | null {
 export function clearWalletSession(): void {
   inMemorySessionToken = null;
   inMemoryWalletAddress = null;
+}
+
+/** Forgets this browser's sign-in, for when the player disconnects. */
+export function signOut(): void {
+  clearWalletSession();
+  void fetch('/auth/logout', { method: 'POST' }).catch(() => {});
+}
+
+/** Signs a returning wallet back in without a new signature. Null when it has to sign. */
+export async function restoreSession(walletAddress: string): Promise<PlayerProgressDoc | null> {
+  try {
+    const res = await fetch('/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ walletAddress }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { token: string | null; player: PlayerProgressDoc | null };
+    if (!data.token || !data.player) return null;
+    inMemorySessionToken = data.token;
+    inMemoryWalletAddress = walletAddress.toLowerCase();
+    return (await uploadDeviceProgress()).player ?? data.player;
+  } catch {
+    return null;
+  }
+}
+
+/** Calls the backend as the signed-in wallet, renewing an expired session once. */
+async function authedFetch(url: string, body?: unknown): Promise<Response> {
+  const send = () => fetch(url, {
+    method: body === undefined ? 'GET' : 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${inMemorySessionToken}` },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const res = await send();
+  if (res.status !== 401 || !inMemoryWalletAddress) return res;
+  const renewed = await fetch('/auth/session', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ walletAddress: inMemoryWalletAddress }),
+  }).then((r) => (r.ok ? r.json() : null)) as { token: string | null } | null;
+  if (!renewed?.token) return res;
+  inMemorySessionToken = renewed.token;
+  return send();
+}
+
+/** Moves anything saved on this device into the wallet's save. */
+async function uploadDeviceProgress(): Promise<{ player: PlayerProgressDoc | null; merged: number }> {
+  let player: PlayerProgressDoc | null = null;
+  let merged = 0;
+  const guest = loadGuestProgress();
+  if (hasMeaningfulGuestProgress(guest)) {
+    const res = await authedFetch('/progress/sync-guest', { guest });
+    if (res.ok) {
+      const data = (await res.json()) as { player?: PlayerProgressDoc; mergedCount?: number };
+      player = data.player ?? null;
+      merged = data.mergedCount || 0;
+      clearGuestProgress();
+    }
+  }
+  return { player: (await flushPendingLevelSaves()) ?? player, merged };
 }
 
 export function loadGuestProgress(): PlayerProgressDoc | null {
@@ -251,45 +312,13 @@ export async function authenticateWithSuiWallet(
   inMemorySessionToken = verifyData.token;
   inMemoryWalletAddress = walletAddress.toLowerCase();
 
-  let player = verifyData.player;
-  let mergedGuestCount = 0;
-
-  // Merge guest localStorage progress if present, then clear local data
-  const guestDoc = loadGuestProgress();
-  if (hasMeaningfulGuestProgress(guestDoc)) {
-    const mergeRes = await fetch('/progress/sync-guest', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${inMemorySessionToken}`,
-      },
-      body: JSON.stringify({ guest: guestDoc }),
-    });
-    if (mergeRes.ok) {
-      const mergeData = (await mergeRes.json()) as {
-        player?: PlayerProgressDoc;
-        mergedCount?: number;
-      };
-      if (mergeData.player) player = mergeData.player;
-      mergedGuestCount = mergeData.mergedCount || 0;
-      clearGuestProgress();
-    }
-  }
-
-  // Flush any queued offline saves
-  const flushed = await flushPendingLevelSaves();
-  if (flushed) player = flushed;
-
-  return { player, mergedGuestCount };
+  const { player, merged } = await uploadDeviceProgress();
+  return { player: player ?? verifyData.player, mergedGuestCount: merged };
 }
 
 export async function fetchCloudProgress(): Promise<PlayerProgressDoc | null> {
   if (!inMemorySessionToken) return null;
-  const res = await fetch('/progress', {
-    headers: {
-      Authorization: `Bearer ${inMemorySessionToken}`,
-    },
-  });
+  const res = await authedFetch('/progress');
   if (res.status === 401) {
     clearWalletSession();
     return null;
@@ -310,14 +339,7 @@ export async function saveSelectedYetiCloud(selectedYeti: string): Promise<Playe
     return guest;
   }
   try {
-    const res = await fetch('/progress/select-yeti', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${inMemorySessionToken}`,
-      },
-      body: JSON.stringify({ selectedYeti: rid }),
-    });
+    const res = await authedFetch('/progress/select-yeti', { selectedYeti: rid });
     if (!res.ok) return null;
     const data = (await res.json()) as { player?: PlayerProgressDoc };
     return data.player || null;
@@ -362,14 +384,7 @@ export async function unlockCharacterCloud(
   }
 
   try {
-    const res = await fetch('/progress/unlock-character', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${inMemorySessionToken}`,
-      },
-      body: JSON.stringify({ characterId, method }),
-    });
+    const res = await authedFetch('/progress/unlock-character', { characterId, method });
     const data = (await res.json()) as { player?: PlayerProgressDoc; error?: string };
     if (!res.ok || !data.player) {
       return { ok: false, player: currentDoc, error: data.error || 'Could not unlock character.' };
@@ -388,11 +403,7 @@ export async function submitRun(currentDoc: PlayerProgressDoc, run: RunStats): P
     return local;
   }
   try {
-    const res = await fetch('/progress/run', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${inMemorySessionToken}` },
-      body: JSON.stringify(run),
-    });
+    const res = await authedFetch('/progress/run', run);
     if (res.ok) return (await res.json()) as { player: PlayerProgressDoc; report: RunReport };
   } catch {
     // Offline: the player still sees the result of this run
@@ -435,14 +446,7 @@ export async function submitLevelComplete(
   };
 
   try {
-    const res = await fetch('/progress/level-complete', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${inMemorySessionToken}`,
-      },
-      body: JSON.stringify(payload),
-    });
+    const res = await authedFetch('/progress/level-complete', payload);
 
     if (res.status === 401) {
       clearWalletSession();
@@ -514,14 +518,7 @@ export async function flushPendingLevelSaves(): Promise<PlayerProgressDoc | null
 
   for (const item of queue) {
     try {
-      const res = await fetch('/progress/level-complete', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${inMemorySessionToken}`,
-        },
-        body: JSON.stringify(item),
-      });
+      const res = await authedFetch('/progress/level-complete', item);
       if (res.ok) {
         const data = (await res.json()) as { player?: PlayerProgressDoc };
         if (data.player) latestPlayer = data.player;
@@ -578,17 +575,10 @@ export async function saveFrostwellProgress(
   }
 
   try {
-    const res = await fetch('/progress/frostwell', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${inMemorySessionToken}`,
-      },
-      body: JSON.stringify({
+    const res = await authedFetch('/progress/frostwell', {
         frostwellQuest: updated.frostwellQuest,
         coinsDelta: safeExtra,
-      }),
-    });
+      });
     if (!res.ok) return { player: updated, syncedToCloud: false };
     const data = (await res.json()) as { player?: PlayerProgressDoc };
     return { player: data.player || updated, syncedToCloud: true };

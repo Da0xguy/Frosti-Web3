@@ -11,7 +11,7 @@ const COPY: Record<WalletGateStage, { title: string; body: string }> = {
   locked: { title: 'Connect your wallet to play', body: 'Your hero, stars and coins are tied to your Sui wallet. Connecting is free.' },
   connecting: { title: 'Connecting', body: 'Approve the connection in your wallet.' },
   loading: { title: 'Loading your profile', body: 'Fetching your hero and progress.' },
-  sign: { title: 'Load your save', body: 'Sign a free message so your progress follows this wallet to any device.' },
+  sign: { title: 'Load your save', body: 'Sign a free message once. Your progress is then saved online and follows this wallet to any device.' },
   signing: { title: 'Waiting for your wallet', body: 'Approve the message in your wallet. It costs nothing.' },
 };
 
@@ -56,7 +56,8 @@ export const WalletGate: React.FC<{
             Sign and play
           </button>
         )}
-        {(stage === 'sign' || stage === 'signing') && (
+        {/* A way in only when signing has failed */}
+        {stage === 'sign' && error && (
           <button type="button" onClick={onSkipSigning} className="mt-3 inline-flex min-h-[48px] items-center rounded-xl border border-sky-100/50 px-6 text-sm font-bold text-white transition-colors hover:bg-white hover:text-slate-950 cursor-pointer">
             Play without signing
           </button>

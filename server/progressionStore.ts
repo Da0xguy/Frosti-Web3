@@ -64,10 +64,25 @@ export async function isSignedBy(address: string, message: Uint8Array, signature
 
 const PLAYERS_DB_FILE = path.join(DATA_DIR, 'players-db.json');
 
-if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
-  console.warn('JWT_SECRET is not set, so every restart signs players out.');
+/** Without JWT_SECRET, keep a generated one beside the saves so restarts do not sign players out. */
+function loadSessionSecret(): string {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  const file = path.join(DATA_DIR, 'session-secret');
+  try {
+    const kept = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8').trim() : '';
+    if (kept.length >= 64) return kept;
+    const made = crypto.randomBytes(32).toString('hex');
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(file, made, { encoding: 'utf-8', mode: 0o600 });
+    return made;
+  } catch (error) {
+    console.warn('Could not keep a session secret, so a restart signs players out.', error);
+    return crypto.randomBytes(32).toString('hex');
+  }
 }
-const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
+const JWT_SECRET = loadSessionSecret();
+const SESSION_COOKIE = 'frosti_session';
+const COOKIE_TTL_SEC = 60 * 60 * 24 * 30; // 30 days
 const SESSION_TTL_SEC = 60 * 60 * 24; // 24 hours
 const NONCE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const SUI_ADDR_REGEX = /^0x[a-fA-F0-9]{40,66}$/;
@@ -260,14 +275,14 @@ function base64UrlDecode(input: string): Buffer {
   return Buffer.from(padded + '='.repeat(padLen), 'base64');
 }
 
-function signSessionJwt(walletAddress: string): string {
+function signSessionJwt(walletAddress: string, ttlSec = SESSION_TTL_SEC): string {
   const nowSec = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const payload = base64UrlEncode(
     JSON.stringify({
       sub: walletAddress.toLowerCase(),
       iat: nowSec,
-      exp: nowSec + SESSION_TTL_SEC,
+      exp: nowSec + ttlSec,
       iss: 'yeti-flurry-rush',
     })
   );
@@ -303,6 +318,20 @@ function verifySessionJwt(token: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Page scripts cannot read this cookie; it only lets the same browser sign back in. */
+function setSessionCookie(req: Request, res: Response, wallet: string | null): void {
+  const https = req.secure || String(req.headers['x-forwarded-proto'] || '').startsWith('https');
+  res.setHeader(
+    'Set-Cookie',
+    `${SESSION_COOKIE}=${wallet ? signSessionJwt(wallet, COOKIE_TTL_SEC) : ''}; Path=/auth; HttpOnly; SameSite=Strict; Max-Age=${wallet ? COOKIE_TTL_SEC : 0}${https ? '; Secure' : ''}`
+  );
+}
+
+function walletFromCookie(req: Request): string | null {
+  const pair = (req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(`${SESSION_COOKIE}=`));
+  return pair ? verifySessionJwt(pair.slice(SESSION_COOKIE.length + 1)) : null;
 }
 
 interface AuthedRequest extends Request {
@@ -588,7 +617,26 @@ export function registerProgressionRoutes(app: express.Express): void {
     savePlayersDb(playersDb);
 
     const token = signSessionJwt(addr);
+    setSessionCookie(req, res, addr);
     return res.json({ token, player });
+  });
+
+  // 2b. POST /auth/session — a returning browser picks up where it signed in, without signing again
+  app.post('/auth/session', (req, res) => {
+    const wanted = String((req.body as { walletAddress?: string } | undefined)?.walletAddress || '').trim().toLowerCase();
+    const addr = walletFromCookie(req);
+    if (!addr || addr !== wanted) return res.json({ token: null, player: null });
+    const player = getOrCreatePlayer(addr);
+    player.lastLogin = new Date().toISOString();
+    playersDb.players[addr] = player;
+    savePlayersDb(playersDb);
+    setSessionCookie(req, res, addr);
+    return res.json({ token: signSessionJwt(addr), player });
+  });
+
+  app.post('/auth/logout', (req, res) => {
+    setSessionCookie(req, res, null);
+    return res.json({ ok: true });
   });
 
   // 3. GET /progress — load authenticated wallet's player progress doc

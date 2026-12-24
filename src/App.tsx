@@ -29,6 +29,8 @@ import {
   flushPendingLevelSaves,
   getSessionWallet,
   loadGuestProgress,
+  restoreSession,
+  signOut,
   saveSelectedYetiCloud,
   submitLevelComplete,
   submitRun,
@@ -116,7 +118,6 @@ export default function App() {
   const bootstrappedWalletRef = useRef<string | null>(null);
   const progressDocRef = useRef(progressDoc);
   progressDocRef.current = progressDoc;
-  const userConnectingRef = useRef(false);
   const [profileLoading, setProfileLoading] = useState(false);
   /** Wallet whose profile has finished loading; games stay locked until it matches. */
   const [readyWallet, setReadyWallet] = useState<string | null>(null);
@@ -132,7 +133,6 @@ export default function App() {
   const walletAccount = walletConnection.account?.address;
   const canPlay = Boolean(walletAccount) && readyWallet === walletAccount;
   const walletNeeded = !walletAccount && walletConnection.status !== 'reconnecting';
-  if (walletConnection.status === 'connecting') userConnectingRef.current = true;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -170,9 +170,8 @@ export default function App() {
 
   const handleRetrySync = useCallback(async () => {
     if (!walletSignedIn) {
-      if (walletConnection.account?.address) {
-        await handleSignCloudSave();
-      }
+      if (walletConnection.account?.address) await handleSignCloudSave();
+      else void connectModalRef.current?.show();
       return;
     }
     setSaveStatus('saving');
@@ -199,6 +198,10 @@ export default function App() {
       setProgressDoc(result.player);
       if (result.syncedToCloud) {
         setSaveStatus('saved');
+      } else if (walletSignedIn && !getSessionWallet()) {
+        // The sign-in ran out; the badge offers to sign again
+        setWalletSignedIn(false);
+        setSaveStatus('guest');
       } else if (result.offlineQueued) {
         setSaveStatus('offline');
       } else {
@@ -349,6 +352,7 @@ export default function App() {
       setSaveStatus('guest');
       setProgressDoc(loadGuestProgress() || createDefaultPlayerProgress('guest'));
       if (previous) {
+        signOut();
         // The hero belongs to the wallet that just left
         localStorage.removeItem(STORAGE_ADDR_KEY);
         setYeti(null);
@@ -359,11 +363,16 @@ export default function App() {
       clearWalletSession();
       setWalletSignedIn(false);
     }
-    const chosenByUser = userConnectingRef.current;
-    userConnectingRef.current = false;
-
     let cancelled = false;
     setProfileLoading(true);
+    let signedIn = false;
+    const restoring = restoreSession(walletAddress).then((player) => {
+      if (cancelled || !player) return;
+      signedIn = true;
+      setProgressDoc(player);
+      setWalletSignedIn(true);
+      setSaveStatus('saved');
+    });
     loadWalletProfile(walletAddress)
       .then(({ info, yeti: hero, source }) => {
         if (cancelled) return;
@@ -380,11 +389,12 @@ export default function App() {
       .catch((error) => {
         if (!cancelled) showToast(error instanceof Error ? error.message : 'Could not load this profile. Try again.');
       })
-      .finally(() => {
+      .finally(async () => {
+        await restoring;
         if (cancelled) return;
         setProfileLoading(false);
-        // After pressing Connect the player signs from the gate: wallet windows need a click to open
-        if (!chosenByUser) setReadyWallet(walletAddress);
+        // A first visit signs from the gate: wallet windows need a click to open
+        if (signedIn) setReadyWallet(walletAddress);
       });
     return () => {
       cancelled = true;
