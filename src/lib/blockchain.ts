@@ -2,9 +2,6 @@ import { Transaction } from '@mysten/sui/transactions';
 import type { WalletChainInfo, YetiObject } from '../types';
 import { buildWalrusGameStateBlob, uploadPlayerGameState } from './walrus';
 
-export const PLAYER_PROFILE_PACKAGE_ID = import.meta.env
-  .VITE_PLAYER_PROFILE_PACKAGE_ID as string | undefined;
-
 export interface SuiWalletInfo {
   address: string;
   suiBalanceMist: string;
@@ -13,6 +10,8 @@ export interface SuiWalletInfo {
   rpcOnline: boolean;
   /** False until the contract's package ID is configured on the server. */
   configured: boolean;
+  /** Where the contract lives, as the server knows it. */
+  packageId: string | null;
 }
 
 export interface WalletProfile {
@@ -63,6 +62,7 @@ export async function loadWalletProfile(address: string): Promise<WalletProfile>
       profileObjects: wallet.profile ? [{ objectId: wallet.profile.objectId }] : [],
       rpcOnline: wallet.online,
       configured: wallet.configured,
+      packageId: wallet.packageId,
     },
     yeti: data.yeti,
     source: data.source,
@@ -84,6 +84,7 @@ export async function anchorGameDataOnChain(params: {
   dAppKit?: DAppKitLike;
   existingProfileObjectId?: string;
   interactiveWalletSign?: boolean;
+  packageId?: string | null;
 }): Promise<BlockchainAnchorResult> {
   const {
     yeti,
@@ -91,6 +92,7 @@ export async function anchorGameDataOnChain(params: {
     dAppKit,
     existingProfileObjectId,
     interactiveWalletSign = false,
+    packageId,
   } = params;
 
   const baseBlob = buildWalrusGameStateBlob(yeti);
@@ -133,12 +135,12 @@ export async function anchorGameDataOnChain(params: {
   let onChainVerified = false;
 
   if (walletAddress && dAppKit && interactiveWalletSign) {
-    if (PLAYER_PROFILE_PACKAGE_ID) {
+    if (packageId) {
       const tx = new Transaction();
       const customColorsJson = JSON.stringify(yeti.customColors || {});
       if (profileObjectId) {
         tx.moveCall({
-          target: `${PLAYER_PROFILE_PACKAGE_ID}::player_profile::sync_game_data`,
+          target: `${packageId}::player_profile::sync_game_data`,
           arguments: [
             tx.object(profileObjectId),
             tx.pure.string(yeti.name),
@@ -163,7 +165,7 @@ export async function anchorGameDataOnChain(params: {
         });
       } else {
         tx.moveCall({
-          target: `${PLAYER_PROFILE_PACKAGE_ID}::player_profile::create_profile`,
+          target: `${packageId}::player_profile::create_profile`,
           arguments: [
             tx.pure.string(yeti.name),
             tx.pure.string(yeti.characterId || 'lofi_yeti'),

@@ -1,3 +1,4 @@
+import { DATA_DIR } from './env';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -61,9 +62,11 @@ export async function isSignedBy(address: string, message: Uint8Array, signature
   }
 }
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
 const PLAYERS_DB_FILE = path.join(DATA_DIR, 'players-db.json');
 
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  console.warn('JWT_SECRET is not set, so every restart signs players out.');
+}
 const JWT_SECRET = process.env.JWT_SECRET || crypto.randomBytes(32).toString('hex');
 const SESSION_TTL_SEC = 60 * 60 * 24; // 24 hours
 const NONCE_TTL_MS = 5 * 60 * 1000; // 5 minutes

@@ -1,11 +1,10 @@
-import './server/env';
+import { DATA_DIR } from './server/env';
 import express from 'express';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { WebSocketServer, WebSocket } from 'ws';
-import { createServer as createViteServer } from 'vite';
 import type {
   BlockchainSyncState,
   CharacterId,
@@ -44,10 +43,9 @@ import {
   resolveArenaObstacleCollision,
 } from './src/data/gameCatalog';
 import { registerProgressionRoutes } from './server/progressionStore';
-import { heroFromChain, readOnChainProfile, readWallet, toWalletAddress } from './server/chainProfile';
+import { configured as contractConfigured, heroFromChain, readOnChainProfile, readWallet, toWalletAddress } from './server/chainProfile';
 
-const PORT = 3000;
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const PORT = Number(process.env.PORT) || 3000;
 const STATE_FILE = path.join(DATA_DIR, 'game-state.json');
 
 interface PersistedState {
@@ -1147,6 +1145,9 @@ async function startServer() {
   registerProgressionRoutes(app);
 
   // REST API endpoints
+  // Hosts ping this to know the server is up
+  app.get('/api/health', (_req, res) => res.json({ ok: true, contractConfigured }));
+
   app.get('/api/state', (_req, res) => {
     const rooms = Array.from(tunnelRooms.values()).map((r) => ({
       roomId: r.roomId,
@@ -1612,7 +1613,8 @@ async function startServer() {
       res.sendFile(path.join(distPath, 'index.html'));
     });
   } else {
-    const vite = await createViteServer({
+    const { createServer } = await import('vite');
+    const vite = await createServer({
       server: { middlewareMode: true },
       appType: 'spa',
     });

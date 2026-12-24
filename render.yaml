@@ -1,0 +1,24 @@
+# Render reads this file to set up the server: New > Blueprint, then pick this repo.
+services:
+  - type: web
+    name: frosti
+    runtime: node
+    # Saves need a disk, and the free plan has none
+    plan: starter
+    buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
+    startCommand: pnpm start
+    healthCheckPath: /api/health
+    disk:
+      name: saves
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATA_DIR
+        value: /var/data
+      - key: JWT_SECRET
+        generateValue: true
+      # Asked for once, when the service is created
+      - key: PLAYER_PROFILE_PACKAGE_ID
+        sync: false

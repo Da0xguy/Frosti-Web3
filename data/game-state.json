@@ -49,6 +49,133 @@
         "stateRootHash": "0x1a97724326825dbec1278d93686e3bd61be7c47ef9e453c4d4211e9ff3b24ff7",
         "onChainVerified": false
       }
+    },
+    "0x24a4276f0c2bafdb9f99109a8aa677fe7b1d330374b32ba7d5e9002f2df15c28": {
+      "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85",
+      "ownerAddress": "0x24a4276f0c2bafdb9f99109a8aa677fe7b1d330374b32ba7d5e9002f2df15c28",
+      "authMethod": "zkLogin (Google)",
+      "name": "Lofi Frosty",
+      "characterId": "lofi_yeti",
+      "stage": "Frost Cub",
+      "level": 1,
+      "xp": 0,
+      "frostGems": 30,
+      "wellDropsContributed": 0,
+      "highScore": 0,
+      "runsCompleted": 0,
+      "version": 10,
+      "colorway": "midnight_cyan",
+      "mapsPlayed": [],
+      "totalHits": 0,
+      "cratesSmashed": 0,
+      "tasksCompleted": 0,
+      "claimedQuests": [],
+      "equipped": {
+        "hat": "hat_goggles",
+        "scarf": "scarf_lofi",
+        "outfit": "outfit_parka",
+        "trail": "trail_powder"
+      },
+      "unlockedCosmetics": [
+        "hat_goggles",
+        "scarf_lofi",
+        "outfit_none",
+        "outfit_hoodie",
+        "trail_powder",
+        "outfit_parka"
+      ],
+      "recentPtbs": [
+        {
+          "digest": "0x0e05b612c553e6bf5b068d6b5336ab9ec72174a4b03177e8e7879ff3ebd3948e",
+          "action": "player_profile::set_colorway (midnight_cyan)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:52:58.700Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0x5abe28718a9f9d63fc448dfa66489eaa1167d6db5a4be61698c3af8e103748fa",
+          "action": "player_profile::set_colorway (sakura_frost)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:52:57.724Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0xb21e140073cb3f23c36bc92737f494d0a7213323006f26f5ad8fdefbe13b0f8c",
+          "action": "player_profile::set_colorway (sunset_ember)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:52:57.098Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0x5516013f6b9e2f94b1f8e02231285e9c1ff1e070c738254a1855633bc860202d",
+          "action": "player_profile::set_colorway (aurora_violet)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:52:56.032Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0x2c087f20a8d812ec4947c6a24ee4db7b505574ece3abc3a9605089a44d2e67fb",
+          "action": "player_profile::set_colorway (obsidian_stealth)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:52:55.236Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0x11953fadb82871a03287a45a48711c7381355ad2ed5a7664815c194d52ad173a",
+          "action": "player_profile::set_colorway (crimson_blaze)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:52:54.267Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0xd45c38b17917d875e047a4cb1921e4b588bce8c693141fcf8216b6029ca44944",
+          "action": "player_profile::set_colorway (glacier_mint)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:52:53.268Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0xafa50bcb49924f5428533f32fdd1292193a1bf10307d907cb01f590a02795da3",
+          "action": "cosmetics::unlock_and_equip (outfit: outfit_parka)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:51:55.359Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0x7adb9f7a1d4b8a41a08b185d721b557bf35e80d4cffeb41a5d9ada3ed8bcc453",
+          "action": "walrus_sui::anchor_state (walrus_hash_...)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:51:45.444Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        },
+        {
+          "digest": "0x193b69c4225e73aa64eb20d985d345d5062b452c2a27e212efae08f23d803730",
+          "action": "player_profile::mint_and_keep (lofi_yeti)",
+          "gasSponsored": true,
+          "gasMist": 0,
+          "timestamp": "2026-12-24T18:51:38.930Z",
+          "objectId": "0x666f6346b2bd8156f7f292fdabf7c5a02c6d02aea0bae114f5a6ff6f6ffb3d85"
+        }
+      ],
+      "recentRuns": [],
+      "blockchain": {
+        "network": "sui:testnet",
+        "stateRootHash": "0x4c473a938bdad2c1980096993bd00d5e5e276a319215eca0b4021583a24c056b",
+        "walrusBlobId": "walrus_hash_1b1d7160994fa617",
+        "walrusUrl": "https://aggregator.walrus-testnet.walrus.space/v1/blobs/walrus_hash_1b1d7160994fa617",
+        "lastTxDigest": "0x193b69c4225e73aa64eb20d985d345d5062b452c2a27e212efae08f23d803730",
+        "lastSyncedAt": "2026-12-24T18:51:45.444Z",
+        "onChainVerified": false
+      }
     }
   },
   "leaderboard": [
@@ -261,6 +388,6 @@
     "totalDropsCollected": 2771,
     "dropsPerWellMilestone": 1000,
     "wellsFunded": 2,
-    "activeContributors": 149
+    "activeContributors": 150
   }
 }

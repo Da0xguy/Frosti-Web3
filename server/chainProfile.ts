@@ -5,8 +5,8 @@ import type { CharacterId, OnChainProfile, WalletChainInfo, YetiColorId, YetiObj
 import { ROSTER_IDS } from '../src/data/characterRoster';
 import { YETI_COLORWAYS } from '../src/data/gameCatalog';
 
-const PACKAGE_ID = (process.env.VITE_PLAYER_PROFILE_PACKAGE_ID || '').trim();
-const configured = PACKAGE_ID.startsWith('0x') && isValidSuiAddress(normalizeSuiAddress(PACKAGE_ID));
+const PACKAGE_ID = (process.env.PLAYER_PROFILE_PACKAGE_ID || process.env.VITE_PLAYER_PROFILE_PACKAGE_ID || '').trim();
+export const configured = PACKAGE_ID.startsWith('0x') && isValidSuiAddress(normalizeSuiAddress(PACKAGE_ID));
 
 const client = new SuiGrpcClient({
   network: process.env.SUI_NETWORK || 'devnet',
@@ -98,6 +98,7 @@ export async function readWallet(address: string): Promise<WalletChainInfo> {
   return {
     address,
     configured,
+    packageId: configured ? PACKAGE_ID : null,
     online: balance.status === 'fulfilled' && profile.status === 'fulfilled',
     balanceMist: balance.status === 'fulfilled' ? balance.value.balance.balance : null,
     profile: profile.status === 'fulfilled' ? profile.value : null,

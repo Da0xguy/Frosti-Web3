@@ -758,6 +758,7 @@ export interface WalletChainInfo {
   address: string;
   /** False until a deployed package ID is set. */
   configured: boolean;
+  packageId: string | null;
   online: boolean;
   balanceMist: string | null;
   profile: OnChainProfile | null;
