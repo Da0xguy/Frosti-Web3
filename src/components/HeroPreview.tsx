@@ -5,7 +5,7 @@ import { getCharacterSpec } from '../data/gameCatalog';
 import { getRosterCharacter } from '../data/characterRoster';
 import { drawStickmanCharacter, type StickmanPose } from '../lib/stickmanRenderer';
 import { useCanvasLoop } from './useCanvasLoop';
-import skyUrl from '../assets/images/sky_aurora_ridge_1797705607756.jpg';
+import skyUrl from '../assets/images/sky_aurora_ridge.webp';
 
 interface HeroPreviewProps {
   characterId?: CharacterId;

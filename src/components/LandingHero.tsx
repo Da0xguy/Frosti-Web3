@@ -10,7 +10,7 @@ import { DailyBoard } from './DailyBoard';
 import { GameScene } from './GameScene';
 import { HeroPortrait } from './HeroPortrait';
 import { useCanvasLoop } from './useCanvasLoop';
-import skyUrl from '../assets/images/sky_aurora_ridge_1797705607756.jpg';
+import skyUrl from '../assets/images/sky_aurora_ridge.webp';
 
 interface LandingHeroProps {
   yeti: YetiObject | null;

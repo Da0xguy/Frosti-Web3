@@ -1,7 +1,7 @@
 import { useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
 import { ConnectButton, ConnectModal } from '@mysten/dapp-kit-react/ui';
-import React, { type ComponentRef, useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { BookOpen, Flame, Gamepad2, Home, Trophy, User } from 'lucide-react';
+import React, { Suspense, lazy, type ComponentRef, useEffect, useState, useCallback, useMemo, useRef } from 'react';
+import { BookOpen, Flame, Gamepad2, Home, Loader2, Trophy, User } from 'lucide-react';
 import type {
   CharacterId,
   CosmeticSlot,
@@ -19,13 +19,8 @@ import type {
   YetiObject,
 } from './types';
 import { LandingHero } from './components/LandingHero';
-import { Arcade2DStage } from './components/Arcade2DStage';
-import { StickmanArcadeCanvas } from './components/StickmanArcadeCanvas';
 import { WALLET_ERROR_EVENT, explainWalletError } from './dapp-kit';
 import { WalletGate } from './components/WalletGate';
-import { MyYetiView } from './components/MyYetiView';
-import { LeaderboardWellView } from './components/LeaderboardWellView';
-import { DocsAndMoveView } from './components/DocsAndMoveView';
 import { useMobileViewportPrefs } from './components/MobilePlayGate';
 import {
   authenticateWithSuiWallet,
@@ -51,6 +46,20 @@ import {
   loadWalletProfile,
   type SuiTestnetWalletInfo,
 } from './lib/blockchain';
+
+// Loaded after the landing page, which needs none of them
+const views = {
+  Arcade2DStage: () => import('./components/Arcade2DStage').then((m) => ({ default: m.Arcade2DStage })),
+  StickmanArcadeCanvas: () => import('./components/StickmanArcadeCanvas').then((m) => ({ default: m.StickmanArcadeCanvas })),
+  MyYetiView: () => import('./components/MyYetiView').then((m) => ({ default: m.MyYetiView })),
+  LeaderboardWellView: () => import('./components/LeaderboardWellView').then((m) => ({ default: m.LeaderboardWellView })),
+  DocsAndMoveView: () => import('./components/DocsAndMoveView').then((m) => ({ default: m.DocsAndMoveView })),
+};
+const Arcade2DStage = lazy(views.Arcade2DStage);
+const StickmanArcadeCanvas = lazy(views.StickmanArcadeCanvas);
+const MyYetiView = lazy(views.MyYetiView);
+const LeaderboardWellView = lazy(views.LeaderboardWellView);
+const DocsAndMoveView = lazy(views.DocsAndMoveView);
 
 const STORAGE_ADDR_KEY = 'yeti_flurry_owner_address';
 const STORAGE_COLOR_KEY = 'yeti_flurry_colorway';
@@ -114,6 +123,11 @@ export default function App() {
   /** What the player tried to start before connecting; no level means the next one. */
   const [pendingPlay, setPendingPlay] = useState<{ mode: GameModeId; level: LevelId | null } | null>(null);
   const [walletError, setWalletError] = useState<string | null>(null);
+  // Fetch the rest in the background so opening a game is instant
+  useEffect(() => {
+    const timer = setTimeout(() => Object.values(views).forEach((load) => void load().catch(() => {})), 1500);
+    return () => clearTimeout(timer);
+  }, []);
   const connectModalRef = useRef<ComponentRef<typeof ConnectModal>>(null);
   const walletAccount = walletConnection.account?.address;
   const canPlay = Boolean(walletAccount) && readyWallet === walletAccount;
@@ -837,6 +851,13 @@ export default function App() {
               : 'mx-auto w-full max-w-[1200px] flex-1 px-2.5 sm:px-6 py-2.5 sm:py-5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-5'
           }
         >
+          <Suspense
+            fallback={
+              <div className="grid min-h-[50svh] flex-1 place-items-center" role="status" aria-label="Loading">
+                <Loader2 className="h-10 w-10 animate-spin text-sky-400" />
+              </div>
+            }
+          >
           {activeTab === 'arena' && (
             <div className={hideMobileChrome ? 'flex-1 min-h-0 flex flex-col' : 'space-y-2.5 sm:space-y-3'}>
               {/* Game Picker: Snap-scroll strip on mobile, full ribbon on desktop; hidden during mobile gameplay */}
@@ -979,6 +1000,7 @@ export default function App() {
           )}
 
           {activeTab === 'docs' && <DocsAndMoveView />}
+          </Suspense>
         </main>
       )}
 

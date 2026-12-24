@@ -90,7 +90,8 @@ export async function readOnChainProfile(address: string): Promise<OnChainProfil
 
 export async function readWallet(address: string): Promise<WalletChainInfo> {
   const [balance, profile] = await Promise.allSettled([
-    withTimeout(client.core.getBalance({ owner: address })),
+    // The balance is only for show, so a slow node must not keep the player waiting
+    withTimeout(client.core.getBalance({ owner: address }), 2000),
     readOnChainProfile(address),
   ]);
   if (profile.status === 'rejected') console.warn('Could not read the on-chain profile.', profile.reason);

@@ -11,7 +11,9 @@
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Oxanium:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <!-- Fonts swap in when ready, so a slow connection never holds back the page -->
+    <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Oxanium:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
+    <link rel="preload" href="/fonts/PixelForge3D.woff" as="font" type="font/woff" crossorigin />
   </head>
   <body class="bg-[#081322] text-slate-100 antialiased selection:bg-sky-400/30 selection:text-sky-100">
     <div id="root"></div>
