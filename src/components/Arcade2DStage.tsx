@@ -1,3 +1,4 @@
+import { REGULAR_LEVELS } from '../data/levelCount';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowBigUp, Coins, Crosshair, Gauge, Heart, Home, Map as MapIcon, Maximize2, Minimize2, Pause, Play, Rocket, RotateCcw,
@@ -77,7 +78,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const [phase, setPhase] = useState<Phase>('MENU');
   const [levelId, setLevelId] = useState<LevelId>(() => {
     // Open on the furthest level the player has reached
-    for (let n = 10; n > 1; n--) if (progressDoc && isLevelUnlocked(progressDoc, gameKey, String(n) as LevelId)) return String(n) as LevelId;
+    for (let n = REGULAR_LEVELS; n > 1; n--) if (progressDoc && isLevelUnlocked(progressDoc, gameKey, String(n) as LevelId)) return String(n) as LevelId;
     return '1';
   });
   const [level, setLevel] = useState<LevelConfig | null>(null);

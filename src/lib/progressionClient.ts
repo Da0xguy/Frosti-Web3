@@ -1,3 +1,4 @@
+import { REGULAR_LEVELS } from '../data/levelCount';
 import { applyRunToJourney, type RunReport, type RunStats } from '../data/journey';
 import type {
   FrostwellSaveState,
@@ -233,7 +234,7 @@ export function applyCompletionLocally(
 
   let unlockedNext: string | null = null;
   const num = Number(metrics.level);
-  if (Number.isInteger(num) && num >= 1 && num < 10) {
+  if (Number.isInteger(num) && num >= 1 && num < REGULAR_LEVELS) {
     if (gp.highestLevel < num + 1) {
       gp.highestLevel = num + 1;
       unlockedNext = String(num + 1);
@@ -241,8 +242,7 @@ export function applyCompletionLocally(
     if (num === 3 && !existing) unlockedNext = 'bonus_1';
     if (num === 6 && !existing) unlockedNext = 'bonus_2';
     if (num === 9 && !existing) unlockedNext = 'bonus_3';
-  } else if (num === 10 && !existing) {
-    unlockedNext = 'endless';
+    if (num === 10 && !existing) unlockedNext = 'endless';
   }
 
   if (metrics.level === 'daily') {

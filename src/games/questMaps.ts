@@ -1,3 +1,5 @@
+import { clampLevel, lateGame } from '../data/levelCount';
+import { MAPS_BEYOND_TEN } from './questMapsBeyondTen';
 /** Ten authored quest maps. Shared by the quest, the level map and the star goals. */
 
 export type FoeKind = 'wolf' | 'sentry' | 'warden' | 'golem' | 'stalker' | 'guardian';
@@ -44,7 +46,7 @@ export interface QuestMap {
 
 const BASE_Y = 560;
 
-class Build {
+export class Build {
   blocks: Block[] = [];
   ledges: Ledge[] = [];
   bridge: QuestMap['bridge'] = null;
@@ -157,12 +159,12 @@ class Build {
   }
   /** Fills quiet stretches with extra foes and keeps only the pickups that matter. */
   private harden(level: number): void {
-    const extra: FoeKind[] = level < 3 ? ['wolf'] : level < 6 ? ['wolf', 'stalker', 'sentry'] : ['stalker', 'warden', 'sentry', 'wolf'];
+    const extra: FoeKind[] = level < 3 ? ['wolf'] : level < 6 ? ['wolf', 'stalker', 'sentry'] : level < 16 ? ['stalker', 'warden', 'sentry', 'wolf'] : ['stalker', 'warden', 'golem', 'sentry'];
     let n = level;
     this.blocks.forEach((b, i) => {
       const here = this.foes.filter((f) => f.x > b.x && f.x < b.x + b.w).length;
       const arena = this.arena && this.arena.x0 < b.x + b.w && this.arena.x1 > b.x;
-      if (i < 2 || b.w < 500 || here > (level < 4 ? 1 : 2) || arena) return;
+      if (i < 2 || b.w < 500 || here > (level < 4 ? 1 : level < 21 ? 2 : 3) || arena) return;
       const taken = [
         ...this.npcs.map((q) => q.x), ...this.checkpoints.map((q) => q.x), ...this.hazards.map((q) => q.x + q.w / 2), ...this.foes.map((q) => q.x), this.exitAt.x,
       ];
@@ -336,6 +338,7 @@ const MAPS: ((b: Build) => QuestGoal[])[] = [
       { kind: 'exit', label: 'Watch the storm break' },
     ];
   },
+  ...MAPS_BEYOND_TEN,
 ];
 
 export interface QuestSpec {
@@ -353,10 +356,35 @@ const TWISTS = [
   'Wolves and one ice sentry', 'Climb the terraces for herbs', 'Swaying floats over the gorge', 'Dark pines, and Pip in tow',
   'Floes break behind you', 'Runes must wake in order', 'Torches blow out after a minute', 'A 700 px climb inside the tower',
   'Low gravity and wide leaps', 'Every hazard, then three boss phases',
+  'Two hearths and tougher patrols', 'Strong gusts on every jump', 'Two climbs, five gears', 'Five runes on slick ice',
+  'Vents all the way to the boss', 'The longest bridge yet', 'Lanterns die in under a minute', 'Five keepers in low gravity',
+  'Almost no solid ground', 'A siege road, then the Herald', 'Six captains and their packs', 'Four torches in a storm',
+  'A 560 px climb past the vents', 'The way home is the hard part', 'Two keepers, then the Queen', 'Six runes, one mistake resets',
+  'A bridge in the dark', 'The widest leaps in the game', 'Keepers on breaking ice', 'Every hazard, then the Heart of Winter',
 ];
 
+/** What a good run needs: ground to cover, foes to beat and goals to finish. */
+function questSeconds(map: QuestMap): number {
+  const goals = map.goals.reduce((s, g) => s + (g.kind === 'boss' ? 55 : g.kind === 'light' ? g.count * 4 : g.kind === 'collect' ? g.count * 3 : g.kind === 'mend' ? 8 : 0), 0);
+  const back = map.cub && map.exit.x < map.cub.x ? (map.cub.x - map.exit.x) / 260 : 0;
+  return map.length / 260 + back + (560 - map.topY) / 40 + map.foes.length * 4.5 + goals;
+}
+
 export function getQuestSpec(level: number): QuestSpec {
-  const n = Math.max(1, Math.min(10, Math.round(level)));
+  const n = clampLevel(level);
+  if (n > 10) {
+    const u = lateGame(n);
+    const seconds = questSeconds(buildQuestMap(n));
+    return {
+      foeHp: Math.round(158 + u * 62),
+      foeDamage: Math.round(26 + u * 9),
+      foeSpeed: Number((1.62 + u * 0.24).toFixed(2)),
+      tell: Number((0.28 - u * 0.05).toFixed(3)),
+      timeLimitSec: Math.round(seconds * (2.1 - u * 0.35)),
+      parTimeSec: Math.round(seconds * 1.2),
+      twist: TWISTS[n - 1],
+    };
+  }
   const t = (n - 1) / 9;
   return {
     foeHp: Math.round(52 + t * 106),
@@ -372,7 +400,7 @@ export function getQuestSpec(level: number): QuestSpec {
 const cache = new Map<number, QuestMap>();
 
 export function buildQuestMap(level: number): QuestMap {
-  const n = Math.max(1, Math.min(10, Math.round(level)));
+  const n = clampLevel(level);
   let map = cache.get(n);
   if (!map) {
     const b = new Build();

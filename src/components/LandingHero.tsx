@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { ArrowRight, Play, Swords } from 'lucide-react';
+import { ArrowRight, Play, Swords, Wallet } from 'lucide-react';
 import type { CharacterId, GameModeId, LevelId, RosterCharacterId, YetiColorId, YetiObject } from '../types';
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from '../data/gameCatalog';
 import { CHARACTER_ROSTER, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
@@ -24,7 +24,14 @@ interface LandingHeroProps {
   upNext: { mode: GameModeId; level: LevelId };
   onLaunchMode: (gameMode: GameModeId) => void;
   onOpenHeroes: () => void;
+  onConnectWallet: () => void;
 }
+
+const WALLET_REASONS = [
+  { title: 'Keep your progress', body: 'Without a wallet, your stars and coins live only in this browser. Clear it or lose your phone and they are gone.' },
+  { title: 'Bring in new heroes', body: 'Seven more heroes can join you, each with their own weapon and move. Earn them with levels or coins.' },
+  { title: 'Play on any device', body: 'Start on your phone and carry on from your computer, with the same profile and heroes.' },
+];
 
 /** Stage order, left to right; Lofi holds the middle. */
 const LINEUP: { id: RosterCharacterId; x: number; depth: number }[] = [
@@ -186,6 +193,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
   upNext,
   onLaunchMode,
   onOpenHeroes,
+  onConnectWallet,
 }) => {
   const { doc, challenge } = useJourney();
   const lead = toRosterCharacterId(selectedCharacterId);
@@ -295,6 +303,29 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
           ))}
         </ul>
       </section>
+
+      {!hasWallet && (
+        <section className="bg-sky-400 text-slate-950">
+          <div className="mx-auto grid max-w-[1200px] gap-10 px-4 py-14 sm:px-6 sm:py-20 lg:grid-cols-[0.8fr_1.2fr]">
+            <div>
+              <h2 className="text-balance font-display text-3xl sm:text-4xl">Why connect a wallet?</h2>
+              <p className="mt-3 max-w-md text-base font-medium">You can play everything without one. Connecting is free and keeps what you earn.</p>
+              <button type="button" onClick={onConnectWallet} className="mt-6 inline-flex min-h-[52px] items-center gap-2.5 rounded-xl bg-[#071226] px-7 text-base font-bold text-white transition-colors hover:bg-white hover:text-slate-950 cursor-pointer">
+                <Wallet className="h-5 w-5" />
+                Connect wallet
+              </button>
+            </div>
+            <dl className="divide-y divide-slate-950/25 border-y border-slate-950/25">
+              {WALLET_REASONS.map((r) => (
+                <div key={r.title} className="grid gap-1 py-5 sm:grid-cols-[13rem_1fr] sm:gap-6">
+                  <dt className="text-lg font-bold">{r.title}</dt>
+                  <dd className="text-base font-medium">{r.body}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+        </section>
+      )}
     </div>
   );
 };

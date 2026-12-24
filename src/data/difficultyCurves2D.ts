@@ -7,6 +7,9 @@
  *  - Every level introducing a new mechanic includes a safe practiceNote zone first.
  */
 
+import { REGULAR_LEVELS, clampLevel, isBossLevel, lateGame } from './levelCount';
+import { titlesBeyondTen } from './levelsBeyondTen';
+
 export type BeanRaidEnemyType =
   | 'guard_bean'
   | 'shield_bean'
@@ -80,6 +83,61 @@ export interface GlacierRunLevelSpec {
 }
 
 /* ============================================================================
+ * LEVELS 11 TO 30: every number starts from level 10 and climbs evenly from there
+ * ============================================================================ */
+
+const climb = (level: number, from: number, to: number, digits = 0): number =>
+  Number((from + (to - from) * lateGame(level)).toFixed(digits));
+const lateBoss = (level: number): 'full' | undefined => (isBossLevel(level) ? 'full' : undefined);
+
+const lateRaid = (level: number): Partial<BeanRaidLevelSpec> => ({
+  enemyCount: climb(level, 12, 20),
+  enemyHp: climb(level, 208, 305),
+  enemySpeed: climb(level, 299, 342),
+  enemyDamage: climb(level, 19, 28),
+  fireRateSec: climb(level, 0.81, 0.62, 3),
+  stageLengthPx: climb(level, 5195, 6600),
+  hazardCount: climb(level, 11, 18),
+  bossType: lateBoss(level),
+  timeLimitSec: climb(level, 205, 268) + (lateBoss(level) ? 40 : 0),
+  parTimeSec: climb(level, 120, 185) + (lateBoss(level) ? 25 : 0),
+  targetCollectibles: climb(level, 26, 40),
+});
+
+const lateStation = (level: number): Partial<RoomEscapeLevelSpec> => {
+  const clueSteps = level < 15 ? 6 : level < 23 ? 7 : 8;
+  return {
+    activeRooms: 12,
+    clueSteps,
+    hazardCount: climb(level, 12, 20),
+    imposterCount: climb(level, 6, 10),
+    imposterHp: climb(level, 245, 345),
+    imposterSpeed: climb(level, 261, 302),
+    imposterDamage: climb(level, 23, 32),
+    bossType: lateBoss(level),
+    // Less time for each clue, never less than a clean route needs
+    timeLimitSec: Math.round(clueSteps * climb(level, 26, 23.5, 2)) + (lateBoss(level) ? 25 : 0),
+    parTimeSec: Math.round(clueSteps * 19) + (lateBoss(level) ? 22 : 0),
+    targetCollectibles: climb(level, 25, 40),
+  };
+};
+
+const lateRun = (level: number): Partial<GlacierRunLevelSpec> => ({
+  stageDistanceM: climb(level, 2300, 3900),
+  baseSpeed: climb(level, 552, 640),
+  maxSpeed: climb(level, 672, 765),
+  gapMin: climb(level, 154, 184),
+  gapMax: climb(level, 246, 285),
+  // Ledges grow a little, but far less than the speed does
+  safeZoneWidth: climb(level, 370, 392),
+  hazardChance: climb(level, 0.96, 1, 3),
+  hazardSpeedMult: climb(level, 1.61, 2, 2),
+  movingPlatforms: climb(level, 5, 7),
+  crumblingPlatforms: climb(level, 5, 7),
+  bossType: lateBoss(level),
+});
+
+/* ============================================================================
  * BEAN RAID 2D — DIFFICULTY TABLE (edit overrides directly to tune pacing)
  * ============================================================================ */
 
@@ -94,6 +152,7 @@ const BEAN_RAID_TITLES = [
   'Roofline Run',
   'Shadow Spire',
   'Command Extract',
+  ...titlesBeyondTen('beanRaid2d'),
 ];
 
 const BEAN_RAID_OVERRIDES: Partial<Record<number, Partial<BeanRaidLevelSpec>>> = {
@@ -109,9 +168,9 @@ const BEAN_RAID_OVERRIDES: Partial<Record<number, Partial<BeanRaidLevelSpec>>> =
   10: { enemyCount: 12, enemyHp: 208, fireRateSec: 0.81, hazardCount: 11, bossType: 'full' },
 };
 
-export const BEAN_RAID_LEVELS: BeanRaidLevelSpec[] = Array.from({ length: 10 }, (_, idx) => {
+export const BEAN_RAID_LEVELS: BeanRaidLevelSpec[] = Array.from({ length: REGULAR_LEVELS }, (_, idx) => {
   const level = idx + 1;
-  const ov = BEAN_RAID_OVERRIDES[level] || {};
+  const ov = BEAN_RAID_OVERRIDES[level] || lateRaid(level);
   const unlockedTypes: BeanRaidEnemyType[] = ['guard_bean'];
   if (level >= 3) unlockedTypes.push('shield_bean');
   if (level >= 5) unlockedTypes.push('heavy_gunner');
@@ -157,6 +216,7 @@ const ROOM_ESCAPE_TITLES = [
   'Power Junction',
   'Core Airlock',
   'Reactor Escape',
+  ...titlesBeyondTen('roomEscape2d'),
 ];
 
 const ROOM_ESCAPE_OVERRIDES: Partial<Record<number, Partial<RoomEscapeLevelSpec>>> = {
@@ -172,9 +232,9 @@ const ROOM_ESCAPE_OVERRIDES: Partial<Record<number, Partial<RoomEscapeLevelSpec>
   10: { activeRooms: 12, clueSteps: 6, hazardCount: 12, imposterCount: 6, timeLimitSec: 168, bossType: 'full' },
 };
 
-export const ROOM_ESCAPE_LEVELS: RoomEscapeLevelSpec[] = Array.from({ length: 10 }, (_, idx) => {
+export const ROOM_ESCAPE_LEVELS: RoomEscapeLevelSpec[] = Array.from({ length: REGULAR_LEVELS }, (_, idx) => {
   const level = idx + 1;
-  const ov = ROOM_ESCAPE_OVERRIDES[level] || {};
+  const ov = ROOM_ESCAPE_OVERRIDES[level] || lateStation(level);
   const mechanics: RoomEscapeMechanic[] = [];
   if (level >= 2) mechanics.push('broken_ladders');
   if (level >= 4) mechanics.push('mines');
@@ -215,6 +275,7 @@ const GLACIER_RUN_TITLES = [
   'Sky Bridges',
   'Sentinel Crest',
   'Leviathan Peak',
+  ...titlesBeyondTen('glacierRun2d'),
 ];
 
 const GLACIER_RUN_OVERRIDES: Partial<Record<number, Partial<GlacierRunLevelSpec>>> = {
@@ -230,11 +291,11 @@ const GLACIER_RUN_OVERRIDES: Partial<Record<number, Partial<GlacierRunLevelSpec>
   10: { stageDistanceM: 2300, baseSpeed: 552, maxSpeed: 672, gapMin: 154, gapMax: 246, safeZoneWidth: 370, hazardChance: 0.96, hazardSpeedMult: 1.61, movingPlatforms: 5, crumblingPlatforms: 5, bossType: 'full' },
 };
 
-export const GLACIER_RUN_LEVELS: GlacierRunLevelSpec[] = Array.from({ length: 10 }, (_, idx) => {
+export const GLACIER_RUN_LEVELS: GlacierRunLevelSpec[] = Array.from({ length: REGULAR_LEVELS }, (_, idx) => {
   const level = idx + 1;
   const rampPhase: GlacierRunLevelSpec['rampPhase'] =
     level <= 4 ? 'gentle' : level <= 8 ? 'steeper' : 'hardest';
-  const ov = GLACIER_RUN_OVERRIDES[level] || {};
+  const ov = GLACIER_RUN_OVERRIDES[level] || lateRun(level);
   const dist = ov.stageDistanceM ?? Math.round(420 + idx * 200);
   const spd = ov.baseSpeed ?? Math.round(335 + idx * 26);
 
@@ -262,16 +323,16 @@ export const GLACIER_RUN_LEVELS: GlacierRunLevelSpec[] = Array.from({ length: 10
 });
 
 export function getBeanRaidLevelSpec(levelNum: number): BeanRaidLevelSpec {
-  const clamped = Math.max(1, Math.min(10, Math.round(levelNum)));
+  const clamped = clampLevel(levelNum);
   return BEAN_RAID_LEVELS[clamped - 1];
 }
 
 export function getRoomEscapeLevelSpec(levelNum: number): RoomEscapeLevelSpec {
-  const clamped = Math.max(1, Math.min(10, Math.round(levelNum)));
+  const clamped = clampLevel(levelNum);
   return ROOM_ESCAPE_LEVELS[clamped - 1];
 }
 
 export function getGlacierRunLevelSpec(levelNum: number): GlacierRunLevelSpec {
-  const clamped = Math.max(1, Math.min(10, Math.round(levelNum)));
+  const clamped = clampLevel(levelNum);
   return GLACIER_RUN_LEVELS[clamped - 1];
 }

@@ -1,3 +1,5 @@
+import { REGULAR_LEVELS, clampLevel, isBossLevel, lateGame } from './levelCount';
+import { bossBeyondTen, titlesBeyondTen } from './levelsBeyondTen';
 import type {
   BossConfig,
   GameModeId,
@@ -308,6 +310,7 @@ const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
     'Ruined Watchtower',
     'The Frost Guardian',
     'Light the Beacon',
+    ...titlesBeyondTen('frostwell3d'),
   ],
   buggy3d: [
     'Coastal Warmup',
@@ -320,6 +323,7 @@ const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
     'Aurora Sprint',
     'Slipstream Trial',
     'Monarch Grand Prix',
+    ...titlesBeyondTen('buggy3d'),
   ],
   shooter3d: [
     'Drone Calibration',
@@ -344,6 +348,7 @@ const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
     'Roofline Run',
     'Shadow Spire',
     'Command Extract',
+    ...titlesBeyondTen('beanRaid2d'),
   ],
   roomEscape2d: [
     'Cafeteria Lock',
@@ -356,6 +361,7 @@ const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
     'Power Junction',
     'Core Airlock',
     'Reactor Escape',
+    ...titlesBeyondTen('roomEscape2d'),
   ],
   glacierRun2d: [
     'Powder Trail',
@@ -368,6 +374,7 @@ const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
     'Sky Bridges',
     'Sentinel Crest',
     'Leviathan Peak',
+    ...titlesBeyondTen('glacierRun2d'),
   ],
 };
 
@@ -449,31 +456,35 @@ function getConfigured2DPowerUps(
   game: ProgressionGameKey,
   levelNum: number
 ): PowerUp2DPlacement[] | undefined {
+  // Later levels reuse the ten pickup lists, on their own maps
+  const row = ((levelNum - 1) % 10) + 1;
   const base =
-    game === 'beanRaid2d' ? BEAN_RAID_2D_CONFIG.powerUpsByLevel[levelNum]
-    : game === 'roomEscape2d' ? ROOM_ESCAPE_2D_CONFIG.powerUpsByLevel[levelNum]
-    : game === 'glacierRun2d' ? GLACIER_RUN_2D_CONFIG.powerUpsByLevel[levelNum]
+    game === 'beanRaid2d' ? BEAN_RAID_2D_CONFIG.powerUpsByLevel[row]
+    : game === 'roomEscape2d' ? ROOM_ESCAPE_2D_CONFIG.powerUpsByLevel[row]
+    : game === 'glacierRun2d' ? GLACIER_RUN_2D_CONFIG.powerUpsByLevel[row]
     : undefined;
   if (!base) return undefined;
   // One helper from the level's own list (a heal before bosses) plus one weapon from level 3 on
-  const boss = levelNum === 5 || levelNum === 10;
+  const boss = isBossLevel(levelNum);
   const helper = boss ? base.filter((p) => p.kind === 'heal').slice(0, 1) : [base[levelNum % base.length]];
   if (levelNum < 3) return helper;
   return [...helper, { id: `pu_weapon_${levelNum}`, kind: levelNum % 2 ? 'frost_blade' : 'triple_shot', nx: 0.55, ny: 0.62, zoneLabel: 'Weapon Cache' }];
 }
 
 function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
-  const isBoss = num === 5 || num === 10;
+  const isBoss = isBossLevel(num);
   const kind: LevelKind = isBoss ? 'boss' : 'regular';
   const idx = num - 1;
   const title = LEVEL_TITLES[game][idx];
   const gameMode = KEY_TO_GAME_MODE[game];
-  const t = idx / 9; // smooth 0..1 curve
+  const t = Math.min(1, idx / 9) + lateGame(num) * 0.6; // 0..1 over ten levels, then a slower climb
 
   const boss = isBoss
     ? num === 5
       ? BOSS_SPECS[game].mid
-      : BOSS_SPECS[game].final
+      : num === 10 || game === 'shooter3d'
+      ? BOSS_SPECS[game].final
+      : bossBeyondTen(game, num)
     : undefined;
 
   const baseScale = 1 + t * 1.15;
@@ -492,6 +503,12 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
           badge: `${game}_boss_5`,
           cosmeticId: 'scarf_aurora',
           label: `${boss?.name} Slayer Badge`,
+        }
+      : num > 10
+      ? {
+          coins: rewardCoins + num * 6,
+          badge: `${game}_boss_${num}`,
+          label: num === REGULAR_LEVELS ? `${GAME_KEY_LABELS[game]} Legend` : `${boss?.name} Slayer Badge`,
         }
       : {
           coins: rewardCoins,
@@ -545,7 +562,8 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
       enemyCount: spec.rivals,
       enemyHpMult: Number((baseScale * bossBump).toFixed(2)),
       enemySpeedMult: Number((0.88 + t * 0.42 + (isBoss ? 0.08 : 0)).toFixed(2)),
-      enemyDamageMult: Number((0.95 + t * 0.55).toFixed(2)),
+      // Longer grids and races land more hits, so each one costs a little less
+      enemyDamageMult: Number((num <= 10 ? 0.95 + t * 0.55 : ((1.42 - lateGame(num) * 0.12) * 3) / laps * (spec.rivals > 6 ? 0.88 : 1)).toFixed(2)),
       spawnRateMult: Number((0.9 + t * 0.5).toFixed(2)),
       waveCount: laps,
       unlockedEnemyTypes: getUnlockedEnemies(game, num),
@@ -746,7 +764,7 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
     game,
     gameMode,
     id: b.id,
-    order: 11 + i,
+    order: REGULAR_LEVELS + 1 + i,
     kind: 'bonus',
     title: b.title,
     objective: 'No-penalty bonus! Collect every coin & drop',
@@ -783,7 +801,7 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
     game,
     gameMode,
     id: 'endless',
-    order: 14,
+    order: REGULAR_LEVELS + 4,
     kind: 'endless',
     title: 'Endless Challenge',
     objective: 'Survive infinite escalating waves for leaderboard glory',
@@ -819,12 +837,12 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
 }
 
 const STATIC_CONFIGS: Record<ProgressionGameKey, LevelConfig[]> = {
-  frostwell3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('frostwell3d', i + 1)), ...buildSpecialLevels('frostwell3d')],
-  buggy3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('buggy3d', i + 1)), ...buildSpecialLevels('buggy3d')],
+  frostwell3d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('frostwell3d', i + 1)), ...buildSpecialLevels('frostwell3d')],
+  buggy3d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('buggy3d', i + 1)), ...buildSpecialLevels('buggy3d')],
   shooter3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('shooter3d', i + 1)), ...buildSpecialLevels('shooter3d')],
-  beanRaid2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('beanRaid2d', i + 1)), ...buildSpecialLevels('beanRaid2d')],
-  roomEscape2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('roomEscape2d', i + 1)), ...buildSpecialLevels('roomEscape2d')],
-  glacierRun2d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('glacierRun2d', i + 1)), ...buildSpecialLevels('glacierRun2d')],
+  beanRaid2d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('beanRaid2d', i + 1)), ...buildSpecialLevels('beanRaid2d')],
+  roomEscape2d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('roomEscape2d', i + 1)), ...buildSpecialLevels('roomEscape2d')],
+  glacierRun2d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('glacierRun2d', i + 1)), ...buildSpecialLevels('glacierRun2d')],
 };
 
 /**
@@ -861,7 +879,7 @@ export function getDailyLevelConfig(
   return {
     ...base,
     id: 'daily',
-    order: 15,
+    order: REGULAR_LEVELS + 5,
     kind: 'daily',
     title: `Daily Run (${dateStr.slice(5)})`,
     objective: `Same seeded challenge for all players · ${base.objective}`,
@@ -906,7 +924,7 @@ export function getLevelConfig(
 
 export function getNextRegularLevelId(levelId: LevelId): LevelId | null {
   const n = Number(levelId);
-  if (!Number.isInteger(n) || n < 1 || n >= 10) return null;
+  if (!Number.isInteger(n) || n < 1 || n >= REGULAR_LEVELS) return null;
   return String(n + 1) as LevelId;
 }
 
@@ -999,7 +1017,7 @@ export function migrateProgressDoc(raw: Partial<PlayerProgressDoc> | null | unde
     ...raw,
     progress: {
       frostwell3d: {
-        highestLevel: Math.max(1, Math.min(10, Number(nextFrost.highestLevel) || 1)),
+        highestLevel: clampLevel(Number(nextFrost.highestLevel)),
         levels: nextFrost.levels && typeof nextFrost.levels === 'object' ? { ...nextFrost.levels } : {},
       },
       buggy3d: rawProgress['buggy3d'] || createEmptyGameProgress(),
@@ -1032,7 +1050,7 @@ export function isLevelUnlocked(
   if (levelId === 'endless') return Boolean(gp.levels['10']);
 
   const n = Number(levelId);
-  if (Number.isInteger(n) && n >= 2 && n <= 10) {
+  if (Number.isInteger(n) && n >= 2 && n <= REGULAR_LEVELS) {
     return gp.highestLevel >= n || Boolean(gp.levels[String(n - 1)]);
   }
   return false;
@@ -1054,7 +1072,7 @@ export function getTotalProgressStats(doc: PlayerProgressDoc | null | undefined)
     let completed = 0;
     let stars = 0;
     if (gp?.levels) {
-      for (let i = 1; i <= 10; i += 1) {
+      for (let i = 1; i <= REGULAR_LEVELS; i += 1) {
         const rec = gp.levels[String(i)];
         if (rec && rec.stars > 0) {
           completed += 1;
@@ -1067,15 +1085,17 @@ export function getTotalProgressStats(doc: PlayerProgressDoc | null | undefined)
       stars,
       highestLevel: gp?.highestLevel || 1,
     };
+    // The retired shooter keeps its record but is not part of the total
+    if (key === 'shooter3d') continue;
     levelsCompleted += completed;
     totalStars += stars;
   }
 
   return {
     levelsCompleted,
-    totalRegularLevels: PROGRESSION_GAME_KEYS.length * 10,
+    totalRegularLevels: (PROGRESSION_GAME_KEYS.length - 1) * REGULAR_LEVELS,
     totalStars,
-    maxStars: PROGRESSION_GAME_KEYS.length * 10 * 3,
+    maxStars: (PROGRESSION_GAME_KEYS.length - 1) * REGULAR_LEVELS * 3,
     perGame,
   };
 }

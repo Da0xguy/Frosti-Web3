@@ -1,3 +1,4 @@
+import { softLevel } from '../data/levelCount';
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind, YetiColorId } from '../types';
 import { CHARACTER_ROSTER, getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { getHeroWeapon, weaponBoostKind, type GunWeapon, type HeroWeapon } from '../data/weapons';
@@ -151,7 +152,7 @@ export class DriftRace implements StageEngine {
     this.finishS = START_X + this.laps * this.track.length;
     this.view = new RoadView(this.track, this.theme);
     this.g = GRAVITY * spec.gravity;
-    this.wind = level.signatureMechanic === 'wind_gusts' ? level.windStrength ?? 1 : (spec.level === 10 ? 0.6 : 0);
+    this.wind = level.signatureMechanic === 'wind_gusts' ? level.windStrength ?? 1 : (spec.level % 10 === 0 ? 0.6 : 0);
     this.night = Boolean(level.isNightLevel) && level.signatureMechanic === 'night_visibility';
     // Clock races start short and earn the rest at checkpoints
     this.startTime = level.timeLimitSec;
@@ -749,14 +750,14 @@ export class DriftRace implements StageEngine {
       }
       r.wantLane = best;
       // Skill grows with the level: early rivals miss some jumps
-      const alert = Math.random() < 0.82 + this.track.spec.level * 0.018;
+      const alert = Math.random() < 0.82 + softLevel(this.track.spec.level) * 0.018;
       const ahead = this.track.features.some((f) => f.kind === 'log' && f.x - x > 20 && f.x - x < 105);
       if (!r.air && alert && (ahead || this.zoneAt(r.s + 60, lap) === 'gap')) this.hop(r);
       if (r.weapon.kind === 'gun' && this.track.spec.armed && r.fireCd === 0 && this.time > 6) {
         const target = this.racers.find((o) => o !== r && !o.out && o.s > r.s + 90 && o.s < r.s + 620 && Math.abs(o.lane - r.lane) < 0.7);
         if (target) {
           this.attack(r);
-          r.fireCd = (r.boss ? 1.4 : 3) - this.track.spec.level * 0.1 + Math.random();
+          r.fireCd = (r.boss ? 1.4 : 3) - softLevel(this.track.spec.level) * 0.1 + Math.random();
           if (Math.abs(r.s - this.me.s) < 900) soundEngine.playGunshot('burst');
         }
       }
@@ -766,7 +767,7 @@ export class DriftRace implements StageEngine {
       }
     }
     // Rivals burn nitro to chase you down, more often on later tracks
-    if (!r.boss && r.boost === 0 && !r.air && r.s < this.me.s + 260 && Math.random() < dt * (0.16 + this.track.spec.level * 0.016)) this.boostRacer(r, 0.9);
+    if (!r.boss && r.boost === 0 && !r.air && r.s < this.me.s + 260 && Math.random() < dt * (0.16 + softLevel(this.track.spec.level) * 0.016)) this.boostRacer(r, 0.9);
     if (r.boss) {
       const weak = r.hp < r.maxHp * 0.5;
       if (r.mineCd === 0 && r.s > this.me.s) {

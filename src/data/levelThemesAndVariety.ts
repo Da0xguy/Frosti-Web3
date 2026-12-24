@@ -1,3 +1,4 @@
+import { blueprintsBeyondTen } from './levelsBeyondTen';
 import type {
   LevelObjectiveType,
   LevelThemeSpec,
@@ -191,7 +192,7 @@ export interface LevelVarietyBlueprint {
   introTip: string;
   landmarks: string[];
   hazards: string[];
-  difficulty: number; // 1..10
+  difficulty: number; // the level's own number
   raceTrackKey?: string;
   windStrength?: number;
   iceCoverage?: number;
@@ -216,7 +217,7 @@ export const MECHANIC_LABELS: Record<SignatureMechanicId, string> = {
 };
 
 /**
- * 10 unique authored layouts per game — adjacent levels NEVER share a theme or objective.
+ * Unique authored layouts per game; levels 11 to 30 live in levelsBeyondTen — adjacent levels NEVER share a theme or objective.
  */
 export const GAME_LEVEL_BLUEPRINTS: Record<ProgressionGameKey, LevelVarietyBlueprint[]> = {
   buggy3d: [
@@ -363,6 +364,7 @@ export const GAME_LEVEL_BLUEPRINTS: Record<ProgressionGameKey, LevelVarietyBluep
       windStrength: 0.75,
       iceCoverage: 0.36,
     },
+    ...blueprintsBeyondTen('buggy3d'),
   ],
   frostwell3d: [
     { layoutId: 'quest_01_embers', layoutSeed: 1101, themeId: 'dawn_village', objectiveType: 'collect', mechanic: 'none', mechanicLabel: 'Gather and Light', introTip: 'Talk to Elder Oren first. The third blade cut hits hardest.', landmarks: ['Village Hearth'], hazards: ['Frost Wolves'], difficulty: 1 },
@@ -375,6 +377,7 @@ export const GAME_LEVEL_BLUEPRINTS: Record<ProgressionGameKey, LevelVarietyBluep
     { layoutId: 'quest_08_tower', layoutSeed: 1108, themeId: 'neon_arcade', objectiveType: 'collect', mechanic: 'moving_obstacles', mechanicLabel: 'Tower Climb', introTip: 'Four gears are scattered high and low. Let lifts carry you up.', landmarks: ['Ruined Watchtower'], hazards: ['Long Falls'], difficulty: 8 },
     { layoutId: 'quest_09_guardian', layoutSeed: 1109, themeId: 'orbital_space', objectiveType: 'extraction', mechanic: 'low_gravity_jumps', mechanicLabel: 'Low Gravity', introTip: 'Four keepers hold the seals. Save charge for their double wave.', landmarks: ['Guardian Gate'], hazards: ['Wide Chasms'], difficulty: 9 },
     { layoutId: 'quest_10_beacon', layoutSeed: 1110, themeId: 'monarch_citadel', objectiveType: 'boss_battle', mechanic: 'crumbling_ice', mechanicLabel: 'Boss · Glacial Overlord', introTip: 'Red circles mark falling ice. Each phase drops a medkit mid-arena.', landmarks: ['Signal Beacon'], hazards: ['3-Phase Boss'], difficulty: 10 },
+    ...blueprintsBeyondTen('frostwell3d'),
   ],
   shooter3d: [
     { layoutId: 'shot_01_dawn', layoutSeed: 2101, themeId: 'dawn_village', objectiveType: 'survival', mechanic: 'none', mechanicLabel: 'Precision Gallery', introTip: 'Lead moving drones and hit gold bullseyes for combo bonus.', landmarks: ['Snow Targets'], hazards: ['Drone Fire'], difficulty: 1 },
@@ -399,6 +402,7 @@ export const GAME_LEVEL_BLUEPRINTS: Record<ProgressionGameKey, LevelVarietyBluep
     { layoutId: 'raid_08_lake', layoutSeed: 3108, themeId: 'frozen_lake', objectiveType: 'extraction', mechanic: 'night_visibility', mechanicLabel: 'Roofline Run', introTip: 'Keep moving between vents to avoid overlapping volley fire.', landmarks: ['Frozen Rooftops'], hazards: ['Heavy Volleys'], difficulty: 8 },
     { layoutId: 'raid_09_orbit', layoutSeed: 3109, themeId: 'orbital_space', objectiveType: 'time_attack', mechanic: 'low_gravity_jumps', mechanicLabel: 'Shadow Spire', introTip: 'Float high over mine drops and snipe from upper decks.', landmarks: ['Orbital Spire'], hazards: ['Low-G Jumps'], difficulty: 9 },
     { layoutId: 'raid_10_citadel', layoutSeed: 3110, themeId: 'monarch_citadel', objectiveType: 'boss_battle', mechanic: 'crumbling_ice', mechanicLabel: 'Boss · Shadow Commander', introTip: 'Survive all 3 Commander phases and extract through the gate!', landmarks: ['Command Bunker'], hazards: ['3-Phase Boss'], difficulty: 10 },
+    ...blueprintsBeyondTen('beanRaid2d'),
   ],
   roomEscape2d: [
     { layoutId: 'esc_01_cafe', layoutSeed: 4101, themeId: 'dawn_village', objectiveType: 'escape', mechanic: 'none', mechanicLabel: 'Clue Hunt', introTip: 'Follow cyan terminals to decode clues before patrolling scouts spot you.', landmarks: ['Cafeteria Hub'], hazards: ['Vent Scouts'], difficulty: 1 },
@@ -411,6 +415,7 @@ export const GAME_LEVEL_BLUEPRINTS: Record<ProgressionGameKey, LevelVarietyBluep
     { layoutId: 'esc_08_power', layoutSeed: 4108, themeId: 'storm_canyon', objectiveType: 'time_attack', mechanic: 'wind_gusts', mechanicLabel: 'Power Junction', introTip: 'Dash past fan blasts as the countdown accelerates.', landmarks: ['Turbine Bay'], hazards: ['Turbine Drafts'], difficulty: 8 },
     { layoutId: 'esc_09_airlock', layoutSeed: 4109, themeId: 'orbital_space', objectiveType: 'escape', mechanic: 'low_gravity_jumps', mechanicLabel: 'Core Airlock', introTip: 'Gravity is failing. Float between ledges to skip the ladders.', landmarks: ['Airlock Ring'], hazards: ['Reactor Drones'], difficulty: 9 },
     { layoutId: 'esc_10_reactor', layoutSeed: 4110, themeId: 'monarch_citadel', objectiveType: 'boss_battle', mechanic: 'crumbling_ice', mechanicLabel: 'Boss · Reactor Warden', introTip: 'Outlast the Lockdown Surge and break the Warden shield!', landmarks: ['Reactor Core'], hazards: ['Thermal Sweep'], difficulty: 10 },
+    ...blueprintsBeyondTen('roomEscape2d'),
   ],
   glacierRun2d: [
     { layoutId: 'run_01_powder', layoutSeed: 5101, themeId: 'dawn_village', objectiveType: 'time_attack', mechanic: 'none', mechanicLabel: 'Sprint Intro', introTip: 'Jump cleanly over snow gaps and grab speed orbs.', landmarks: ['Powder Pines'], hazards: ['Crates'], difficulty: 1 },
@@ -423,5 +428,6 @@ export const GAME_LEVEL_BLUEPRINTS: Record<ProgressionGameKey, LevelVarietyBluep
     { layoutId: 'run_08_sky', layoutSeed: 5108, themeId: 'neon_arcade', objectiveType: 'time_attack', mechanic: 'shortcut_gate', mechanicLabel: 'Sky Bridges', introTip: 'Lifts and short islands. Jump as the platform rises.', landmarks: ['Neon Bridges'], hazards: ['Moving Platforms'], difficulty: 8 },
     { layoutId: 'run_09_crest', layoutSeed: 5109, themeId: 'orbital_space', objectiveType: 'collect', mechanic: 'low_gravity_jumps', mechanicLabel: 'Sentinel Crest', introTip: 'Extended jump hangtime lets you chain airborne coins.', landmarks: ['Star Crest'], hazards: ['Wide Canyons'], difficulty: 9 },
     { layoutId: 'run_10_peak', layoutSeed: 5110, themeId: 'monarch_citadel', objectiveType: 'boss_battle', mechanic: 'crumbling_ice', mechanicLabel: 'Boss · Blizzard Leviathan', introTip: 'Beat the 3-phase Leviathan surge over crumbling summit ice!', landmarks: ['Leviathan Peak'], hazards: ['3-Phase Boss'], difficulty: 10 },
+    ...blueprintsBeyondTen('glacierRun2d'),
   ],
 };

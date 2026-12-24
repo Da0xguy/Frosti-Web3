@@ -28,6 +28,7 @@ import {
   createDefaultPlayerProgress,
   flushPendingLevelSaves,
   getSessionWallet,
+  hasMeaningfulGuestProgress,
   loadGuestProgress,
   restoreSession,
   signOut,
@@ -68,6 +69,27 @@ const STORAGE_COLOR_KEY = 'yeti_flurry_colorway';
 const STORAGE_CHAR_KEY = 'yeti_flurry_character';
 const STORAGE_CUSTOM_COLORS_KEY = 'yeti_flurry_custom_colors';
 const STORAGE_MODE_KEY = 'yeti_flurry_last_game';
+const STORAGE_REMINDER_KEY = 'frosti_wallet_reminder';
+/** Guests see the reminder card at most once a day, and a line on every third result. */
+const REMINDER_GAP_MS = 24 * 60 * 60 * 1000;
+const REMINDER_RUNS = 3;
+
+function readReminder(): { at: number; runs: number } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(STORAGE_REMINDER_KEY) ?? '{}');
+    return { at: Number(saved.at) || 0, runs: Number(saved.runs) || 0 };
+  } catch {
+    return { at: 0, runs: 0 };
+  }
+}
+
+function writeReminder(change: Partial<{ at: number; runs: number }>): void {
+  try {
+    localStorage.setItem(STORAGE_REMINDER_KEY, JSON.stringify({ ...readReminder(), ...change }));
+  } catch {
+    // Storage is full or blocked; the reminder just shows again
+  }
+}
 
 export default function App() {
   const dAppKit = useDAppKit();
@@ -137,6 +159,11 @@ export default function App() {
   // Guests play as Lofi; the rest of the crew joins with a wallet
   const hasWallet = Boolean(walletAccount) || walletConnection.status === 'reconnecting';
   const activeHero: CharacterId = hasWallet ? yeti?.characterId || selectedCharacterId : 'lofi_yeti';
+
+  const [reminderOpen, setReminderOpen] = useState(false);
+  const [resultReminder, setResultReminder] = useState(false);
+  const hasWalletRef = useRef(hasWallet);
+  hasWalletRef.current = hasWallet;
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -222,13 +249,21 @@ export default function App() {
   const heroRef = useRef(activeHero);
   heroRef.current = activeHero;
   const finishRun = useCallback((run: Omit<RunStats, 'hero'>) => {
+    if (!hasWalletRef.current) {
+      const { runs } = readReminder();
+      writeReminder({ runs: runs + 1 });
+      setResultReminder(runs % REMINDER_RUNS === 0);
+    }
     void submitRun(progressDocRef.current, { ...run, hero: toRosterCharacterId(heroRef.current) }).then(({ player, report }) => {
       progressDocRef.current = player;
       setProgressDoc(player);
       setRunReport(report);
     });
   }, []);
-  const clearReport = useCallback(() => setRunReport(null), []);
+  const clearReport = useCallback(() => {
+    setRunReport(null);
+    setResultReminder(false);
+  }, []);
   const quickStartHandled = useCallback(() => setQuickStart(null), []);
 
   const startLevel = useCallback((mode: GameModeId, level: LevelId) => {
@@ -240,6 +275,23 @@ export default function App() {
   const openWallets = useCallback(() => {
     setWalletError(null);
     void connectModalRef.current?.show();
+  }, []);
+
+  // Remind guests between games, once they have something to lose
+  const hasProgress = hasMeaningfulGuestProgress(progressDoc);
+  useEffect(() => {
+    if (hasWallet || !hasProgress || activeTab === 'arena') {
+      setReminderOpen(false);
+      return;
+    }
+    if (Date.now() - readReminder().at < REMINDER_GAP_MS) return;
+    const timer = setTimeout(() => setReminderOpen(true), 2500);
+    return () => clearTimeout(timer);
+  }, [activeTab, hasProgress, hasWallet]);
+
+  const closeReminder = useCallback(() => {
+    writeReminder({ at: Date.now() });
+    setReminderOpen(false);
   }, []);
 
   // Swap the wallet window's vague failure screen for the actual reason
@@ -314,8 +366,8 @@ export default function App() {
   }, [isMobileDevice, showToast, yeti?.name]);
 
   const journeyApi = useMemo<JourneyApi>(
-    () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, quickStartHandled, shareChallenge }),
-    [challenge, clearReport, finishRun, progressDoc, quickStart, quickStartHandled, runReport, shareChallenge]
+    () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, quickStartHandled, shareChallenge, connectWallet: resultReminder && !hasWallet ? openWallets : null }),
+    [challenge, clearReport, finishRun, hasWallet, openWallets, resultReminder, progressDoc, quickStart, quickStartHandled, runReport, shareChallenge]
   );
   const streak = currentStreak(readJourney(progressDoc.journey), getTodayUtcDateString());
   const upNext = { mode: selectedGameMode, level: nextLevelFor(progressDoc, selectedGameMode) };
@@ -830,10 +882,23 @@ export default function App() {
 
       {walletAccount && progressReady && !walletSignedIn && promptDismissed !== walletAccount && !isGamePlaying && (
         <WalletPrompt
+          step="sign"
           busy={authBusy}
           error={walletError}
-          onSign={() => void handleSignCloudSave()}
+          onAccept={() => void handleSignCloudSave()}
           onDismiss={() => setPromptDismissed(walletAccount)}
+        />
+      )}
+      {reminderOpen && (
+        <WalletPrompt
+          step="connect"
+          busy={false}
+          error={walletError}
+          onAccept={() => {
+            writeReminder({ at: Date.now() });
+            openWallets();
+          }}
+          onDismiss={closeReminder}
         />
       )}
 
@@ -850,6 +915,7 @@ export default function App() {
             upNext={upNext}
             onLaunchMode={(gm) => launchArena('choose_map', gm)}
             onOpenHeroes={() => setActiveTab('yeti')}
+            onConnectWallet={openWallets}
           />
         </main>
       ) : (

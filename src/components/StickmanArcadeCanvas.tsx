@@ -1,3 +1,4 @@
+import { clampLevel, lateGame, softLevel } from '../data/levelCount';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowBigUp,
@@ -52,7 +53,7 @@ import { soundEngine } from '../lib/sound';
 import { StrikeFx } from '../lib/strikeFx';
 import { RecordWatch } from './RunRewards';
 import { getBestScore, masteryCharge } from '../data/journey';
-import { useJourney } from '../lib/journeyContext';
+import { nextLevelFor, useJourney } from '../lib/journeyContext';
 import { TouchControls, type TouchButton } from './TouchControls';
 import {
   ARCHETYPE_PROFILES,
@@ -606,7 +607,7 @@ function buildRaidStage(lvl: LevelConfig, specLevel: number, withBoss: boolean) 
         x: map.endX - 280,
         y: RAID_FLOOR,
         hp: lvl.boss?.maxHp ?? 280 + specLevel * 26,
-        speed: 220 + specLevel * 7,
+        speed: 220 + softLevel(specLevel) * 7,
         damage: spec.enemyDamage + 3,
         pose: 'guard',
         isBoss: true,
@@ -648,7 +649,7 @@ function buildEscapeSector(lvl: LevelConfig, specLevel: number, withBoss: boolea
           hp: spec.imposterHp,
           speed: spec.imposterSpeed + (i % 3) * 8,
           damage: spec.imposterDamage,
-          fireRate: Math.max(1.05, 2.1 - specLevel * 0.1),
+          fireRate: Math.max(1.05, 2.1 - specLevel * 0.1) - lateGame(specLevel) * 0.2,
           name: names[i % names.length],
           stroke: '#ef4444',
           accent: '#fb7185',
@@ -663,7 +664,7 @@ function buildEscapeSector(lvl: LevelConfig, specLevel: number, withBoss: boolea
         x: 2045,
         y: DECK3_FLOOR,
         hp: lvl.boss?.maxHp ?? 320 + specLevel * 30,
-        speed: 190 + specLevel * 7,
+        speed: 190 + softLevel(specLevel) * 7,
         damage: spec.imposterDamage + 2,
         isBoss: true,
         name: lvl.boss?.name ?? 'Airlock Warden',
@@ -737,7 +738,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const [phase, setPhase] = useState<ArcadePhase>('MENU');
   const [countdown, setCountdown] = useState(3);
   const [menuStep, setMenuStep] = useState<'game' | 'level'>('game');
-  const [selectedLevelId, setSelectedLevelId] = useState<LevelId>('1');
+  const [selectedLevelId, setSelectedLevelId] = useState<LevelId>(() => (progressDoc ? nextLevelFor(progressDoc, selectedGameMode) : '1'));
+  const progressDocRef = useRef(progressDoc);
+  progressDocRef.current = progressDoc;
+  // Each game opens on its own next level
+  useEffect(() => {
+    if (progressDocRef.current) setSelectedLevelId(nextLevelFor(progressDocRef.current, selectedGameMode));
+  }, [selectedGameMode]);
   const { doc: journeyDoc, quickStart, quickStartHandled, finishRun, clearReport, shareChallenge } = useJourney();
   const journeyDocRef = useRef(journeyDoc);
   journeyDocRef.current = journeyDoc;
@@ -3156,7 +3163,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               st.waveOrBout += 1;
               const nextStage = buildRaidStage(
                 activeLevelRef.current,
-                Math.min(10, (activeLevelRef.current.specLevel ?? 5) + st.waveOrBout - 1),
+                clampLevel((activeLevelRef.current.specLevel ?? 5) + st.waveOrBout - 1),
                 st.waveOrBout % 2 === 0
               );
               st.levelEndX = nextStage.levelEndX;
@@ -3735,7 +3742,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               st.waveOrBout += 1;
               const nextSec = buildEscapeSector(
                 activeLevelRef.current,
-                Math.min(10, (activeLevelRef.current.specLevel ?? 5) + st.waveOrBout - 1),
+                clampLevel((activeLevelRef.current.specLevel ?? 5) + st.waveOrBout - 1),
                 st.waveOrBout % 2 === 0
               );
               st.escapeClues = nextSec.clues;

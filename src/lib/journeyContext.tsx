@@ -1,3 +1,4 @@
+import { REGULAR_LEVELS } from '../data/levelCount';
 import { createContext, useContext } from 'react';
 import type { GameModeId, LevelId, PlayerProgressDoc, ProgressionGameKey } from '../types';
 import type { RunReport, RunStats } from '../data/journey';
@@ -30,6 +31,8 @@ export interface JourneyApi {
   clearReport: () => void;
   quickStartHandled: () => void;
   shareChallenge: (mode: GameModeId, level: LevelId, score: number) => void;
+  /** Set when this result should remind a guest to connect. */
+  connectWallet: (() => void) | null;
 }
 
 export const JourneyContext = createContext<JourneyApi | null>(null);
@@ -40,7 +43,7 @@ export function useJourney(): JourneyApi {
   return api;
 }
 
-const LEVELS = new Set(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'bonus_1', 'bonus_2', 'bonus_3', 'endless', 'daily']);
+const LEVELS = new Set([...Array.from({ length: REGULAR_LEVELS }, (_, i) => String(i + 1)), 'bonus_1', 'bonus_2', 'bonus_3', 'endless', 'daily']);
 
 /** Link that opens a friend straight on this level with a score to beat. */
 export function challengeUrl(c: Challenge): string {

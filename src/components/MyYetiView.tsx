@@ -1,3 +1,4 @@
+import { REGULAR_LEVELS } from '../data/levelCount';
 import React, { useState } from 'react';
 import {
   Sparkles,
@@ -752,7 +753,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
             <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
               <span className="text-xs text-slate-200 block">Levels Cleared</span>
               <span className="font-mono text-xl font-bold text-white">
-                {progStats.levelsCompleted} / 60
+                {progStats.levelsCompleted} / {progStats.totalRegularLevels}
               </span>
             </div>
             <div className="rounded-xl border border-slate-700/80 bg-slate-900/80 p-3">
@@ -791,16 +792,16 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 <div key={gk} className="rounded-xl border border-slate-800 bg-slate-900/60 p-3 space-y-1.5">
                   <div className="flex items-center justify-between text-xs">
                     <span className="font-semibold text-white">{GAME_KEY_LABELS[gk]}</span>
-                    <span className="font-mono text-amber-300">{stars}/30 ★</span>
+                    <span className="font-mono text-amber-300">{stars}/{REGULAR_LEVELS * 3} ★</span>
                   </div>
                   <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-sky-400 to-amber-300 transition-all"
-                      style={{ width: `${Math.round((done / 10) * 100)}%` }}
+                      style={{ width: `${Math.round((done / REGULAR_LEVELS) * 100)}%` }}
                     />
                   </div>
                   <div className="text-[10px] text-slate-200 font-mono">
-                    {done}/10 regular levels cleared
+                    {done}/{REGULAR_LEVELS} levels cleared
                   </div>
                 </div>
               );

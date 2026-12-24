@@ -1,4 +1,6 @@
-/** Ten hand-ordered circuits. Shared by the race, the level map and the star goals. */
+import { clampLevel, softLevel } from '../data/levelCount';
+
+/** Hand-ordered circuits. Shared by the race, the level map and the star goals. */
 
 export const LANES = 4;
 /** Start line, measured along a lap. */
@@ -127,6 +129,146 @@ const LAYOUTS: Omit<RaceSpec, 'level' | 'timeLimitSec' | 'parTimeSec' | 'coinGoa
     beats: ['crack', 'vents', 'coins', 'double', 'ice', 'logs', 'power', 'crack', 'barrels', 'jump', 'boost', 'crack', 'coins'],
     twist: 'The road breaks up more every lap',
   },
+  {
+    laps: 3, goal: 'podium', rivals: 6, pace: 1.043, gap: 195, gravity: 1, armed: true,
+    hills: [[58, 3], [20, 8]],
+    bends: [[5.6, 3], [4, 7]],
+    beats: ['coins', 'slalom', 'jump', 'rocks', 'double', 'power', 'barrels', 'boost', 'logs', 'slalom', 'coins', 'jump'],
+    twist: 'Six rivals on the grid',
+  },
+  {
+    laps: 3, goal: 'clock', rivals: 5, pace: 1.046, gap: 200, gravity: 1, armed: true,
+    hills: [[92, 3], [28, 8]],
+    bends: [[5.6, 4], [4.2, 7]],
+    beats: ['vents', 'jump', 'coins', 'vents', 'rocks', 'power', 'double', 'boost', 'vents', 'slalom', 'jump', 'coins'],
+    twist: 'Vents on every straight, clock running',
+  },
+  {
+    laps: 3, goal: 'coins', rivals: 5, pace: 1.049, gap: 195, gravity: 1, armed: true,
+    hills: [[40, 4], [22, 9]],
+    bends: [[5.2, 3], [4.4, 6]],
+    beats: ['ice', 'coins', 'jump', 'ice', 'slalom', 'coins', 'power', 'ice', 'double', 'rocks', 'coins', 'ice'],
+    twist: 'Coins sit in the middle of the ice',
+  },
+  {
+    laps: 3, goal: 'knockout', rivals: 5, pace: 1.052, gap: 205, gravity: 1, armed: true,
+    hills: [[86, 4], [30, 7]],
+    bends: [[5.8, 4], [4, 9]],
+    beats: ['slalom', 'double', 'barrels', 'jump', 'coins', 'power', 'logs', 'slalom', 'jump', 'barrels', 'boost', 'double'],
+    twist: 'Wind, bends and a cut every lap',
+  },
+  {
+    laps: 3, goal: 'boss', rivals: 5, pace: 1.054, gap: 270, gravity: 0.6, armed: true,
+    hills: [[104, 3], [36, 7]],
+    bends: [[5.6, 2], [4.8, 6]],
+    beats: ['jump', 'coins', 'double', 'vents', 'jump', 'power', 'slalom', 'boost', 'jump', 'barrels', 'double', 'coins'],
+    twist: 'Low gravity against the Eclipse Rider',
+  },
+  {
+    laps: 3, goal: 'podium', rivals: 6, pace: 1.057, gap: 205, gravity: 1, armed: true,
+    hills: [[96, 5], [24, 10]],
+    bends: [[6.2, 5], [4, 8]],
+    beats: ['barrels', 'jump', 'barrels', 'coins', 'slalom', 'power', 'double', 'barrels', 'rocks', 'jump', 'boost', 'barrels', 'coins'],
+    twist: 'Barrels on every bend',
+  },
+  {
+    laps: 3, goal: 'clock', rivals: 6, pace: 1.06, gap: 205, gravity: 1, armed: true,
+    hills: [[50, 6], [28, 9]],
+    bends: [[6, 4], [4.4, 8]],
+    beats: ['gate', 'jump', 'gate', 'slalom', 'coins', 'gate', 'power', 'double', 'logs', 'gate', 'boost', 'jump'],
+    twist: 'Gates pay in speed. You need them',
+  },
+  {
+    laps: 3, goal: 'coins', rivals: 6, pace: 1.063, gap: 200, gravity: 1, armed: true,
+    hills: [[24, 3], [12, 9]],
+    bends: [[5.4, 2], [4.8, 5]],
+    beats: ['crack', 'ice', 'coins', 'jump', 'crack', 'coins', 'power', 'ice', 'slalom', 'coins', 'crack', 'double', 'ice'],
+    twist: 'The lake splits after lap one',
+  },
+  {
+    laps: 4, goal: 'knockout', rivals: 6, pace: 1.066, gap: 210, gravity: 1, armed: true,
+    hills: [[74, 4], [26, 8]],
+    bends: [[6, 4], [4.4, 7]],
+    beats: ['rocks', 'jump', 'slalom', 'logs', 'coins', 'power', 'double', 'rocks', 'jump', 'barrels', 'slalom'],
+    twist: 'Four laps in the dark, four cuts',
+  },
+  {
+    laps: 3, goal: 'boss', rivals: 6, pace: 1.068, gap: 210, gravity: 1, armed: true,
+    hills: [[90, 5], [32, 9]],
+    bends: [[6.4, 3], [4.6, 9]],
+    beats: ['crack', 'vents', 'jump', 'coins', 'double', 'power', 'logs', 'crack', 'slalom', 'barrels', 'jump', 'boost', 'coins'],
+    twist: 'Cracks, vents and the Crimson Duke',
+  },
+  {
+    laps: 3, goal: 'podium', rivals: 7, pace: 1.071, gap: 210, gravity: 1, armed: true,
+    hills: [[110, 4], [30, 8]],
+    bends: [[6.2, 4], [4.4, 8]],
+    beats: ['logs', 'jump', 'rocks', 'slalom', 'coins', 'double', 'power', 'logs', 'barrels', 'jump', 'boost', 'coins'],
+    twist: 'Seven rivals and falling logs',
+  },
+  {
+    laps: 4, goal: 'clock', rivals: 6, pace: 1.074, gap: 285, gravity: 0.6, armed: true,
+    hills: [[108, 3], [40, 7]],
+    bends: [[5.8, 3], [5, 6]],
+    beats: ['jump', 'gate', 'double', 'coins', 'vents', 'jump', 'power', 'slalom', 'jump', 'boost', 'double'],
+    twist: 'Long floats burn the clock',
+  },
+  {
+    laps: 4, goal: 'coins', rivals: 6, pace: 1.076, gap: 212, gravity: 1, armed: true,
+    hills: [[98, 4], [34, 9]],
+    bends: [[6.2, 4], [4.6, 7]],
+    beats: ['vents', 'coins', 'jump', 'vents', 'double', 'coins', 'power', 'crack', 'vents', 'slalom', 'coins', 'jump'],
+    twist: 'Coins hang over the craters',
+  },
+  {
+    laps: 4, goal: 'knockout', rivals: 6, pace: 1.079, gap: 212, gravity: 1, armed: true,
+    hills: [[52, 5], [24, 9]],
+    bends: [[6.2, 4], [4.8, 7]],
+    beats: ['ice', 'jump', 'rocks', 'ice', 'slalom', 'double', 'power', 'ice', 'logs', 'barrels', 'ice', 'jump'],
+    twist: 'Ice under every overtake',
+  },
+  {
+    laps: 4, goal: 'boss', rivals: 6, pace: 1.081, gap: 215, gravity: 1, armed: true,
+    hills: [[60, 6], [30, 10]],
+    bends: [[6.6, 4], [4.8, 8]],
+    beats: ['gate', 'double', 'slalom', 'coins', 'jump', 'power', 'barrels', 'gate', 'crack', 'logs', 'jump', 'boost'],
+    twist: 'Phantom Prime, four laps',
+  },
+  {
+    laps: 4, goal: 'podium', rivals: 7, pace: 1.084, gap: 215, gravity: 1, armed: true,
+    hills: [[84, 5], [34, 9]],
+    bends: [[6.4, 5], [4.6, 9]],
+    beats: ['slalom', 'jump', 'barrels', 'double', 'coins', 'power', 'rocks', 'logs', 'slalom', 'jump', 'vents', 'boost'],
+    twist: 'A full grid, and all of them shoot',
+  },
+  {
+    laps: 4, goal: 'clock', rivals: 7, pace: 1.087, gap: 215, gravity: 1, armed: true,
+    hills: [[88, 5], [30, 10]],
+    bends: [[6.6, 5], [4.8, 9]],
+    beats: ['jump', 'slalom', 'logs', 'coins', 'double', 'gate', 'power', 'rocks', 'jump', 'barrels', 'slalom', 'boost'],
+    twist: 'Four dark laps from memory',
+  },
+  {
+    laps: 4, goal: 'coins', rivals: 7, pace: 1.09, gap: 218, gravity: 1, armed: true,
+    hills: [[112, 5], [36, 9]],
+    bends: [[6.6, 4], [5, 8]],
+    beats: ['gate', 'coins', 'double', 'slalom', 'crack', 'coins', 'power', 'jump', 'logs', 'coins', 'gate', 'barrels'],
+    twist: 'Crosswinds pull you off every coin line',
+  },
+  {
+    laps: 4, goal: 'knockout', rivals: 7, pace: 1.093, gap: 218, gravity: 1, armed: true,
+    hills: [[34, 4], [20, 10]],
+    bends: [[6.2, 3], [5.2, 7]],
+    beats: ['ice', 'crack', 'jump', 'slalom', 'ice', 'double', 'power', 'crack', 'rocks', 'ice', 'logs', 'jump'],
+    twist: 'Seven rivals on cracking ice',
+  },
+  {
+    laps: 4, goal: 'boss', rivals: 7, pace: 1.096, gap: 220, gravity: 1, armed: true,
+    hills: [[116, 5], [38, 10]],
+    bends: [[6.8, 4], [5, 9]],
+    beats: ['crack', 'vents', 'jump', 'slalom', 'ice', 'double', 'power', 'logs', 'gate', 'barrels', 'crack', 'jump', 'boost'],
+    twist: 'Every hazard, and the Frost Emperor',
+  },
 ];
 
 function rng(seed: number): () => number {
@@ -141,7 +283,7 @@ const POWERS: NonNullable<RaceFeature['power']>[] = ['shield', 'magnet', 'heal',
 const cache = new Map<string, RaceTrack>();
 
 export function buildRaceTrack(level: number, calm = false): RaceTrack {
-  const n = Math.max(1, Math.min(10, Math.round(level)));
+  const n = clampLevel(level);
   const key = `${n}:${calm}`;
   const hit = cache.get(key);
   if (hit) return hit;
@@ -184,7 +326,7 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
       }
     } else if (beat === 'barrels') {
       for (let b = 0; b < (n > 4 ? 4 : 3); b++) {
-        features.push({ kind: 'barrel', x: at(0.12 + b * 0.24), lane: lane(), z: 0, roam: n >= 2 ? 0.7 + n * 0.07 : 0 });
+        features.push({ kind: 'barrel', x: at(0.12 + b * 0.24), lane: lane(), z: 0, roam: n >= 2 ? 0.7 + softLevel(n) * 0.07 : 0 });
       }
     } else if (beat === 'logs') {
       for (const f of n > 7 ? [0.15, 0.5, 0.85] : [0.25, 0.75]) {
@@ -236,9 +378,9 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
   const spec: RaceSpec = {
     ...layout,
     level: n,
-    timeLimitSec: Math.round(seconds * (1.4 - n * 0.022) * (layout.goal === 'clock' ? 0.8 : layout.goal === 'coins' ? 0.92 : 1)),
-    parTimeSec: Math.round(seconds * 1.06),
-    coinGoal: Math.round(coinCount * (0.62 + n * 0.022)),
+    timeLimitSec: Math.round(seconds * (1.4 - softLevel(n) * 0.022) * (layout.goal === 'clock' ? (n > 10 ? 0.92 : 0.8) : layout.goal === 'coins' && n <= 10 ? 0.92 : 1)),
+    parTimeSec: Math.round(seconds * (n > 10 && layout.goal === 'clock' ? 1 : 1.06)),
+    coinGoal: Math.round(coinCount * (0.62 + softLevel(n) * 0.022)),
   };
   const track: RaceTrack = { spec, length, features, zones, ramps, coinCount };
   cache.set(key, track);

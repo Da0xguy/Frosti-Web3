@@ -1,5 +1,6 @@
 import { buildQuestMap } from '../games/questMaps';
 import { buildRaceTrack } from '../games/raceTracks';
+import { lateGame } from '../data/levelCount';
 import type { GameModeId, LevelConfig } from '../types';
 import {
   getBeanRaidLevelSpec,
@@ -121,6 +122,26 @@ const RAID_ROUTES: RaidChunkId[][] = [
   ['stairs', 'rooftops', 'spire', 'rooftops', 'gauntlet', 'crossfire'],
   ['spire', 'gauntlet', 'crossfire', 'spire', 'rooftops', 'bridge', 'gauntlet'],
   ['crossfire', 'gauntlet', 'rooftops', 'fuel', 'spire', 'bridge'],
+  ['crates', 'bridge', 'tower', 'open', 'spire', 'crossfire', 'bridge'],
+  ['fuel', 'gauntlet', 'fuel', 'rooftops', 'bridge', 'fuel', 'crossfire'],
+  ['gauntlet', 'stairs', 'crossfire', 'crates', 'bridge', 'rooftops', 'tower'],
+  ['tower', 'crates', 'spire', 'gauntlet', 'stairs', 'crossfire', 'fuel'],
+  ['stairs', 'crossfire', 'gauntlet', 'spire', 'bridge', 'rooftops'],
+  ['rooftops', 'crossfire', 'rooftops', 'spire', 'bridge', 'crossfire', 'gauntlet'],
+  ['bridge', 'gauntlet', 'bridge', 'tower', 'gauntlet', 'crossfire', 'rooftops'],
+  ['crates', 'gauntlet', 'fuel', 'crossfire', 'bridge', 'stairs', 'gauntlet', 'spire'],
+  ['spire', 'tower', 'rooftops', 'spire', 'crates', 'tower', 'gauntlet', 'spire'],
+  ['bridge', 'spire', 'crossfire', 'gauntlet', 'rooftops', 'fuel', 'tower'],
+  ['crossfire', 'crates', 'gauntlet', 'crossfire', 'tower', 'rooftops', 'fuel', 'bridge'],
+  ['stairs', 'gauntlet', 'spire', 'bridge', 'rooftops', 'gauntlet', 'crossfire', 'tower'],
+  ['rooftops', 'gauntlet', 'crossfire', 'tower', 'spire', 'rooftops', 'bridge', 'crossfire'],
+  ['fuel', 'crossfire', 'fuel', 'spire', 'gauntlet', 'fuel', 'rooftops', 'bridge'],
+  ['spire', 'crossfire', 'bridge', 'rooftops', 'gauntlet', 'crossfire', 'stairs'],
+  ['rooftops', 'spire', 'crossfire', 'rooftops', 'bridge', 'spire', 'gauntlet', 'crossfire'],
+  ['bridge', 'gauntlet', 'rooftops', 'bridge', 'crossfire', 'gauntlet', 'spire', 'gauntlet'],
+  ['gauntlet', 'crossfire', 'gauntlet', 'fuel', 'rooftops', 'bridge', 'gauntlet', 'rooftops'],
+  ['crossfire', 'rooftops', 'spire', 'crossfire', 'gauntlet', 'bridge', 'rooftops', 'crossfire'],
+  ['gauntlet', 'spire', 'rooftops', 'crossfire', 'fuel', 'bridge', 'crossfire', 'rooftops'],
 ];
 
 const HAZARD_SHAPE = {
@@ -193,6 +214,26 @@ const RUN_ROUTES: RunSection[][] = [
   ['lifts', 'islands', 'canyon', 'lifts', 'crumble', 'islands'],
   ['canyon', 'lifts', 'boulders', 'crumble', 'islands', 'canyon', 'climb'],
   ['boulders', 'crumble', 'canyon', 'islands', 'lifts', 'crumble'],
+  ['meadow', 'canyon', 'climb', 'canyon', 'descent', 'canyon'],
+  ['climb', 'canyon', 'bridge', 'climb', 'boulders', 'islands', 'descent'],
+  ['climb', 'boulders', 'crumble', 'climb', 'boulders', 'canyon'],
+  ['bridge', 'canyon', 'meadow', 'islands', 'bridge', 'canyon', 'lifts'],
+  ['canyon', 'islands', 'canyon', 'lifts', 'islands', 'boulders'],
+  ['climb', 'islands', 'climb', 'crumble', 'climb', 'lifts', 'bridge'],
+  ['descent', 'canyon', 'descent', 'bridge', 'descent', 'islands', 'canyon'],
+  ['bridge', 'islands', 'bridge', 'crumble', 'bridge', 'lifts', 'canyon'],
+  ['crumble', 'islands', 'boulders', 'canyon', 'crumble', 'lifts', 'bridge'],
+  ['boulders', 'canyon', 'crumble', 'lifts', 'bridge', 'islands', 'canyon'],
+  ['meadow', 'canyon', 'boulders', 'climb', 'canyon', 'bridge', 'islands', 'descent'],
+  ['canyon', 'lifts', 'canyon', 'islands', 'canyon', 'climb', 'descent'],
+  ['descent', 'boulders', 'canyon', 'descent', 'boulders', 'crumble', 'boulders'],
+  ['canyon', 'boulders', 'islands', 'canyon', 'bridge', 'lifts', 'canyon'],
+  ['climb', 'lifts', 'boulders', 'canyon', 'islands', 'crumble', 'bridge'],
+  ['lifts', 'bridge', 'lifts', 'islands', 'crumble', 'lifts', 'canyon', 'islands'],
+  ['islands', 'lifts', 'boulders', 'canyon', 'islands', 'crumble', 'bridge'],
+  ['climb', 'crumble', 'bridge', 'climb', 'lifts', 'boulders', 'climb', 'crumble'],
+  ['crumble', 'bridge', 'canyon', 'crumble', 'islands', 'boulders', 'crumble', 'canyon', 'lifts'],
+  ['climb', 'canyon', 'boulders', 'crumble', 'bridge', 'lifts', 'islands', 'canyon', 'climb'],
 ];
 
 const SECTION_SHAPE: Record<RunSection, { w: number; gap: number; drift: number; swing: number; hazards: RunHazardKind[] }> = {
@@ -263,8 +304,9 @@ export class RunCourse {
     const seg: RunSegment = { x: Math.round(start + gap), y, w, moving, crumbling, phase: rand() * Math.PI * 2, hazards: [], coins: [] };
 
     // Hazards need landing room before them and jumping room after them
-    const landing = spec.baseSpeed * 0.42;
-    const usable = w - landing - 120;
+    const late = lateGame(spec.level);
+    const landing = spec.baseSpeed * (0.42 - late * 0.07);
+    const usable = w - landing - 120 + late * 20;
     const arrived = start > this.finishX * 0.08 && !this.safe && !moving;
     if (arrived && usable > 60 && rand() < spec.hazardChance) {
       const count = usable > spec.baseSpeed * 0.95 && spec.level >= 5 ? 2 : 1;
@@ -322,6 +364,26 @@ const STATION_PLANS: StationPlan[] = [
   { ladders: [[160, 'top'], [270, 'bottom'], [380, 'bottom']], catwalkSide: 'both', start: 'quarters', clues: ['reactor', 'medbay', 'security', 'storage', 'lab'] },
   { ladders: [[380, 'bottom'], [380, 'top'], [160, 'bottom']], catwalkSide: 'right', start: 'oxygen', clues: ['cryo_bay', 'cafeteria', 'electrical', 'storage', 'security', 'lab'] },
   { ladders: [[160, 'top'], [380, 'bottom'], [270, 'full']], catwalkSide: 'both', start: 'medbay', clues: ['storage', 'reactor', 'security', 'cryo_bay', 'electrical', 'comms'] },
+  { ladders: [[270, 'full'], [160, 'bottom'], [380, 'full']], catwalkSide: 'left', start: 'quarters', clues: ['medbay', 'oxygen', 'security', 'storage', 'lab', 'electrical'] },
+  { ladders: [[160, 'top'], [380, 'full'], [270, 'bottom']], catwalkSide: 'right', start: 'comms', clues: ['cryo_bay', 'lab', 'electrical', 'quarters', 'security', 'medbay'] },
+  { ladders: [[160, 'bottom'], [270, 'top'], [160, 'full']], catwalkSide: 'both', start: 'cryo_bay', clues: ['storage', 'reactor', 'electrical', 'cafeteria', 'security', 'oxygen'] },
+  { ladders: [[380, 'full'], [270, 'bottom'], [160, 'top']], catwalkSide: 'left', start: 'storage', clues: ['lab', 'quarters', 'security', 'comms', 'electrical', 'cryo_bay'] },
+  { ladders: [[270, 'top'], [160, 'full'], [380, 'bottom']], catwalkSide: 'both', start: 'reactor', clues: ['cryo_bay', 'storage', 'security', 'medbay', 'electrical', 'comms', 'quarters'] },
+  { ladders: [[380, 'bottom'], [270, 'full'], [270, 'top']], catwalkSide: 'right', start: 'medbay', clues: ['oxygen', 'quarters', 'electrical', 'storage', 'security', 'lab', 'cafeteria'] },
+  { ladders: [[160, 'full'], [380, 'top'], [160, 'bottom']], catwalkSide: 'both', start: 'oxygen', clues: ['medbay', 'quarters', 'electrical', 'comms', 'cryo_bay', 'security', 'lab'] },
+  { ladders: [[380, 'top'], [160, 'bottom'], [270, 'full']], catwalkSide: 'left', start: 'cafeteria', clues: ['cryo_bay', 'oxygen', 'security', 'lab', 'storage', 'electrical', 'quarters'] },
+  { ladders: [[270, 'bottom'], [160, 'top'], [380, 'full']], catwalkSide: 'right', start: 'lab', clues: ['storage', 'cafeteria', 'electrical', 'cryo_bay', 'comms', 'security', 'quarters'] },
+  { ladders: [[270, 'full'], [380, 'bottom'], [380, 'top']], catwalkSide: 'both', start: 'quarters', clues: ['comms', 'lab', 'security', 'cryo_bay', 'electrical', 'oxygen', 'medbay'] },
+  { ladders: [[160, 'top'], [160, 'full'], [270, 'bottom']], catwalkSide: 'left', start: 'storage', clues: ['reactor', 'cryo_bay', 'electrical', 'quarters', 'oxygen', 'security', 'medbay'] },
+  { ladders: [[380, 'bottom'], [380, 'full'], [160, 'top']], catwalkSide: 'both', start: 'cryo_bay', clues: ['comms', 'quarters', 'security', 'reactor', 'electrical', 'storage', 'lab'] },
+  { ladders: [[380, 'full'], [270, 'top'], [380, 'bottom']], catwalkSide: 'right', start: 'oxygen', clues: ['cryo_bay', 'cafeteria', 'electrical', 'storage', 'medbay', 'security', 'comms', 'lab'] },
+  { ladders: [[270, 'top'], [270, 'bottom'], [160, 'full']], catwalkSide: 'both', start: 'medbay', clues: ['storage', 'lab', 'security', 'quarters', 'electrical', 'oxygen', 'cryo_bay', 'cafeteria'] },
+  { ladders: [[160, 'bottom'], [160, 'full'], [380, 'top']], catwalkSide: 'left', start: 'comms', clues: ['quarters', 'medbay', 'electrical', 'storage', 'reactor', 'security', 'cryo_bay', 'lab'] },
+  { ladders: [[160, 'full'], [160, 'bottom'], [270, 'top']], catwalkSide: 'both', start: 'lab', clues: ['comms', 'cryo_bay', 'security', 'oxygen', 'quarters', 'electrical', 'storage', 'medbay'] },
+  { ladders: [[380, 'top'], [270, 'full'], [160, 'bottom']], catwalkSide: 'right', start: 'cafeteria', clues: ['lab', 'storage', 'electrical', 'cryo_bay', 'oxygen', 'security', 'quarters', 'medbay'] },
+  { ladders: [[270, 'bottom'], [380, 'top'], [270, 'full']], catwalkSide: 'both', start: 'quarters', clues: ['oxygen', 'medbay', 'security', 'storage', 'lab', 'electrical', 'comms', 'cryo_bay'] },
+  { ladders: [[270, 'full'], [160, 'top'], [270, 'bottom']], catwalkSide: 'left', start: 'reactor', clues: ['storage', 'cryo_bay', 'electrical', 'oxygen', 'medbay', 'security', 'comms', 'quarters'] },
+  { ladders: [[160, 'top'], [270, 'full'], [380, 'bottom']], catwalkSide: 'both', start: 'storage', clues: ['medbay', 'oxygen', 'security', 'cryo_bay', 'reactor', 'electrical', 'quarters', 'lab'] },
 ];
 
 const CLUE_LABELS: Record<string, string> = {
@@ -455,7 +517,7 @@ export function buildStationMap(specLevel: number, foeCount?: number): StationMa
   };
 
   const foeRooms = plan.clues
-    .concat(['reactor', 'lab', 'comms', 'storage', 'security', 'quarters', 'electrical', 'cryo_bay'])
+    .concat(['reactor', 'lab', 'comms', 'storage', 'security', 'quarters', 'electrical', 'cryo_bay', 'oxygen', 'medbay', 'cafeteria'])
     .filter((room, i, all) => all.indexOf(room) === i && room !== plan.start);
   const foes = foeRooms.slice(0, foeCount ?? spec.imposterCount).map((room, i) => {
     const { deck, col } = cellOf(room);

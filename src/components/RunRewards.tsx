@@ -60,7 +60,7 @@ export const RecordLine: React.FC = () => {
 
 /** Streak, hero mastery and missions earned by the run that just ended. */
 export const RunRewards: React.FC = () => {
-  const { report } = useJourney();
+  const { report, connectWallet } = useJourney();
   const done = report ? report.missions.filter((m) => m.justDone).length : 0;
   const levelled = Boolean(report && report.mastery.levelAfter > report.mastery.levelBefore);
   useEffect(() => {
@@ -108,6 +108,15 @@ export const RunRewards: React.FC = () => {
           {streak && <span className="inline-flex items-center gap-1 text-orange-300"><Flame className="h-4 w-4 fill-current" />Day {streak.count}, +{streak.reward}</span>}
           {chest > 0 && <span className="inline-flex items-center gap-1 text-violet-200"><Gift className="h-4 w-4" />All missions, +{chest}</span>}
           {coins > 0 && <span className="ml-auto inline-flex items-center gap-1 text-amber-300"><Coins className="h-4 w-4" />+{coins} bonus coins</span>}
+        </div>
+      )}
+
+      {connectWallet && (
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg bg-sky-400/20 py-2 pl-3 pr-2">
+          <p className="min-w-0 flex-1 basis-40 text-sm font-semibold text-sky-50">This is saved only in this browser. Connect a wallet to keep it.</p>
+          <button type="button" onClick={connectWallet} className="min-h-[44px] rounded-lg bg-sky-400 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-white cursor-pointer">
+            Connect wallet
+          </button>
         </div>
       )}
     </div>

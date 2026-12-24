@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react';
+import { REGULAR_LEVELS } from '../data/levelCount';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   ChevronLeft,
@@ -76,6 +77,10 @@ const trailPath = (count: number): string =>
     return `${path}C${mid} ${py} ${mid} ${y} ${x} ${y}`;
   }, '');
 
+const CHAPTER_SIZE = TRAIL.length;
+const CHAPTERS = ['First Frost', 'Deep Winter', 'Storm Peak'];
+const chapterOf = (id: LevelId): number | null => (Number(id) ? Math.floor((Number(id) - 1) / CHAPTER_SIZE) : null);
+
 const TIERS = ['Easy', 'Easy', 'Medium', 'Medium', 'Hard', 'Hard', 'Tough', 'Tough', 'Brutal', 'Brutal'];
 
 export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
@@ -103,20 +108,23 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
   const theme = selectedLevel.theme ?? LEVEL_THEMES.dawn_village;
   const region = getMapSpec(getMapIdForTheme(theme.id));
   const specLevel = selectedLevel.specLevel ?? 1;
-  const openStops = regularLevels.filter((l) => isLevelUnlocked(progressDoc, gameKey, l.id)).length;
+  const tier = Math.ceil((specLevel / REGULAR_LEVELS) * TIERS.length);
+  const [chapter, setChapter] = useState(() => chapterOf(selectedLevel.id) ?? 0);
+  // Follow the selection when it moves on to the next level
+  useEffect(() => {
+    const at = chapterOf(selectedLevel.id);
+    if (at !== null) setChapter(at);
+  }, [selectedLevel.id]);
+  const starsOf = (l: LevelConfig) => Math.min(3, gameProgress?.levels?.[l.id]?.stars ?? 0);
+  const chapterLevels = regularLevels.slice(chapter * CHAPTER_SIZE, (chapter + 1) * CHAPTER_SIZE);
+  const openStops = chapterLevels.filter((l) => isLevelUnlocked(progressDoc, gameKey, l.id)).length;
   const sceneRef = useCanvasLoop((ctx, w, h, time) => {
     const k = h / 560;
     ctx.scale(k, k);
     drawStageBackdrop(ctx, theme, 400 + specLevel * 700 + time * 14, w / k, 560, 530, time);
   });
 
-  const totalStarsEarned = useMemo(() => {
-    let sum = 0;
-    for (let i = 1; i <= 10; i += 1) {
-      sum += Math.min(3, gameProgress?.levels?.[String(i)]?.stars || 0);
-    }
-    return sum;
-  }, [gameProgress]);
+  const totalStarsEarned = regularLevels.reduce((sum, l) => sum + starsOf(l), 0);
 
   return (
     <div
@@ -144,12 +152,38 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
               </h2>
               <p className="text-[11px] font-semibold text-sky-300/90 truncate mt-0.5">
                 {region.name} ·{' '}
-                <span className="text-amber-300">{totalStarsEarned}/30 ★</span>
+                <span className="text-amber-300">{totalStarsEarned}/{REGULAR_LEVELS * 3} ★</span>
               </p>
             </div>
           </div>
 
           <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} />
+        </div>
+
+        <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Chapters">
+          {CHAPTERS.map((name, c) => {
+            const levels = regularLevels.slice(c * CHAPTER_SIZE, (c + 1) * CHAPTER_SIZE);
+            const open = isLevelUnlocked(progressDoc, gameKey, levels[0].id);
+            const active = c === chapter;
+            return (
+              <button
+                key={name}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setChapter(c)}
+                className={`flex min-h-[48px] min-w-0 cursor-pointer flex-col justify-center rounded-xl border-2 px-2.5 py-1 text-left transition-colors sm:px-3.5 ${
+                  active ? 'border-white bg-sky-500/25' : 'border-slate-700 bg-slate-900/80 hover:border-sky-400'
+                }`}
+              >
+                <span className="w-full truncate font-display text-[13px] leading-tight text-white sm:text-base">{name}</span>
+                <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold tabular-nums text-slate-200">
+                  {!open && <Lock className="h-3 w-3" aria-label="Locked" />}
+                  {levels[0].id}–{levels[levels.length - 1].id}
+                  <span className="text-amber-300">{levels.reduce((n, l) => n + starsOf(l), 0)}<span className="hidden sm:inline">/{levels.length * 3}</span> ★</span>
+                </span>
+              </button>
+            );
+          })}
         </div>
 
         {/* World trail: the scenery follows the selected level */}
@@ -166,7 +200,7 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
               <path d={trailPath(10)} fill="none" stroke="#ffffff" strokeOpacity={0.5} strokeWidth={3} strokeDasharray="2 9" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
               <path d={trailPath(openStops)} fill="none" stroke={theme.accentHex} strokeWidth={5} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
             </svg>
-            {regularLevels.map((lvl, i) => {
+            {chapterLevels.map((lvl, i) => {
               const unlocked = isLevelUnlocked(progressDoc, gameKey, lvl.id);
               const stars = gameProgress?.levels?.[lvl.id]?.stars ?? 0;
               const isSel = selectedLevel.id === lvl.id;
@@ -274,14 +308,14 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
               <p className="mt-0.5 text-xs font-medium text-slate-200">{selectedLevel.objective}</p>
             </div>
             <div>
-              <div className="flex items-center gap-2" role="img" aria-label={`Difficulty ${specLevel} of 10`}>
-                <span className="w-14 text-xs font-bold text-white">{TIERS[specLevel - 1]}</span>
+              <div className="flex items-center gap-2" role="img" aria-label={`Difficulty ${tier} of ${TIERS.length}`}>
+                <span className="w-14 text-xs font-bold text-white">{TIERS[tier - 1]}</span>
                 <span className="flex flex-1 gap-1">
                   {Array.from({ length: 10 }, (_, i) => (
                     <span
                       key={i}
                       className="h-2 flex-1 rounded-sm"
-                      style={{ background: i < specLevel ? `hsl(${150 - i * 16} 78% 56%)` : '#1e2f48' }}
+                      style={{ background: i < tier ? `hsl(${150 - i * 16} 78% 56%)` : '#1e2f48' }}
                     />
                   ))}
                 </span>

@@ -70,7 +70,7 @@ const BODY: Record<FoeType, { hp: number; w: number; h: number; scale: number }>
 const ITEM_NAMES: Record<QuestItemKind, string> = {
   firewood: 'Firewood', herb: 'Frost herb', timber: 'Timber', gear: 'Lamp gear', flint: 'Beacon flint',
 };
-const RUNE_COLORS = ['#f59e0b', '#22d3ee', '#fbbf24', '#c084fc', '#fb7185'];
+const RUNE_COLORS = ['#f59e0b', '#22d3ee', '#fbbf24', '#c084fc', '#fb7185', '#4ade80', '#60a5fa'];
 
 export class FrostwellQuest implements StageEngine {
   result: StageResult | null = null;

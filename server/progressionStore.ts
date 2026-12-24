@@ -1,3 +1,4 @@
+import { REGULAR_LEVELS, clampLevel } from '../src/data/levelCount';
 import { DATA_DIR } from './env';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'fs';
@@ -209,7 +210,7 @@ function normalizePlayerDoc(wallet: string, raw?: Partial<PlayerProgressDoc>): P
     const src = rawProgress[key] || (key === 'frostwell3d' ? rawProgress['survival3d'] : undefined);
     progress[key] = src
       ? {
-          highestLevel: Math.max(1, Math.min(10, Math.floor(Number(src.highestLevel) || 1))),
+          highestLevel: clampLevel(Number(src.highestLevel)),
           levels: src.levels && typeof src.levels === 'object' ? { ...src.levels } : {},
         }
       : createEmptyGameProgress();
@@ -377,6 +378,7 @@ function awardAchievements(doc: PlayerProgressDoc): string[] {
   for (const key of PROGRESSION_GAME_KEYS) {
     if (doc.progress[key].levels['5']) add(`${key}_boss_5`);
     if (doc.progress[key].levels['10']) add(`${key}_master_10`);
+    for (let n = 15; n <= REGULAR_LEVELS; n += 5) if (doc.progress[key].levels[String(n)]) add(`${key}_boss_${n}`);
   }
   return added;
 }
@@ -488,7 +490,7 @@ function applySingleCompletion(
 
   let unlockedNext: string | null = null;
   const num = Number(level);
-  if (Number.isInteger(num) && num >= 1 && num < 10) {
+  if (Number.isInteger(num) && num >= 1 && num < REGULAR_LEVELS) {
     if (gp.highestLevel < num + 1) {
       gp.highestLevel = num + 1;
       unlockedNext = String(num + 1);
@@ -496,8 +498,7 @@ function applySingleCompletion(
     if (num === 3 && !existing) unlockedNext = 'bonus_1';
     if (num === 6 && !existing) unlockedNext = 'bonus_2';
     if (num === 9 && !existing) unlockedNext = 'bonus_3';
-  } else if (num === 10 && !existing) {
-    unlockedNext = 'endless';
+    if (num === 10 && !existing) unlockedNext = 'endless';
   }
 
   if (level === 'daily') {
