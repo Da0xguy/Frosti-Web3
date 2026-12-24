@@ -1,5 +1,70 @@
 {
-  "players": {},
+  "players": {
+    "0x2f2a70fa327872fd11fa6fee1e1bc26e12affb1da552a11d815ba63f48eb7d9f": {
+      "walletAddress": "0x2f2a70fa327872fd11fa6fee1e1bc26e12affb1da552a11d815ba63f48eb7d9f",
+      "createdAt": "2026-12-24T15:05:10.131Z",
+      "lastLogin": "2026-12-24T15:05:42.562Z",
+      "selectedYeti": "lofi_yeti",
+      "unlockedYetis": [
+        "lofi_yeti"
+      ],
+      "selectedCharacter": "lofi_yeti",
+      "unlockedCharacters": [
+        "lofi_yeti"
+      ],
+      "coins": 100,
+      "progress": {
+        "frostwell3d": {
+          "highestLevel": 1,
+          "levels": {}
+        },
+        "buggy3d": {
+          "highestLevel": 1,
+          "levels": {}
+        },
+        "shooter3d": {
+          "highestLevel": 1,
+          "levels": {}
+        },
+        "beanRaid2d": {
+          "highestLevel": 1,
+          "levels": {}
+        },
+        "roomEscape2d": {
+          "highestLevel": 1,
+          "levels": {}
+        },
+        "glacierRun2d": {
+          "highestLevel": 1,
+          "levels": {}
+        }
+      },
+      "achievements": [],
+      "dailyChallenge": {
+        "lastDate": "",
+        "score": 0
+      },
+      "journey": {
+        "streak": {
+          "count": 0,
+          "best": 0,
+          "last": ""
+        },
+        "day": {
+          "date": "",
+          "progress": [
+            0,
+            0,
+            0
+          ],
+          "games": [],
+          "chest": false
+        },
+        "heroes": {},
+        "best": {}
+      }
+    }
+  },
   "leaderboards": [
     {
       "id": "lb_seed_s1",

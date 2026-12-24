@@ -132,6 +132,7 @@ export default function App() {
       const { player, mergedGuestCount } = await authenticateWithSuiWallet(addr, dAppKit);
       setProgressDoc(player);
       setWalletSignedIn(true);
+      setReadyWallet(addr);
       setSaveStatus('saved');
       if (mergedGuestCount > 0) {
         showToast(`Cloud save synced! Merged ${mergedGuestCount} guest level clears.`);
@@ -140,7 +141,8 @@ export default function App() {
       }
     } catch (err) {
       setSaveStatus('guest');
-      showToast(err instanceof Error ? err.message : 'Not signed. Progress is saved on this device only.');
+      const blocked = err instanceof Error && /open new window/i.test(err.message);
+      showToast(blocked ? 'Your browser blocked the wallet window. Allow pop-ups, then try again.' : 'Not signed yet. Try again, or play without signing.');
     } finally {
       setAuthBusy(false);
     }
@@ -221,6 +223,11 @@ export default function App() {
     if (!walletAccount) openWallets();
   }, [canPlay, openWallets, startLevel, walletAccount]);
 
+  // The wallet window has done its job once an account is connected
+  useEffect(() => {
+    if (walletAccount) void connectModalRef.current?.close();
+  }, [walletAccount]);
+
   // Pick up where the player was once the wallet is ready
   useEffect(() => {
     if (!pendingPlay) return;
@@ -293,9 +300,6 @@ export default function App() {
     else localStorage.removeItem(STORAGE_CUSTOM_COLORS_KEY);
   }, []);
 
-  const signInRef = useRef(handleSignCloudSave);
-  signInRef.current = handleSignCloudSave;
-
   // Connecting a wallet loads its on-chain profile, hero and saved progress
   useEffect(() => {
     const walletAddress = walletConnection.account?.address;
@@ -325,7 +329,7 @@ export default function App() {
     let cancelled = false;
     setProfileLoading(true);
     loadWalletProfile(walletAddress)
-      .then(async ({ info, yeti: hero, source }) => {
+      .then(({ info, yeti: hero, source }) => {
         if (cancelled) return;
         bootstrappedWalletRef.current = walletAddress;
         setWalletInfo(info);
@@ -336,8 +340,6 @@ export default function App() {
           setYeti(null);
           showToast(info.rpcOnline ? 'Wallet connected. Create your hero to start a profile.' : 'Wallet connected, but Sui is not responding.');
         }
-        // Only ask for a signature when the player just pressed Connect
-        if (chosenByUser) await signInRef.current();
       })
       .catch((error) => {
         if (!cancelled) showToast(error instanceof Error ? error.message : 'Could not load this profile. Try again.');
@@ -345,7 +347,8 @@ export default function App() {
       .finally(() => {
         if (cancelled) return;
         setProfileLoading(false);
-        setReadyWallet(walletAddress);
+        // After pressing Connect the player signs from the gate: wallet windows need a click to open
+        if (!chosenByUser) setReadyWallet(walletAddress);
       });
     return () => {
       cancelled = true;
@@ -847,11 +850,12 @@ export default function App() {
 
               {!canPlay ? (
                 <WalletGate
-                  stage={walletAccount ? (authBusy ? 'signing' : 'loading') : walletConnection.status === 'disconnected' ? 'locked' : 'connecting'}
+                  stage={walletAccount ? (authBusy ? 'signing' : profileLoading ? 'loading' : 'sign') : walletConnection.status === 'disconnected' ? 'locked' : 'connecting'}
                   mode={selectedGameMode}
                   characterId={yeti?.characterId || selectedCharacterId}
                   colorway={selectedColorway}
                   onConnect={openWallets}
+                  onSign={() => void handleSignCloudSave()}
                   onSkipSigning={() => setReadyWallet(walletAccount ?? null)}
                 />
               ) : selectedGameMode === 'car_racing' || selectedGameMode === 'frostwell_quest' ? (

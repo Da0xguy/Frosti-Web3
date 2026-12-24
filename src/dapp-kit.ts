@@ -8,6 +8,8 @@ const GRPC_URLS = {
 export const dAppKit = createDAppKit({
   networks: ['testnet'],
   defaultNetwork: 'testnet',
+  // Slush encodes this name as Latin-1, so it must stay plain text. The page title it falls back to has a dash that breaks connecting.
+  slushWalletConfig: { appName: 'Frosti' },
   createClient: (network) =>
     new SuiGrpcClient({
       network,
