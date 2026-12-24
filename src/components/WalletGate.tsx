@@ -21,10 +21,12 @@ export const WalletGate: React.FC<{
   mode: GameModeId;
   characterId: CharacterId;
   colorway: YetiColorId;
+  /** Why the last attempt failed. */
+  error: string | null;
   onConnect: () => void;
   onSign: () => void;
   onSkipSigning: () => void;
-}> = ({ stage, mode, characterId, colorway, onConnect, onSign, onSkipSigning }) => {
+}> = ({ stage, mode, characterId, colorway, error, onConnect, onSign, onSkipSigning }) => {
   const { title, body } = COPY[stage];
   return (
     <section aria-label="Wallet needed" className="relative isolate flex min-h-[min(560px,72svh)] items-center justify-center overflow-hidden rounded-2xl border border-sky-400/25 px-5 py-10">
@@ -39,6 +41,9 @@ export const WalletGate: React.FC<{
         <p className="mt-5 text-sm font-bold text-sky-200">{getGameModeSpec(mode).name}</p>
         <h2 className="mt-1 text-balance font-display text-3xl text-white sm:text-4xl">{title}</h2>
         <p className="mt-3 text-balance text-base text-slate-200">{body}</p>
+        {error && (stage === 'locked' || stage === 'sign') && (
+          <p role="alert" className="mt-4 text-balance rounded-lg bg-rose-950 px-4 py-3 text-sm font-semibold text-rose-100">{error}</p>
+        )}
         {(stage === 'locked' || stage === 'connecting') && (
           <button type="button" onClick={onConnect} className="arcade-btn-primary mt-6 inline-flex min-h-[52px] items-center gap-2.5 rounded-xl px-8 text-base font-bold cursor-pointer">
             <Wallet className="h-5 w-5" />

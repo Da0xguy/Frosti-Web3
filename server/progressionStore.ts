@@ -2,6 +2,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { SuiGrpcClient } from '@mysten/sui/grpc';
 import { isValidPersonalMessageSignature } from '@mysten/sui/verify';
 import type {
   GameProgress,
@@ -32,6 +33,33 @@ import {
   meetsCharacterProgressUnlock,
   toRosterCharacterId,
 } from '../src/data/characterRoster';
+
+/** Google and other social-login accounts can only be verified by a Sui node. */
+const zkLoginClients = (['testnet', 'mainnet'] as const).map(
+  (network) => new SuiGrpcClient({ network, baseUrl: `https://fullnode.${network}.sui.io:443` })
+);
+
+class InvalidSignature extends Error {}
+
+/** True when `address` signed `message`. Throws only if a Sui node was needed and did not answer. */
+export async function isSignedBy(address: string, message: Uint8Array, signature: string): Promise<boolean> {
+  // A social login is valid until an epoch, and wallets may count epochs on either network
+  const checks = zkLoginClients.map(async (client) => {
+    const check = isValidPersonalMessageSignature(message, signature, { address, client });
+    const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error('Sui node timed out')), 20_000).unref());
+    if (!(await Promise.race([check, timeout]))) throw new InvalidSignature();
+    return true;
+  });
+  try {
+    return await Promise.any(checks);
+  } catch (error) {
+    const unanswered = (error as AggregateError).errors.find(
+      (e: Error) => !(e instanceof InvalidSignature) && !/invalid signature/i.test(e.message)
+    );
+    if (unanswered) throw unanswered;
+    return false;
+  }
+}
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const PLAYERS_DB_FILE = path.join(DATA_DIR, 'players-db.json');
@@ -543,14 +571,12 @@ export function registerProgressionRoutes(app: express.Express): void {
 
     try {
       const msgBytes = new TextEncoder().encode(entry.message);
-      const valid = await isValidPersonalMessageSignature(msgBytes, signature, {
-        address: addr,
-      });
-      if (!valid) {
-        return res.status(401).json({ error: 'Invalid Sui wallet signature.' });
+      if (!(await isSignedBy(addr, msgBytes, signature))) {
+        return res.status(401).json({ error: 'The signature did not match this wallet. Try signing again.' });
       }
-    } catch {
-      return res.status(401).json({ error: 'Could not verify Sui wallet signature.' });
+    } catch (error) {
+      console.error('Wallet signature check failed:', error instanceof Error ? error.message : error);
+      return res.status(503).json({ error: 'Sui could not check the signature just now. Try again in a moment.' });
     }
 
     const player = getOrCreatePlayer(addr);

@@ -21,6 +21,7 @@ import type {
 import { LandingHero } from './components/LandingHero';
 import { Arcade2DStage } from './components/Arcade2DStage';
 import { StickmanArcadeCanvas } from './components/StickmanArcadeCanvas';
+import { WALLET_ERROR_EVENT, explainWalletError } from './dapp-kit';
 import { WalletGate } from './components/WalletGate';
 import { MyYetiView } from './components/MyYetiView';
 import { LeaderboardWellView } from './components/LeaderboardWellView';
@@ -112,6 +113,7 @@ export default function App() {
   const [readyWallet, setReadyWallet] = useState<string | null>(null);
   /** What the player tried to start before connecting; no level means the next one. */
   const [pendingPlay, setPendingPlay] = useState<{ mode: GameModeId; level: LevelId | null } | null>(null);
+  const [walletError, setWalletError] = useState<string | null>(null);
   const connectModalRef = useRef<ComponentRef<typeof ConnectModal>>(null);
   const walletAccount = walletConnection.account?.address;
   const canPlay = Boolean(walletAccount) && readyWallet === walletAccount;
@@ -128,6 +130,7 @@ export default function App() {
     const addr = walletConnection.account?.address;
     if (!addr) return;
     setAuthBusy(true);
+    setWalletError(null);
     try {
       const { player, mergedGuestCount } = await authenticateWithSuiWallet(addr, dAppKit);
       setProgressDoc(player);
@@ -141,8 +144,10 @@ export default function App() {
       }
     } catch (err) {
       setSaveStatus('guest');
-      const blocked = err instanceof Error && /open new window/i.test(err.message);
-      showToast(blocked ? 'Your browser blocked the wallet window. Allow pop-ups, then try again.' : 'Not signed yet. Try again, or play without signing.');
+      console.error('Wallet sign-in failed:', err);
+      const reason = err instanceof Error && /try again|try signing/i.test(err.message) ? err.message : explainWalletError(err);
+      setWalletError(reason);
+      showToast(reason);
     } finally {
       setAuthBusy(false);
     }
@@ -210,7 +215,22 @@ export default function App() {
     setActiveTab('arena');
   }, []);
 
-  const openWallets = useCallback(() => void connectModalRef.current?.show(), []);
+  const openWallets = useCallback(() => {
+    setWalletError(null);
+    void connectModalRef.current?.show();
+  }, []);
+
+  // Swap the wallet window's vague failure screen for the actual reason
+  useEffect(() => {
+    const onError = (event: Event) => {
+      const reason = (event as CustomEvent<string>).detail;
+      setWalletError(reason);
+      showToast(reason);
+      setTimeout(() => void connectModalRef.current?.close(), 150);
+    };
+    window.addEventListener(WALLET_ERROR_EVENT, onError);
+    return () => window.removeEventListener(WALLET_ERROR_EVENT, onError);
+  }, [showToast]);
 
   const playLevel = useCallback((mode: GameModeId, level: LevelId | null) => {
     if (canPlay) {
@@ -225,6 +245,7 @@ export default function App() {
 
   // The wallet window has done its job once an account is connected
   useEffect(() => {
+    setWalletError(null);
     if (walletAccount) void connectModalRef.current?.close();
   }, [walletAccount]);
 
@@ -766,7 +787,13 @@ export default function App() {
                 </span>
               )}
               <div className="scale-[0.88] origin-right md:scale-100">
-                <ConnectButton />
+                {walletAccount ? (
+                  <ConnectButton />
+                ) : (
+                  <button type="button" onClick={openWallets} className="inline-flex min-h-[44px] items-center rounded-xl border border-sky-300/50 bg-[#0d2140] px-4 text-sm font-bold text-white transition-colors hover:bg-sky-400 hover:text-slate-950 whitespace-nowrap cursor-pointer">
+                    Connect wallet
+                  </button>
+                )}
               </div>
               <button
                 type="button"
@@ -854,6 +881,7 @@ export default function App() {
                   mode={selectedGameMode}
                   characterId={yeti?.characterId || selectedCharacterId}
                   colorway={selectedColorway}
+                  error={walletError}
                   onConnect={openWallets}
                   onSign={() => void handleSignCloudSave()}
                   onSkipSigning={() => setReadyWallet(walletAccount ?? null)}
