@@ -12,6 +12,7 @@ html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 body { margin: 0; font: 10.5pt/1.55 "Segoe UI", Arial, sans-serif; color: #14233a; }
 h1, h2 { font-family: Pixel, "Segoe UI", sans-serif; font-weight: 400; line-height: 1.1; }
 h2 { font-size: 25pt; color: #071226; margin: 0 0 10pt; break-after: avoid; }
+p:has(+ pre), p:has(+ ol) { break-after: avoid; }
 h3 { font-size: 13pt; margin: 18pt 0 5pt; color: #0b5c96; break-after: avoid; }
 p { margin: 0 0 8pt; orphans: 3; widows: 3; }
 section { margin-top: 28pt; }
@@ -49,7 +50,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
   <img src="images/home.jpg" alt="The Frosti landing page with the full crew standing in the snow">
   <div>
     <h1>Frosti</h1>
-    <p>Six fast arcade games in your browser, with heroes you can own on Sui.</p>
+    <p>Six fast arcade games in your browser. Every run writes its own lofi song, and your heroes can live on Sui.</p>
     <p class="meta">Project documentation, December 2026<br>Play online: web3-frosti.vercel.app<br>Code: github.com/Da0xguy/Frosti-Web3<br>Network: Sui Devnet</p>
   </div>
 </div>
@@ -57,7 +58,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
 <section class="fresh">
   <h2>Contents</h2>
   <ol class="toc">
-    <li><a href="#overview">1. Overview</a></li><li><a href="#games">2. The games</a></li><li><a href="#heroes">3. Heroes and weapons</a></li><li><a href="#rewards">4. Progress and rewards</a></li><li><a href="#system">5. How the system fits together</a></li><li><a href="#contract">6. Smart contract</a></li><li><a href="#saving">7. Sign-in and saving</a></li><li><a href="#api">8. Backend API</a></li><li><a href="#security">9. Security and known limits</a></li><li><a href="#run">10. Run, publish and host</a></li><li><a href="#testing">11. Testing</a></li><li><a href="#next">12. Coming soon</a></li><li><a href="#credits">13. Credits</a></li>
+    <li><a href="#overview">1. Overview</a></li><li><a href="#games">2. The games</a></li><li><a href="#heroes">3. Heroes and weapons</a></li><li><a href="#rewards">4. Progress and rewards</a></li><li><a href="#tapes">5. Frost Tapes</a></li><li><a href="#system">6. How the system fits together</a></li><li><a href="#contract">7. Smart contract</a></li><li><a href="#saving">8. Sign-in and saving</a></li><li><a href="#api">9. Backend API</a></li><li><a href="#security">10. Security and known limits</a></li><li><a href="#run">11. Run, publish and host</a></li><li><a href="#testing">12. Testing</a></li><li><a href="#next">13. Coming soon</a></li><li><a href="#credits">14. Credits</a></li>
   </ol>
 
   <h2 id="overview" style="margin-top:26pt">1. Overview</h2>
@@ -66,20 +67,23 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
   <p>Many blockchain games ask for a wallet, a signature and tokens before the first minute of play. Most people leave at that point, before they know whether the game is any good.</p>
   <h3>The idea</h3>
   <p>Put the game first and make Sui a reward for staying. Everyone plays for free with their progress saved online. A player who likes it can then connect a wallet to use that save on any device, bring in new heroes and own their hero as an object on Sui.</p>
+  <h3>What makes it different</h3>
+  <p>Frosti turns play into music. Each run becomes a lofi song built from the player's own coins, moves and hits, which they can keep, download or send to a friend (<a href="#tapes">section 5</a>).</p>
   <table class="keys">
     <thead><tr><th>At a glance</th><th></th></tr></thead>
     <tr><td>Games</td><td>Six, with 30 levels and 6 bosses each: 180 levels and 36 boss fights</td></tr>
     <tr><td>Heroes</td><td>Eight, each with their own weapon and special move</td></tr>
+    <tr><td>Songs</td><td>One from every run, on any of eight instruments</td></tr>
     <tr><td>Plays on</td><td>Computers and phones, in the browser</td></tr>
     <tr><td>Uses from Sui</td><td>Move contract, owned objects, wallet sign-in, Walrus storage</td></tr>
-    <tr><td>Contract</td><td>Published on Sui Devnet (<a href="#contract">section 6</a>)</td></tr>
+    <tr><td>Contract</td><td>Published on Sui Devnet (<a href="#contract">section 7</a>)</td></tr>
     <tr><td>Play online</td><td><a href="https://web3-frosti.vercel.app">web3-frosti.vercel.app</a></td></tr>
     <tr><td>Code</td><td><a href="https://github.com/Da0xguy/Frosti-Web3">github.com/Da0xguy/Frosti-Web3</a></td></tr>
     <tr><td>Status</td><td>Playable online. The website runs on Vercel, the backend on Render, and saves are kept in MongoDB Atlas.</td></tr>
   </table>
 </section>
 
-<section id="games" class="fresh">
+<section id="games">
   <h2>2. The games</h2>
   <p>All six games share the same heroes, coins and upgrades. Finishing a level opens the next one, and each level gives up to three stars. Levels get harder from 1 to 30, and every fifth level is a boss.</p>
   <h3>Frosti Drift</h3>
@@ -171,12 +175,39 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td>Prize chest</td><td>Opens every third run with 40 to 300 coins.</td></tr>
     <tr><td>Hero mastery</td><td>Ten levels per hero. Higher levels start each run with more special-move charge.</td></tr>
     <tr><td>Challenge links</td><td>A link that carries a score and opens the same level for a friend.</td></tr>
+    <tr><td>Frost Tapes</td><td>A song from every run, won or lost. Players can keep 12.</td></tr>
   </table>
   <figure style="width:80%"><img src="images/levels.jpg" alt="The level screen with levels, stars and bosses"><figcaption>The level screen</figcaption></figure>
 </section>
 
+<section id="tapes">
+  <h2>5. Frost Tapes</h2>
+  <p><b>You play. It writes a song.</b> Lofi's name inspired the idea: every run in all six games becomes a short lofi track. It appears as a cassette on the results screen, with its own name, such as "Midnight Snowdrift".</p>
+  <figure><img src="images/tapes.jpg" alt="Kept songs on the landing page, each with a hero, a name and its notes"><figcaption>Kept songs on the landing page. Each bar is something that happened in a run</figcaption></figure>
+  <h3>How a run becomes a song</h3>
+  <ol>
+    <li>The games already make a sound for everything that happens. Frosti notes each one and when it came, even with the sound off.</li>
+    <li>The run is squeezed into four bars, 32 steps in all. If several things share a step, rare ones like blasts and power-ups win over common ones like coins.</li>
+    <li>Busy moments become higher notes. All notes come from a five-note scale that fits the chords.</li>
+    <li>The browser plays them over chords, bass, drums and tape crackle, all made in code. There are no music files.</li>
+  </ol>
+  <h3>What shapes the sound</h3>
+  <table class="keys">
+    <thead><tr><th>Part of the run</th><th>What it changes</th></tr></thead>
+    <tr><td>Coins, moves, hits, blasts, power-ups</td><td>The melody, with a different kind of note for each</td></tr>
+    <tr><td>Hero</td><td>The instrument: Lofi electric piano, Walrus tuba, Ika plucked strings, Sui Droplet water drops, Scallop music box, Cetus whale song, Blub bubbles, NODE-X chip synth</td></tr>
+    <tr><td>Game</td><td>Speed, key and chords</td></tr>
+  </table>
+  <h3>Keeping and sharing</h3>
+  <ul>
+    <li><b>Keep:</b> up to 12 songs are saved with the player's progress and shown on the landing page. After that, a new one replaces the oldest.</li>
+    <li><b>Share:</b> the link holds the whole song in under 80 characters of code, so nothing extra is stored. A friend can listen, then make their own.</li>
+    <li><b>Download:</b> the song is saved as a WAV sound file, made in the browser.</li>
+  </ul>
+</section>
+
 <section id="system">
-  <h2>5. How the system fits together</h2>
+  <h2>6. How the system fits together</h2>
   <p>Games run in the browser. The backend checks who a player is, stores progress and reads Sui. The player's own wallet signs every change to Sui, so the backend never holds a player's keys.</p>
   <div class="arch">
     <div class="a"><strong>Browser</strong>Game engines, drawing, sound and touch controls. Connects to the wallet, and keeps finished levels while offline.</div>
@@ -208,13 +239,15 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td><code>src/games/</code></td><td>Engines and maps for Frosti Drift, Orbit, Dash and Quest</td></tr>
     <tr><td><code>src/components/StickmanArcadeCanvas.tsx</code></td><td>Frosti Strike and Frosti Station</td></tr>
     <tr><td><code>src/data/</code></td><td>Levels, heroes, weapons and rewards</td></tr>
+    <tr><td><code>src/data/tapes.ts</code></td><td>Turns a run into a song and a song into a short code</td></tr>
+    <tr><td><code>src/lib/tapePlayer.ts</code></td><td>Listens to runs, plays songs and makes the sound files</td></tr>
     <tr><td><code>src/lib/blockchain.ts</code></td><td>Builds the Sui transactions</td></tr>
     <tr><td><code>src/lib/walrus.ts</code></td><td>Uploads hero backups</td></tr>
   </table>
 </section>
 
 <section id="contract" class="fresh">
-  <h2>6. Smart contract</h2>
+  <h2>7. Smart contract</h2>
   <p>The <code>frosti::player_profile</code> module gives each player a <code>PlayerProfile</code> object. The player's wallet owns it, so different players' saves never wait on one shared object.</p>
   <table class="keys">
     <thead><tr><th>Published on Sui Devnet</th><th></th></tr></thead>
@@ -254,7 +287,7 @@ if (high_score > profile.high_score) {
 </section>
 
 <section id="saving">
-  <h2>7. Sign-in and saving</h2>
+  <h2>8. Sign-in and saving</h2>
   <table>
     <thead><tr><th>Player</th><th>Where progress goes</th><th>Who can open it</th></tr></thead>
     <tr><td>No wallet</td><td>Database, under a random ID</td><td>That browser only</td></tr>
@@ -270,17 +303,21 @@ if (high_score > profile.high_score) {
     <li>The browser stays signed in for 30 days through a cookie that page scripts cannot read.</li>
   </ol>
   <p>If the server can't be reached, finished levels wait in the browser and upload later.</p>
+  <h3>One save on every device</h3>
+  <p>Connecting a wallet only shares its address, so each device also needs one signature. Frosti asks for it as soon as the wallet connects. If the player declines, a <b>Sync</b> button stays at the top of the screen until they sign.</p>
+  <p>Signing in with the same wallet on a phone and a computer combines what was earned on both. When a player comes back to the game on either one, it loads the latest progress.</p>
+  <p>The wallet button at the top also has <b>Copy address</b> and <b>Disconnect wallet</b>, on every screen size.</p>
   <h3>Database tables</h3>
   <table class="keys">
     <thead><tr><th>Table</th><th>What it holds</th></tr></thead>
-    <tr><td><code>players</code></td><td>One row per player: levels, stars, coins, missions, streak, mastery and upgrades</td></tr>
+    <tr><td><code>players</code></td><td>One row per player: levels, stars, coins, missions, streak, mastery, upgrades and kept songs</td></tr>
     <tr><td><code>leaderboard</code></td><td>Best scores of signed-in wallets. Recorded, but not shown in the game at the moment</td></tr>
     <tr><td><code>game_state</code></td><td>Heroes held by the server and shared game state</td></tr>
   </table>
 </section>
 
-<section id="api" class="fresh">
-  <h2>8. Backend API</h2>
+<section id="api">
+  <h2>9. Backend API</h2>
   <p>Requests and replies use JSON. Routes under <code>/progress</code> need the session token from sign-in, sent as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
   <table>
     <thead><tr><th style="width:43%">Route</th><th>What it does</th></tr></thead>
@@ -293,6 +330,7 @@ if (high_score > profile.high_score) {
     <tr><td><code>POST /progress/level-complete</code></td><td>Saves a finished level and pays its reward</td></tr>
     <tr><td><code>POST /progress/run</code></td><td>Updates missions, streak, mastery and the prize chest</td></tr>
     <tr><td><code>POST /progress/upgrade</code></td><td>Buys an upgrade with coins</td></tr>
+    <tr><td><code>POST /progress/tape</code></td><td>Keeps or removes a song</td></tr>
     <tr><td><code>POST /progress/select-yeti</code></td><td>Changes the active hero</td></tr>
     <tr><td><code>POST /progress/unlock-character</code></td><td>Unlocks a hero</td></tr>
     <tr><td><code>POST /progress/frostwell</code></td><td>Saves a Frosti Quest checkpoint</td></tr>
@@ -303,13 +341,13 @@ if (high_score > profile.high_score) {
     <tr><td><code>POST /api/yeti/mint</code></td><td>Creates a hero on the server; saving it to Sui is a separate, signed step</td></tr>
     <tr><td><code>POST /api/yeti/evolve</code></td><td>Changes a hero's look, gear or details</td></tr>
     <tr><td><code>POST /api/runs/record</code></td><td>Adds a finished run to a hero</td></tr>
-    <tr><td><code>GET /api/health</code></td><td>Reports whether the server is up and the contract is set</td></tr>
+    <tr><td><code>GET /api/health</code></td><td>Reports whether the server is up, the contract is set and where saves go</td></tr>
   </table>
   <p>Two older routes, <code>GET /api/state</code> and <code>POST /api/well/ritual</code>, remain but the game no longer uses them.</p>
 </section>
 
 <section id="security">
-  <h2>9. Security and known limits</h2>
+  <h2>10. Security and known limits</h2>
   <h3>What protects players</h3>
   <ul>
     <li>Private keys stay in the wallet. The game only asks for signatures.</li>
@@ -318,6 +356,7 @@ if (high_score > profile.high_score) {
     <li>The server rejects locked levels, impossible scores and finish times that are too short.</li>
     <li>The contract only lets the wallet that created a profile update it.</li>
     <li>Values read from Sui are limited to sensible ranges before the game uses them.</li>
+    <li>Song links are checked before they play, and a link that isn't a real song is ignored.</li>
   </ul>
   <h3>Known limits</h3>
   <p>Frosti is a hackathon build on Devnet and hasn't had a security audit.</p>
@@ -327,12 +366,13 @@ if (high_score > profile.high_score) {
     <tr><td>Hero routes have no owner check</td><td>The <code>/api/yeti</code> and <code>/api/runs</code> routes don't yet confirm who is calling, so someone could change another player's server copy of a hero. The hero on Sui is not affected.</td></tr>
     <tr><td>Profile values are self-reported</td><td>The contract proves who wrote a profile, not that its level or score was earned.</td></tr>
     <tr><td>Collection passes are placeholders</td><td>The code has a stand-in for unlocking heroes with NFTs. It doesn't check real collections.</td></tr>
+    <tr><td>The free backend sleeps</td><td>After a quiet spell, the first online save can take up to a minute while the server wakes.</td></tr>
     <tr><td>Test networks are temporary</td><td>Devnet is wiped from time to time, and Walrus testnet copies expire. If Walrus is unavailable, the Sui profile is saved without a working backup link.</td></tr>
   </table>
 </section>
 
 <section id="run">
-  <h2>10. Run, publish and host</h2>
+  <h2>11. Run, publish and host</h2>
   <h3>Run it on a computer</h3>
   <p>Install Node.js 22.13 or newer and pnpm, then:</p>
   <pre>git clone https://github.com/Da0xguy/Frosti-Web3.git
@@ -369,7 +409,7 @@ sui client publish contracts/yeti_flurry_rush</pre>
 </section>
 
 <section id="testing">
-  <h2>11. Testing</h2>
+  <h2>12. Testing</h2>
   <p>These checks were run during development:</p>
   <table class="keys">
     <thead><tr><th>Area</th><th>What was checked</th></tr></thead>
@@ -377,15 +417,18 @@ sui client publish contracts/yeti_flurry_rush</pre>
     <tr><td>Orbit and Dash balance</td><td>All 30 levels of both games played by a computer player</td></tr>
     <tr><td>Racing balance</td><td>Simulated races with careful and careless drivers on the later tracks</td></tr>
     <tr><td>Saving</td><td>30 levels saved in a row, then loaded after a refresh and moved to a second device with a throwaway wallet</td></tr>
+    <tr><td>Two devices</td><td>One wallet signed in on two separate browsers with real signatures: both ended on the same levels and coins</td></tr>
+    <tr><td>Frost Tapes</td><td>Notes recorded from real play in all six games, songs made for all eight heroes, and one kept, shared and opened from its link</td></tr>
+    <tr><td>Racing on older phones</td><td>11 levels in all three views, including a browser without a drawing feature that older phones lack</td></tr>
     <tr><td>Sign-in</td><td>Real signatures accepted, forged social logins refused, and sessions kept through a server restart</td></tr>
     <tr><td>Screens</td><td>Computer and simulated phone sizes in a real browser</td></tr>
     <tr><td>Contract</td><td>Built and published on Devnet</td></tr>
   </table>
-  <p>Still to be tested: a range of real phones, long play sessions by real players on levels 11 to 30, and many players at once.</p>
+  <p>Still to be tested: a range of real phones, long play sessions by real players on levels 11 to 30, and many players at once. The songs also need feedback from real listeners.</p>
 </section>
 
 <section id="next">
-  <h2>12. Coming soon</h2>
+  <h2>13. Coming soon</h2>
   <p>Neither of these is playable yet.</p>
   <h3>Online multiplayer</h3>
   <p>Race and fight friends live, each from their own phone or computer. Results would be decided on the server, which would also make scores trustworthy.</p>
@@ -394,7 +437,7 @@ sui client publish contracts/yeti_flurry_rush</pre>
 </section>
 
 <section id="credits">
-  <h2>13. Credits</h2>
+  <h2>14. Credits</h2>
   <p>Built by <a href="https://github.com/Da0xguy">Da0xguy</a>.</p>
   <p>Frosti is a fan-made project. Its heroes are original drawings inspired by characters from the Sui community. It is not affiliated with Sui or with the projects that inspired them.</p>
 </section>

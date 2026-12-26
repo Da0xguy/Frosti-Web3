@@ -1,6 +1,6 @@
 # Frosti
 
-**Six fast arcade games in your browser, starring Lofi the Yeti and crew, with heroes you can own on Sui.**
+**Six fast arcade games in your browser, starring Lofi the Yeti and crew. Every run you play writes its own lofi song, and your heroes can live on Sui.**
 
 ![The Frosti landing page with the full crew in the snow](docs/images/home.jpg)
 
@@ -11,7 +11,7 @@ Press play and you are in a game within seconds: no install, no account, no wall
 - **Contract:** [`0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486`](https://suiscan.xyz/devnet/object/0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486)
 - **Full documentation:** [docs/Frosti-Documentation.pdf](docs/Frosti-Documentation.pdf)
 
-The website runs on Vercel, the backend on Render, and saves are kept in MongoDB Atlas.
+The website runs on Vercel, the backend on Render, and saves are kept in MongoDB Atlas. The backend sleeps when nobody is playing, so the first online save after a quiet spell can take up to a minute.
 
 ## The games
 
@@ -32,6 +32,17 @@ Each game has 30 levels with a boss every fifth level: 180 levels and 36 boss fi
 | ![Frosti Dash](docs/images/dash.jpg) | ![Frosti Quest](docs/images/frostwell.jpg) |
 | ![Frosti Strike](docs/images/shadow-bean.jpg) | ![Frosti Station](docs/images/frost-station.jpg) |
 
+## You play. It writes a song.
+
+Every run in every game becomes a **Frost Tape**: a lofi track made from what happened in that run.
+
+![Frost Tapes on the landing page, each with a hero, a name and its notes](docs/images/tapes.jpg)
+
+- **The run is the music.** Coins, moves, hits, blasts and power-ups become notes, in the order they happened.
+- **The hero picks the instrument.** Lofi plays electric piano, Scallop a music box, Walrus a tuba and NODE-X a chip synth.
+- **The game sets the mood,** with its own speed, key and chords.
+- **Songs travel.** Players can keep 12, download any as a sound file, or send a link that holds the whole song.
+
 ## What makes it work
 
 - **Eight heroes**, each with one weapon and one special move of their own.
@@ -40,6 +51,7 @@ Each game has 30 levels with a boss every fifth level: 180 levels and 36 boss fi
 - **Phone and computer:** on-screen joystick or arrows on a phone, keyboard on a computer.
 - **Wallet optional:** all six games are free to play without one.
 - **Challenge links:** send a friend your score and dare them to beat it.
+- **One save on every device:** sign once with the same wallet on a phone and a computer, and both share the same progress.
 
 ## How it uses Sui
 

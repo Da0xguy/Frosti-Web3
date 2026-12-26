@@ -11,8 +11,8 @@ import published from '../../contracts/yeti_flurry_rush/Published.toml?raw';
 const PACKAGE_ID = published.match(/published-at = "(0x[0-9a-f]+)"/)?.[1] ?? '';
 
 const SAVES = [
-  { title: 'Game progress', body: 'Levels, coins, missions and upgrades save to the Frosti database after every run. No wallet or fee needed.' },
-  { title: 'Wallet sign-in', body: 'Sign one free message and that progress moves to your wallet, ready on any device.' },
+  { title: 'Game progress', body: 'Levels, coins, missions, upgrades and kept songs save to the Frosti database after every run. No wallet or fee needed.' },
+  { title: 'Wallet sign-in', body: 'Sign one free message and that progress moves to your wallet, ready on any device. Sign once on each phone or computer you play on.' },
   { title: 'Hero on Sui', body: 'Save your hero from the Heroes page and it becomes a PlayerProfile object that you own on Sui Devnet.' },
   { title: 'Backup on Walrus', body: 'The same save sends a copy of your hero to Walrus storage, and your Sui profile keeps the link to it.' },
 ];
@@ -34,7 +34,7 @@ export const DocsAndMoveView: React.FC<{ characterId: CharacterId }> = ({ charac
       <header>
         <h2 className="font-display text-3xl text-white sm:text-4xl">How to play</h2>
         <p className="mt-3 max-w-2xl text-base text-slate-300">
-          Every game has {REGULAR_LEVELS} levels with a boss every fifth one. Finish a level to open the next, and earn up to three stars on each. On a phone, the same moves are buttons on the screen.
+          Every game has {REGULAR_LEVELS} levels with a boss every fifth one. Finish a level to open the next, and earn up to three stars on each. On a phone, the same moves are buttons on the screen. Every run also writes a song, which you can play, keep and share when it ends.
         </p>
         <dl className="mt-6 divide-y divide-slate-700/70 border-y border-slate-700/70">
           {PLAYABLE_GAME_MODES.map((g) => (
