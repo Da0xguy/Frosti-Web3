@@ -75,7 +75,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td>Contract</td><td>Published on Sui Devnet (<a href="#contract">section 6</a>)</td></tr>
     <tr><td>Play online</td><td><a href="https://web3-frosti.vercel.app">web3-frosti.vercel.app</a></td></tr>
     <tr><td>Code</td><td><a href="https://github.com/Da0xguy/Frosti-Web3">github.com/Da0xguy/Frosti-Web3</a></td></tr>
-    <tr><td>Status</td><td>Playable online. The website runs on Vercel, and the backend and database on Render.</td></tr>
+    <tr><td>Status</td><td>Playable online. The website runs on Vercel, the backend on Render, and saves are kept in MongoDB Atlas.</td></tr>
   </table>
 </section>
 
@@ -183,7 +183,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <div class="to">&#8596;</div>
     <div class="b"><strong>Backend</strong>Express server. Checks signatures, runs sessions, validates results and reads hero profiles from Sui.</div>
     <div class="to">&#8596;</div>
-    <div class="stack"><div class="c"><strong>Database</strong>SQLite file with players, scores and heroes.</div><div class="c"><strong>Sui Devnet</strong>PlayerProfile objects.</div></div>
+    <div class="stack"><div class="c"><strong>Database</strong>MongoDB with players, scores and heroes.</div><div class="c"><strong>Sui Devnet</strong>PlayerProfile objects.</div></div>
   </div>
   <p>Two things go straight from the browser: transactions, which the wallet signs and sends to Sui, and the hero backup, which is uploaded to Walrus.</p>
   <h3>Built with</h3>
@@ -194,7 +194,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td>Wallet and chain</td><td>Mysten dApp Kit and Sui TypeScript SDK over gRPC</td></tr>
     <tr><td>Contract</td><td>Move, 2024 edition</td></tr>
     <tr><td>Backend</td><td>Node.js 22.13 or newer, Express</td></tr>
-    <tr><td>Storage</td><td>SQLite (built into Node.js) and Walrus testnet</td></tr>
+    <tr><td>Storage</td><td>MongoDB online, SQLite on a developer's computer, and Walrus testnet</td></tr>
   </table>
   <h3>Where the code is</h3>
   <table class="keys">
@@ -203,7 +203,8 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td><code>server.ts</code></td><td>Web server and hero API</td></tr>
     <tr><td><code>server/progressionStore.ts</code></td><td>Sign-in, sessions and progress</td></tr>
     <tr><td><code>server/chainProfile.ts</code></td><td>Reads profiles from Sui and rebuilds heroes</td></tr>
-    <tr><td><code>server/db.ts</code></td><td>Database tables and queries</td></tr>
+    <tr><td><code>server/db.ts</code></td><td>Reads and writes saves</td></tr>
+    <tr><td><code>server/mongo.ts</code></td><td>MongoDB connection, and sending each save to it</td></tr>
     <tr><td><code>src/games/</code></td><td>Engines and maps for Frosti Drift, Orbit, Dash and Quest</td></tr>
     <tr><td><code>src/components/StickmanArcadeCanvas.tsx</code></td><td>Frosti Strike and Frosti Station</td></tr>
     <tr><td><code>src/data/</code></td><td>Levels, heroes, weapons and rewards</td></tr>
@@ -346,7 +347,8 @@ pnpm dev</pre>
     <tr><td><code>PLAYER_PROFILE_PACKAGE_ID</code></td><td>The published contract</td><td>None; on-chain profiles are off</td></tr>
     <tr><td><code>SUI_NETWORK</code></td><td>Network the server reads</td><td><code>devnet</code></td></tr>
     <tr><td><code>SUI_RPC_URL</code></td><td>Sui node the server reads</td><td>Sui's public Devnet node</td></tr>
-    <tr><td><code>DATA_DIR</code></td><td>Folder that holds the database</td><td><code>data</code></td></tr>
+    <tr><td><code>MONGODB_URI</code></td><td>MongoDB connection link for saves. Keep it secret</td><td>Saves go to a file</td></tr>
+    <tr><td><code>DATA_DIR</code></td><td>Folder for the save file when MongoDB isn't used</td><td><code>data</code></td></tr>
     <tr><td><code>JWT_SECRET</code></td><td>Long random text that signs sessions</td><td>Created on first start</td></tr>
     <tr><td><code>PORT</code></td><td>Port the server listens on</td><td><code>3000</code></td></tr>
   </table>
@@ -356,13 +358,14 @@ sui client faucet
 sui client publish contracts/yeti_flurry_rush</pre>
   <p>Copy the PackageID from the output into <code>PLAYER_PROFILE_PACKAGE_ID</code>. After a Devnet wipe, put the new chain ID from <code>sui client chain-identifier</code> into <code>Move.toml</code> and publish again.</p>
   <h3>Host it</h3>
-  <p>The online version uses Vercel for the website and Render for the backend and database. <code>vercel.json</code> passes every save and sign-in on to Render. To host your own copy, <code>render.yaml</code> sets up everything on Render:</p>
+  <p>The online version uses Vercel for the website and Render for the backend and MongoDB Atlas for saves. <code>vercel.json</code> passes every save and sign-in on to Render. To host your own copy, <code>render.yaml</code> sets up everything on Render:</p>
   <ol>
+    <li>In MongoDB Atlas, create a free cluster, a database user and a network access rule that lets Render connect.</li>
     <li>Push the repository to GitHub.</li>
     <li>In Render, choose <b>New &gt; Blueprint</b> and pick the repository.</li>
-    <li>Enter the package ID when asked.</li>
+    <li>Enter the package ID and the MongoDB connection link when asked.</li>
   </ol>
-  <p>It uses a paid plan because the database needs a disk that survives restarts.</p>
+  <p>Both free plans are enough. Without MongoDB, saves go to a file, which Render's free plan erases on every restart.</p>
 </section>
 
 <section id="testing">

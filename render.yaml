@@ -3,20 +3,17 @@ services:
   - type: web
     name: frosti
     runtime: node
-    # Saves need a disk, and the free plan has none
-    plan: starter
+    # Saves live in MongoDB, so the free plan is enough
+    plan: free
     buildCommand: pnpm install --frozen-lockfile --prod=false && pnpm build
     startCommand: pnpm start
     healthCheckPath: /api/health
-    disk:
-      name: saves
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
-      - key: DATA_DIR
-        value: /var/data
+      # The connection link from MongoDB Atlas; asked for once
+      - key: MONGODB_URI
+        sync: false
       - key: JWT_SECRET
         generateValue: true
       # Asked for once, when the service is created

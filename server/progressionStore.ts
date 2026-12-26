@@ -1,6 +1,7 @@
-import { readLeaderboard, readOldFile, readPlayer, readState, removePlayer, transaction, writeLeaderboard, writePlayer, writeState } from './db';
+import { readLeaderboard, readOldFile, readPlayer, readState, refreshPlayer, removePlayer, transaction, writeLeaderboard, writePlayer, writeState } from './db';
 import { REGULAR_LEVELS, clampLevel } from '../src/data/levelCount';
 import { DATA_DIR } from './env';
+import { flushSaves, usesMongo } from './mongo';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -67,6 +68,13 @@ export async function isSignedBy(address: string, message: Uint8Array, signature
 /** Without JWT_SECRET, keep a generated one beside the saves so restarts do not sign players out. */
 function loadSessionSecret(): string {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  if (usesMongo) {
+    const kept = readState<{ value: string }>('session_secret')?.value;
+    if (kept) return kept;
+    const made = crypto.randomBytes(32).toString('hex');
+    writeState('session_secret', { value: made });
+    return made;
+  }
   const file = path.join(DATA_DIR, 'session-secret');
   try {
     const kept = fs.existsSync(file) ? fs.readFileSync(file, 'utf-8').trim() : '';
@@ -596,7 +604,41 @@ function applySingleCompletion(
   };
 }
 
+/** With MongoDB: loads the saves a request is about, and answers only once its changes are stored. */
+async function keepSavesCurrent(req: Request, res: Response, next: NextFunction): Promise<void> {
+  const auth = req.headers.authorization || '';
+  const asked = String((req.body as { walletAddress?: unknown } | undefined)?.walletAddress ?? '').trim().toLowerCase();
+  const ids = new Set(
+    [auth.startsWith('Bearer ') ? verifySessionJwt(auth.slice(7).trim()) : null, idFromCookie(req), idFromCookie(req, DEVICE_COOKIE), req.baseUrl + req.path === '/auth/verify' && SUI_ADDR_REGEX.test(asked) ? asked : null].filter(
+      (id): id is string => Boolean(id)
+    )
+  );
+  const busy = { error: 'Saves are not available just now. Try again in a moment.' };
+  try {
+    await Promise.all([...ids].map((id) => refreshPlayer(id.toLowerCase())));
+  } catch {
+    res.status(503).json(busy);
+    return;
+  }
+  const answer = res.json.bind(res);
+  res.json = (body) => {
+    flushSaves('game_state').catch(() => {});
+    flushSaves('players').then(
+      () => answer(body),
+      () => {
+        // The browser keeps its copy and sends it again
+        res.status(503);
+        answer(busy);
+      }
+    );
+    return res;
+  };
+  next();
+}
+
 export function registerProgressionRoutes(app: express.Express): void {
+  if (usesMongo) app.use(['/auth', '/progress'], keepSavesCurrent);
+
   // 1. POST /auth/nonce — issue single-use Sui signature challenge
   app.post('/auth/nonce', (req, res) => {
     cleanupExpiredNonces();

@@ -11,7 +11,7 @@ Press play and you are in a game within seconds: no install, no account, no wall
 - **Contract:** [`0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486`](https://suiscan.xyz/devnet/object/0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486)
 - **Full documentation:** [docs/Frosti-Documentation.pdf](docs/Frosti-Documentation.pdf)
 
-The website runs on Vercel, and the backend and database on Render.
+The website runs on Vercel, the backend on Render, and saves are kept in MongoDB Atlas.
 
 ## The games
 
@@ -80,7 +80,8 @@ All of these are optional.
 | `PLAYER_PROFILE_PACKAGE_ID` | The published contract | None; on-chain profiles are off |
 | `SUI_NETWORK` | Network the server reads | `devnet` |
 | `SUI_RPC_URL` | Sui node the server reads | Sui's public Devnet node |
-| `DATA_DIR` | Folder that holds the database | `data` |
+| `MONGODB_URI` | MongoDB connection link for saves. Keep it secret | Saves go to a file in `DATA_DIR` |
+| `DATA_DIR` | Folder for the save file when MongoDB isn't used | `data` |
 | `JWT_SECRET` | Long random text that signs player sessions | Created on first start |
 | `PORT` | Port the server listens on | `3000` |
 
@@ -107,13 +108,14 @@ Copy the **PackageID** from the output into `PLAYER_PROFILE_PACKAGE_ID`. Devnet 
 
 ## Put it online
 
-[`render.yaml`](render.yaml) sets up the website, backend and database on [Render](https://render.com):
+[`render.yaml`](render.yaml) sets up the website and backend on [Render](https://render.com):
 
-1. Push this repository to GitHub.
-2. In Render, choose **New > Blueprint** and pick the repository.
-3. Enter the contract's package ID when asked.
+1. In [MongoDB Atlas](https://cloud.mongodb.com), create a free cluster, a database user and a network access rule that lets Render connect.
+2. Push this repository to GitHub.
+3. In Render, choose **New > Blueprint** and pick the repository.
+4. Enter the contract's package ID and the MongoDB connection link when asked.
 
-It uses a paid plan because the database needs a disk that survives restarts.
+Both free plans are enough. Without `MONGODB_URI`, saves go to a file, which Render's free plan erases on every restart.
 
 ## Project layout
 

@@ -1,5 +1,6 @@
 import './server/env';
 import { readOldFile, readState, writeState } from './server/db';
+import { flushSaves, usesMongo } from './server/mongo';
 import express from 'express';
 import http from 'http';
 import fs from 'fs';
@@ -195,6 +196,7 @@ function loadState(): PersistedState {
 function saveState(state: PersistedState): void {
   try {
     writeState('game', state);
+    flushSaves('game_state').catch(() => {});
   } catch (err) {
     console.error('Failed to save game state:', err);
   }
@@ -1135,7 +1137,7 @@ async function startServer() {
 
   // REST API endpoints
   // Hosts ping this to know the server is up
-  app.get('/api/health', (_req, res) => res.json({ ok: true, contractConfigured }));
+  app.get('/api/health', (_req, res) => res.json({ ok: true, contractConfigured, saves: usesMongo ? 'mongodb' : 'file' }));
 
   app.get('/api/state', (_req, res) => {
     const rooms = Array.from(tunnelRooms.values()).map((r) => ({
