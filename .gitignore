@@ -8,3 +8,6 @@ coverage/
 !.env.example
 data/session-secret
 data/frosti.db*
+
+# Demo videos are too large for GitHub
+brand/*.mp4

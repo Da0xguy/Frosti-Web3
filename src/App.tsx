@@ -849,8 +849,8 @@ export default function App() {
   return (
     <JourneyContext.Provider value={journeyApi}>
     <div
-      className={`min-h-screen bg-[#081322] text-slate-100 flex flex-col overflow-x-hidden ${
-        hideMobileChrome ? 'overflow-hidden h-[100dvh]' : ''
+      className={`min-h-screen bg-[#081322] text-slate-100 flex flex-col ${
+        hideMobileChrome ? 'overflow-hidden h-[100dvh]' : 'overflow-x-clip'
       }`}
     >
       {/* Top Bar: Mobile shows ONLY logo + compact Connect Wallet; Desktop keeps 3-zone header */}
@@ -858,7 +858,7 @@ export default function App() {
         <header
           className={`z-30 transition-colors duration-200 ${
             activeTab === 'home'
-              ? 'fixed top-0 inset-x-0 bg-[#061120]/88 backdrop-blur-md border-b border-white/10'
+              ? 'fixed top-0 inset-x-0 bg-[#164a7d]/92 backdrop-blur-md border-b-2 border-white/80'
               : 'sticky top-0 border-b border-slate-800/90 bg-[#0A1728]/92 backdrop-blur-md'
           }`}
         >

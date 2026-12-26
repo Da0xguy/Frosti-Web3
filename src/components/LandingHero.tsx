@@ -1,9 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React from 'react';
 import { ArrowRight, Play, Swords, Wallet } from 'lucide-react';
 import type { CharacterId, GameModeId, LevelId, RosterCharacterId, YetiColorId, YetiObject } from '../types';
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from '../data/gameCatalog';
-import { CHARACTER_ROSTER, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
-import { drawStickmanCharacter, type StickmanPose } from '../lib/stickmanRenderer';
+import { CHARACTER_ROSTER, toRosterCharacterId } from '../data/characterRoster';
 import { getHeroWeapon } from '../data/weapons';
 import { masteryLevel } from '../data/journey';
 import { useJourney } from '../lib/journeyContext';
@@ -12,8 +11,9 @@ import { DailyBoard } from './DailyBoard';
 import { GameScene } from './GameScene';
 import { TapeShelf } from './FrostTape';
 import { HeroPortrait } from './HeroPortrait';
-import { useCanvasLoop } from './useCanvasLoop';
-import skyUrl from '../assets/images/sky_aurora_ridge.webp';
+import { FlightScene } from './landing/FlightScene';
+import { HeroStage } from './landing/HeroStage';
+import { Curtain, Reveal, useScrollProgress } from './landing/motion';
 
 interface LandingHeroProps {
   yeti: YetiObject | null;
@@ -35,17 +35,6 @@ const WALLET_REASONS = [
   { title: 'Play on any device', body: 'Start on your phone and carry on from your computer, with the same profile and heroes.' },
 ];
 
-/** Stage order, left to right; Lofi holds the middle. */
-const LINEUP: { id: RosterCharacterId; x: number; depth: number }[] = [
-  { id: 'blub', x: -3.6, depth: 0.82 },
-  { id: 'scallop', x: -2.65, depth: 0.9 },
-  { id: 'walrus', x: -1.7, depth: 1 },
-  { id: 'ika', x: -0.8, depth: 0.88 },
-  { id: 'sui_droplet', x: 0.92, depth: 0.88 },
-  { id: 'node_x', x: 1.75, depth: 1 },
-  { id: 'cetus', x: 2.75, depth: 0.93 },
-];
-
 const GAME_COPY: Partial<Record<GameModeId, string>> = {
   frostwell_quest: 'Take your hero’s weapon, help the villagers and light the beacon over thirty quests.',
   car_racing: 'Launch snow buggies over crevasses, flip for boost and knock rivals off the road.',
@@ -55,136 +44,28 @@ const GAME_COPY: Partial<Record<GameModeId, string>> = {
   stickman_brawl: 'Search the station for clues and reach the airlock before the imposters reach you.',
 };
 
-const CrewStage: React.FC<{ lead: RosterCharacterId; colorway: YetiColorId }> = ({ lead, colorway }) => {
-  const keys = useRef(new Map<string, object>()).current;
-  const cheering = useRef(new Map<string, number>()).current;
-  const spots = useRef<{ id: string; x: number; w: number }[]>([]);
-  const pointer = useRef(0);
-  const hovered = useRef<string | null>(null);
-  const clock = useRef(0);
-  const [named, setNamed] = useState<RosterCharacterId | null>(null);
+const CLOUDS = [
+  { top: '9%', width: 460, time: 95, start: -20, far: 0.5 },
+  { top: '24%', width: 300, time: 70, start: -52, far: 0.75 },
+  { top: '38%', width: 560, time: 120, start: -88, far: 0.55 },
+  { top: '16%', width: 240, time: 58, start: -34, far: 0.85 },
+];
 
-  const canvasRef = useCanvasLoop((ctx, w, h, t) => {
-    clock.current = t;
-    const compact = w < 720;
-    const base = Math.min(h / 178, w / (compact ? 410 : 800));
-    const unit = 92 * base;
-    const floor = h - 34;
+const Cloud: React.FC<{ cloud: (typeof CLOUDS)[number] }> = ({ cloud }) => (
+  <svg
+    viewBox="0 0 400 130"
+    aria-hidden="true"
+    className="cloud-drift absolute left-0 max-w-[75vw]"
+    style={{ top: cloud.top, width: cloud.width, opacity: cloud.far, animationDuration: `${cloud.time}s`, animationDelay: `${cloud.start}s` }}
+  >
+    <path fill="#e4f3fc" d="M6 104c34-4 44-30 78-31 12-34 62-46 92-22 22-26 74-22 88 8 38-8 64 10 70 28 24-2 44 8 60 17-58 14-120 6-176 12-70 8-142 4-212-12Z" />
+  </svg>
+);
 
-    // Whoever is picked takes the centre; Lofi fills their old spot
-    const crew = LINEUP.map((c) => (c.id === lead ? { ...c, id: 'lofi_yeti' as RosterCharacterId } : c))
-      .filter((c) => !compact || Math.abs(c.x) < 2)
-      .sort((a, b) => a.depth - b.depth);
-    const all = [...crew, { id: lead, x: 0.05, depth: 1.28 }];
+const MARQUEE = Array.from({ length: 8 }, (_, i) => i);
 
-    const snowline = (x: number, y: number, amp: number) => y + Math.sin(x * 0.006 + 1) * amp + Math.sin(x * 0.017) * amp * 0.4;
-    const drift = (y: number, amp: number, color: string) => {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-      for (let x = 0; x <= w + 20; x += 20) ctx.lineTo(x, snowline(x, y, amp));
-      ctx.lineTo(w, h);
-      ctx.fill();
-    };
-    drift(floor - 20, 7, '#7ba7ce');
-    drift(floor - 5, 5, '#c4def1');
-
-    spots.current = [];
-    for (const c of all) {
-      const scale = base * c.depth;
-      const x = w / 2 + c.x * unit * (compact ? 0.92 : 1) + pointer.current * (c.depth - 0.7) * -26;
-      const y = floor - (1.28 - c.depth) * 34 + 4;
-      let key = keys.get(c.id);
-      if (!key) {
-        key = {};
-        keys.set(c.id, key);
-      }
-      const since = t - (cheering.get(c.id) ?? -9);
-      let pose: StickmanPose = hovered.current === c.id ? 'wave' : 'idle';
-      let hop = 0;
-      let landing = 0;
-      if (since < 0.62) {
-        const u = since / 0.62;
-        pose = u < 0.45 ? 'jump' : 'fall';
-        hop = 4 * u * (1 - u) * 42 * scale;
-      } else if (since < 0.8) {
-        pose = 'land';
-        landing = (since - 0.62) / 0.18;
-      } else if (since < 2.2) pose = 'victory';
-      spots.current.push({ id: c.id, x, w: 40 * scale });
-      drawStickmanCharacter(ctx, {
-        animKey: key,
-        x,
-        y: y - hop,
-        // The crew looks towards the middle; the lead follows the pointer
-        facing: c.id === lead ? (pointer.current < -0.25 ? -1 : 1) : c.x > 0.5 ? -1 : 1,
-        pose,
-        animTime: t + c.x * 1.7 + 8,
-        landingImpact: landing,
-        scale,
-        isLofiYeti: true,
-        characterId: c.id,
-        colorwayId: c.id === lead ? colorway : 'classic_lofi',
-        hatId: 'hat_none',
-        scarfId: c.id === lead ? 'scarf_lofi' : 'scarf_none',
-        outfitId: 'outfit_hoodie',
-        hp: 1,
-        maxHp: 1,
-        hideNameplate: true,
-      });
-    }
-
-    drift(floor + 15, 6, '#f1f8fe');
-    for (let i = 0; i < 70; i++) {
-      const d = 0.35 + ((i * 7) % 11) / 13;
-      const sx = (((i * 97.3 + Math.sin(t * 0.6 + i) * 22 - t * 22 * d + pointer.current * d * 30) % w) + w) % w;
-      const sy = (i * 53.9 + t * 40 * d) % h;
-      ctx.fillStyle = `rgba(241, 248, 254, ${0.2 + d * 0.5})`;
-      ctx.beginPath();
-      ctx.arc(sx, sy, d * 2.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  });
-
-  const hit = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    pointer.current = ((e.clientX - r.left) / r.width) * 2 - 1;
-    const x = e.clientX - r.left;
-    // The lead is drawn last, so front-most wins
-    return [...spots.current].reverse().find((s) => Math.abs(s.x - x) < s.w)?.id ?? null;
-  };
-
-  return (
-    <div className="absolute inset-x-0 bottom-[calc(54px+env(safe-area-inset-bottom))] h-[50%] md:bottom-0 md:h-[58%]">
-      <canvas
-        ref={canvasRef}
-        role="img"
-        aria-label="The crew: Lofi the Yeti with Walrus, Ika, Sui Droplet, Scallop, Cetus, Blub and NODE-X in the snow"
-        className="h-full w-full cursor-pointer"
-        onPointerMove={(e) => {
-          hovered.current = hit(e);
-          setNamed(hovered.current as RosterCharacterId | null);
-        }}
-        onPointerLeave={() => {
-          hovered.current = null;
-          setNamed(null);
-        }}
-        onPointerDown={(e) => {
-          const id = hit(e);
-          if (!id) return;
-          cheering.set(id, clock.current);
-          setNamed(id as RosterCharacterId);
-        }}
-      />
-      {named && (
-        <p className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-[#071226] px-4 py-1.5 text-sm font-bold text-white">
-          {getRosterCharacter(named).name}
-          <span className="ml-2 font-semibold text-sky-300">{getHeroWeapon(named).name} · {getRosterCharacter(named).abilities.special.name}</span>
-        </p>
-      )}
-    </div>
-  );
-};
+/** Left column climbs while the right one sinks. */
+const CREW_COLUMNS = [CHARACTER_ROSTER.filter((_, i) => i % 2 === 0), CHARACTER_ROSTER.filter((_, i) => i % 2 === 1)];
 
 /** Two heroes squaring up, and a line of strangers still in the dark. */
 const SOON_ART: Record<(typeof COMING_SOON)[number]['id'], { heroes: RosterCharacterId[]; hidden: boolean; backdrop: string }> = {
@@ -206,71 +87,125 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
 }) => {
   const { doc, challenge } = useJourney();
   const lead = toRosterCharacterId(selectedCharacterId);
+  const heroRef = useScrollProgress<HTMLElement>();
+  const crewRef = useScrollProgress<HTMLElement>();
 
   return (
     <div className="bg-[#071226]">
-      <section className="relative h-[100svh] min-h-[620px] overflow-hidden">
-        <img src={skyUrl} alt="" className="absolute inset-0 h-full w-full object-cover object-[50%_70%]" />
-        <div className="absolute inset-0 bg-gradient-to-b from-[#071226]/80 via-[#071226]/25 to-transparent" />
-        <CrewStage lead={lead} colorway={selectedColorway} />
-
-        <div className="pointer-events-none relative mx-auto flex max-w-[1200px] flex-col items-center px-4 pt-[max(5.5rem,11svh)] text-center">
-          <h1 className="title-3d-game text-[clamp(4rem,12vw,8rem)] leading-[0.95]">Frosti</h1>
-          <p className="mt-5 max-w-[34rem] text-balance text-base font-medium text-sky-50 sm:text-lg">
-            {challenge
-              ? `${challenge.name} scored ${challenge.score.toLocaleString()} in ${getGameModeSpec(challenge.mode).name}${/^\d+$/.test(challenge.level) ? `, level ${challenge.level}` : ''}. Can you beat it?`
-              : `${yeti ? `${yeti.name} is ready. ` : ''}Take on six fast arcade games.`}
-          </p>
-          <div className="pointer-events-auto mt-6 flex flex-wrap justify-center gap-3">
-            <button
-              type="button"
-              onClick={challenge ? onAcceptChallenge : onPlayNow}
-              className="arcade-btn-primary inline-flex min-h-[52px] items-center gap-2.5 rounded-xl px-8 text-base font-bold cursor-pointer"
-            >
-              {challenge ? <Swords className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
-              {challenge ? `Beat ${challenge.score.toLocaleString()}` : 'Play now'}
-            </button>
-            <button
-              type="button"
-              onClick={onOpenHeroes}
-              className="inline-flex min-h-[52px] items-center rounded-xl border border-sky-100/50 bg-[#071226]/60 px-6 text-base font-bold text-white transition-colors hover:bg-white hover:text-slate-950 cursor-pointer"
-            >
-              {hasWallet ? 'Choose your hero' : 'See the heroes'}
-            </button>
+      <Curtain />
+      <section ref={heroRef} className="ice-grain relative h-[100svh] min-h-[640px] overflow-hidden bg-[linear-gradient(#4c9bcf,#8fc4e6_38%,#dcebf8_62%,#3f86c4_72%)]">
+        <div className="hero-sky absolute inset-0">
+          {CLOUDS.map((c) => <Cloud key={c.top} cloud={c} />)}
+        </div>
+        <h1 className="hero-name title-3d-game pointer-events-none absolute inset-x-0 top-[clamp(5.5rem,12svh,7.5rem)] text-center text-[min(27vw,42svh)] leading-[0.95] lg:text-[min(23vw,44svh)]">Frosti</h1>
+        <div className="absolute inset-x-0 top-0 bottom-[calc(54px+env(safe-area-inset-bottom))] md:bottom-0">
+          <HeroStage lead={lead} colorway={selectedColorway} />
+          <div className="hero-copy pointer-events-none absolute inset-x-0 bottom-5 flex flex-col items-center px-4 text-center md:bottom-8">
+            <p className="max-w-[34rem] text-balance text-base font-bold text-[#071226] sm:text-lg">
+              {challenge
+                ? `${challenge.name} scored ${challenge.score.toLocaleString()} in ${getGameModeSpec(challenge.mode).name}${/^\d+$/.test(challenge.level) ? `, level ${challenge.level}` : ''}. Can you beat it?`
+                : `${yeti ? `${yeti.name} is ready. ` : ''}Six fast arcade games. Every run becomes a song.`}
+            </p>
+            <div className="pointer-events-auto mt-4 flex flex-wrap justify-center gap-3">
+              <button
+                type="button"
+                onClick={challenge ? onAcceptChallenge : onPlayNow}
+                className="ice-press inline-flex min-h-[54px] items-center gap-2.5 rounded-xl bg-[#071226] px-7 text-base font-bold text-white hover:bg-white hover:text-[#071226] sm:px-9 cursor-pointer"
+              >
+                {challenge ? <Swords className="h-4 w-4" /> : <Play className="h-4 w-4 fill-current" />}
+                {challenge ? `Beat ${challenge.score.toLocaleString()}` : 'Play now'}
+              </button>
+              <button
+                type="button"
+                onClick={onOpenHeroes}
+                className="ice-press inline-flex min-h-[54px] items-center rounded-xl border-2 border-[#071226] bg-white/85 px-5 text-base font-bold text-[#071226] hover:bg-white sm:px-7 cursor-pointer"
+              >
+                {hasWallet ? 'Choose your hero' : 'See the heroes'}
+              </button>
+            </div>
           </div>
-          {!hasWallet && (
-            <p className="mt-4 text-balance text-sm font-semibold text-sky-50">Free to play. Progress saves online by itself. Connect a wallet to play on any device and get new heroes.</p>
-          )}
+          <p aria-hidden="true" className="hero-tag pointer-events-none absolute bottom-12 right-8 hidden text-center font-display text-3xl leading-tight text-white lg:block xl:right-16 xl:text-4xl">Free to play.<br />Hard to stop.</p>
         </div>
       </section>
 
-      <DailyBoard mode={upNext.mode} level={upNext.level} onPlay={onPlayNow} />
+      <div aria-hidden="true" className="relative z-10 overflow-hidden border-y-2 border-white bg-[#0b1a33] py-3 sm:py-4">
+        <div className="marquee-run flex w-max">
+          {MARQUEE.map((i) => (
+            <span key={i} className="marquee-words whitespace-nowrap pr-10 font-display text-4xl sm:text-6xl">You play. It writes a song.</span>
+          ))}
+        </div>
+      </div>
 
-      <section className="bg-[#f1f8fe] text-slate-900">
-        <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 sm:py-20">
-          <h2 className="font-display text-3xl sm:text-4xl">Six games, one crew</h2>
-          <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-6">
-            {PLAYABLE_GAME_MODES.map((gm) => (
-              <button
-                key={gm.id}
-                type="button"
-                onClick={() => onLaunchMode(gm.id)}
-                className={`group flex flex-col overflow-hidden rounded-2xl bg-[#071226] text-left text-white shadow-[0_14px_30px_rgba(12,48,86,0.22)] transition-transform duration-300 ease-out hover:-translate-y-1.5 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-sky-500 cursor-pointer lg:col-span-2`}
-              >
-                <span className="block h-56 w-full overflow-hidden">
-                  <GameScene mode={gm.id} characterId={lead} colorwayId={selectedColorway} />
-                </span>
-                <span className="flex flex-1 flex-col p-5">
-                  <span className="font-display text-xl">{gm.name}</span>
-                  <span className="mt-2 flex-1 text-sm leading-relaxed text-slate-300">
-                    {GAME_COPY[gm.id] ?? gm.subtitle}
+      <FlightScene lead={lead} colorway={selectedColorway} />
+
+      <section className="ice-grain relative bg-[linear-gradient(#3a6fc4,#3557ae)] text-white">
+        <div className="mx-auto max-w-[1200px] px-4 py-16 sm:px-6 sm:py-24">
+          <Reveal><h2 className="ice-title text-balance text-center font-display text-[clamp(2.6rem,7vw,5rem)] leading-none">Six games, one crew</h2></Reveal>
+          <div className="mt-10 grid gap-6 sm:mt-14 sm:grid-cols-2 lg:grid-cols-3">
+            {PLAYABLE_GAME_MODES.map((gm, i) => (
+              <Reveal key={gm.id} delay={(i % 3) * 90} tilt={i % 2 ? 3 : -3} className="flex">
+                <button
+                  type="button"
+                  onClick={() => onLaunchMode(gm.id)}
+                  className="ice-card game-card group flex w-full flex-col overflow-hidden rounded-2xl bg-[#13305f] text-left focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-white cursor-pointer"
+                >
+                  <span className="block h-56 w-full overflow-hidden">
+                    <GameScene mode={gm.id} characterId={lead} colorwayId={selectedColorway} />
                   </span>
-                  <span className="mt-4 inline-flex items-center gap-2 text-sm font-bold text-sky-300">
-                    Play
-                    <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1.5" />
+                  <span className="flex flex-1 flex-col p-5">
+                    <span className="font-display text-2xl">{gm.name}</span>
+                    <span className="mt-2 flex-1 text-base leading-relaxed text-sky-100">
+                      {GAME_COPY[gm.id] ?? gm.subtitle}
+                    </span>
+                    <span className="mt-4 inline-flex items-center gap-2 text-base font-bold text-amber-300">
+                      Play
+                      <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1.5" />
+                    </span>
                   </span>
-                </span>
+                </button>
+              </Reveal>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      <section ref={crewRef} className="ice-grain relative overflow-clip bg-[linear-gradient(#3557ae,#2b2f7a)] text-white">
+        <div className="mx-auto grid max-w-[1200px] gap-10 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
+          <div className="lg:sticky lg:top-32 lg:self-start">
+            <Reveal tilt={-2}>
+              <h2 className="ice-title font-display text-[clamp(2.6rem,7vw,5rem)] leading-none">Meet the crew</h2>
+              <p className="mt-5 max-w-md text-lg font-medium text-sky-100">Eight heroes, each with their own weapon, their own special move and their own instrument in your songs.</p>
+              <button type="button" onClick={onOpenHeroes} className="ice-press mt-7 inline-flex min-h-[54px] items-center gap-2.5 rounded-xl bg-white px-7 text-base font-bold text-[#071226] hover:bg-amber-300 cursor-pointer">
+                See stats and unlocks
+                <ArrowRight className="h-4 w-4" />
               </button>
+            </Reveal>
+          </div>
+          <div className="grid grid-cols-2 gap-4 py-10 sm:gap-6 sm:py-16">
+            {CREW_COLUMNS.map((column, side) => (
+              <ul key={side} className={`grid gap-4 sm:gap-6 ${side ? 'crew-sink' : 'crew-climb'}`}>
+                {column.map((c) => (
+                  <li key={c.id}>
+                    <button
+                      type="button"
+                      onClick={onOpenHeroes}
+                      className="ice-card group block w-full overflow-hidden rounded-2xl text-left cursor-pointer"
+                      style={{ background: c.colors.accentHex }}
+                    >
+                      <span className="block h-44 pt-3 transition-transform duration-300 ease-out group-hover:scale-[1.06] sm:h-64">
+                        <HeroPortrait characterId={c.id} />
+                      </span>
+                      <span className="relative block bg-[#0b1a33] px-4 py-3">
+                        <span className="block truncate text-base font-bold">{c.name}</span>
+                        <span className="flex justify-between gap-2 text-sm text-slate-300">
+                          <span className="truncate">{getHeroWeapon(c.id).name}</span>
+                          {(doc.journey?.heroes[c.id] ?? 0) > 0 && <span className="shrink-0 font-bold text-amber-300">Mastery {masteryLevel(doc.journey!.heroes[c.id]!)}</span>}
+                        </span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
             ))}
           </div>
         </div>
@@ -278,8 +213,10 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
 
       <TapeShelf onPlay={onPlayNow} />
 
-      <section className="mx-auto max-w-[1200px] px-4 pt-14 sm:px-6 sm:pt-20">
-        <h2 className="font-display text-3xl text-white sm:text-4xl">Coming soon</h2>
+      <DailyBoard mode={upNext.mode} level={upNext.level} onPlay={onPlayNow} />
+
+      <section className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 sm:py-20">
+        <Reveal><h2 className="font-display text-3xl text-white sm:text-4xl">Coming soon</h2></Reveal>
         <ul className="mt-8 grid gap-5 md:grid-cols-2">
           {COMING_SOON.map((c) => {
             const art = SOON_ART[c.id];
@@ -300,43 +237,6 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
               </li>
             );
           })}
-        </ul>
-      </section>
-
-      <section className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 sm:py-20">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <h2 className="font-display text-3xl text-white sm:text-4xl">Meet the crew</h2>
-          <button
-            type="button"
-            onClick={onOpenHeroes}
-            className="inline-flex min-h-[44px] items-center gap-2 text-sm font-bold text-sky-300 hover:text-white cursor-pointer"
-          >
-            See stats and unlocks
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        </div>
-        <ul className="mt-8 grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-          {CHARACTER_ROSTER.map((c) => (
-            <li key={c.id}>
-              <button
-                type="button"
-                onClick={onOpenHeroes}
-                className="group relative block h-52 w-full overflow-hidden rounded-2xl text-left sm:h-60 cursor-pointer"
-                style={{ background: `linear-gradient(165deg, ${c.colors.accentHex}66, #0d2140 72%)` }}
-              >
-                <span className="absolute inset-x-0 bottom-11 top-3 block transition-transform duration-300 ease-out group-hover:scale-[1.05]">
-                  <HeroPortrait characterId={c.id} />
-                </span>
-                <span className="absolute inset-x-0 bottom-0 flex flex-col justify-end bg-[#071226] px-3.5 py-2.5">
-                  <span className="truncate text-sm font-bold text-white">{c.name}</span>
-                  <span className="flex justify-between gap-2 text-xs text-slate-300">
-                    <span className="truncate">{c.role}</span>
-                    {(doc.journey?.heroes[c.id] ?? 0) > 0 && <span className="shrink-0 font-bold text-amber-300">Mastery {masteryLevel(doc.journey!.heroes[c.id]!)}</span>}
-                  </span>
-                </span>
-              </button>
-            </li>
-          ))}
         </ul>
       </section>
 
