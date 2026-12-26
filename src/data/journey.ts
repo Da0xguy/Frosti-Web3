@@ -15,7 +15,14 @@ export interface RunStats {
   hpPct: number;
 }
 
+export type GearKind = 'power' | 'health' | 'income';
+export type Gear = Record<GearKind, number>;
+
 export interface JourneyState {
+  /** Upgrades bought with coins. */
+  gear: Gear;
+  /** Finished runs, which fill the prize chest. */
+  runs: number;
   streak: { count: number; best: number; last: string };
   day: { date: string; progress: number[]; games: ProgressionGameKey[]; chest: boolean };
   /** Mastery points per hero. */
@@ -43,6 +50,11 @@ export interface RunReport {
   missions: { mission: Mission; before: number; after: number; justDone: boolean }[];
   chest: number;
   mastery: { gained: number; before: number; after: number; levelBefore: number; levelAfter: number; reward: number };
+  /** Coins picked up on this run and kept, with the upgrade bonus. */
+  loot: number;
+  /** How full the prize chest is now, and what it held if it just opened. */
+  prize: { filled: number; reward: number };
+  /** Everything above added together. */
   coins: number;
 }
 
@@ -68,6 +80,15 @@ export const MISSION_CHEST = 150;
 /** Coins for the first run of each day, by day of the streak. The seventh repeats. */
 export const STREAK_REWARDS = [20, 30, 40, 50, 60, 80, 150];
 export const streakReward = (count: number): number => STREAK_REWARDS[Math.min(STREAK_REWARDS.length, Math.max(1, count)) - 1];
+
+export const GEAR_MAX = 10;
+export const gearCost = (level: number): number => Math.round((80 * 1.42 ** level) / 5) * 5;
+/** Damage or health multiplier for an upgrade level. */
+export const gearBoost = (level = 0): number => 1 + level * 0.05;
+
+/** Runs it takes to fill the prize chest. */
+export const PRIZE_RUNS = 3;
+const PRIZES = [40, 60, 60, 80, 100, 150, 300];
 
 export const MASTERY_STEPS = [0, 100, 250, 450, 700, 1000, 1400, 1900, 2500, 3200];
 const LEVEL_UP_COINS = 50;
@@ -107,7 +128,7 @@ export function getDailyMissions(date: string): Mission[] {
 const dayNumber = (date: string): number => Math.floor(Date.parse(`${date}T00:00:00Z`) / 86400000);
 
 export function emptyJourney(): JourneyState {
-  return { streak: { count: 0, best: 0, last: '' }, day: { date: '', progress: [0, 0, 0], games: [], chest: false }, heroes: {}, best: {} };
+  return { streak: { count: 0, best: 0, last: '' }, day: { date: '', progress: [0, 0, 0], games: [], chest: false }, heroes: {}, best: {}, gear: { power: 0, health: 0, income: 0 }, runs: 0 };
 }
 
 const whole = (v: unknown, max: number): number => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
@@ -129,6 +150,8 @@ export function readJourney(raw: unknown): JourneyState {
       chest: Boolean(r.day.chest),
     };
   }
+  for (const kind of ['power', 'health', 'income'] as const) j.gear[kind] = whole(r.gear?.[kind], GEAR_MAX);
+  j.runs = whole(r.runs, 1_000_000);
   for (const [id, points] of Object.entries(r.heroes ?? {}).slice(0, 20)) j.heroes[id as RosterCharacterId] = whole(points, 100_000);
   for (const [key, score] of Object.entries(r.best ?? {}).slice(0, 120)) j.best[key.slice(0, 40)] = whole(score, 1_000_000);
   return j;
@@ -149,6 +172,15 @@ export function getBestScore(doc: PlayerProgressDoc | null | undefined, game: Pr
   const best = doc?.journey?.best ?? {};
   if (level === 'daily') return best[`${bestKey(game, level)}:${today}`] ?? 0;
   return Math.max(best[bestKey(game, level)] ?? 0, doc?.progress?.[game]?.levels[level]?.bestScore ?? 0);
+}
+
+/** Buys the next level of an upgrade; null when it is maxed or too expensive. */
+export function buyGear(doc: PlayerProgressDoc, kind: GearKind): PlayerProgressDoc | null {
+  const j = readJourney(doc.journey);
+  const cost = gearCost(j.gear[kind]);
+  if (j.gear[kind] >= GEAR_MAX || doc.coins < cost) return null;
+  j.gear[kind] += 1;
+  return { ...doc, coins: doc.coins - cost, journey: j };
 }
 
 /** Adds one run to the player's journey and pays out whatever it completed. */
@@ -202,6 +234,17 @@ export function applyRunToJourney(doc: PlayerProgressDoc, run: RunStats, today: 
   const reward = (levelAfter - levelBefore) * LEVEL_UP_COINS;
   coins += reward;
 
+  // Every run pays, won or lost
+  const loot = counts ? Math.round(Math.min(100, run.coins) * 0.5 * (1 + j.gear.income * 0.2)) : 0;
+  coins += loot;
+  if (counts) j.runs += 1;
+  const opened = counts && j.runs % PRIZE_RUNS === 0;
+  const prize = {
+    filled: opened ? PRIZE_RUNS : j.runs % PRIZE_RUNS,
+    reward: opened ? PRIZES[hash(`${today}/${j.runs}/${run.score}`) % PRIZES.length] : 0,
+  };
+  coins += prize.reward;
+
   // A daily level changes every day, so its record does too
   const key = run.level === 'daily' ? `${bestKey(run.game, run.level)}:${today}` : bestKey(run.game, run.level);
   for (const old of Object.keys(j.best)) if (old.includes(':daily:') && !old.endsWith(today)) delete j.best[old];
@@ -212,7 +255,7 @@ export function applyRunToJourney(doc: PlayerProgressDoc, run: RunStats, today: 
   return {
     player: { ...doc, coins: doc.coins + coins, journey: j },
     report: {
-      run, previousBest, isRecord, streak, missions, chest, coins,
+      run, previousBest, isRecord, streak, missions, chest, coins, loot, prize,
       mastery: { gained, before, after, levelBefore, levelAfter, reward },
     },
   };

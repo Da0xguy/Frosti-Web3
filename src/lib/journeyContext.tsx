@@ -1,7 +1,7 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
 import { createContext, useContext } from 'react';
 import type { GameModeId, LevelId, PlayerProgressDoc, ProgressionGameKey } from '../types';
-import type { RunReport, RunStats } from '../data/journey';
+import type { GearKind, RunReport, RunStats } from '../data/journey';
 import { GAME_MODES } from '../data/gameCatalog';
 import {
   getNextRegularLevelId, getTodayUtcDateString, isLevelUnlocked, toProgressionGameKey,
@@ -29,6 +29,8 @@ export interface JourneyApi {
   quickStart: QuickStart | null;
   finishRun: (run: Omit<RunStats, 'hero'>) => void;
   clearReport: () => void;
+  /** Buys an upgrade; false when it could not be bought. */
+  upgrade: (kind: GearKind) => Promise<boolean>;
   quickStartHandled: () => void;
   shareChallenge: (mode: GameModeId, level: LevelId, score: number) => void;
   /** Set when this result should remind a guest to connect. */

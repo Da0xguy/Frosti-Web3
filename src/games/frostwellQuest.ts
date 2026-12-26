@@ -9,6 +9,7 @@ import { soundEngine } from '../lib/sound';
 import { StrikeFx } from '../lib/strikeFx';
 import { drawPowerUpIcon, drawStickmanCharacter, type StickmanPose } from '../lib/stickmanRenderer';
 import { drawBolts } from '../lib/weaponArt';
+import { gearBoost } from '../data/journey';
 import {
   Banner, VIEW_H, VIEW_W, clamp,
   type HeldInput, type StageButton, type StageEngine, type StageHero, type StageHud, type StageResult,
@@ -200,9 +201,9 @@ export class FrostwellQuest implements StageEngine {
     this.dark = level.signatureMechanic === 'night_visibility';
     this.timeLeft = level.timeLimitSec;
     const stats = getCharacterStatMultipliers(hero.characterId);
-    this.maxHp = Math.round(100 * stats.maxHpMult);
+    this.maxHp = Math.round(100 * stats.maxHpMult * gearBoost(hero.gear?.health));
     this.hp = this.maxHp;
-    this.power = stats.powerMult;
+    this.power = stats.powerMult * gearBoost(hero.gear?.power);
     this.toughness = stats.damageTakenMult;
     this.speed = RUN * stats.speedMult;
     this.color = getRosterCharacter(toRosterCharacterId(hero.characterId)).colors.accentHex;

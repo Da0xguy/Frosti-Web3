@@ -28,7 +28,7 @@ interface LandingHeroProps {
 }
 
 const WALLET_REASONS = [
-  { title: 'Keep your progress', body: 'Without a wallet, your stars and coins live only in this browser. Clear it or lose your phone and they are gone.' },
+  { title: 'Keep your progress', body: 'Without a wallet, only this browser can open your save. Clear it or lose your phone and you can’t get back in.' },
   { title: 'Bring in new heroes', body: 'Seven more heroes can join you, each with their own weapon and move. Earn them with levels or coins.' },
   { title: 'Play on any device', body: 'Start on your phone and carry on from your computer, with the same profile and heroes.' },
 ];
@@ -230,7 +230,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
             </button>
           </div>
           {!hasWallet && (
-            <p className="mt-4 text-balance text-sm font-semibold text-sky-50">Free to play. Connect a wallet only to save online and get new heroes.</p>
+            <p className="mt-4 text-balance text-sm font-semibold text-sky-50">Free to play. Progress saves online by itself. Connect a wallet to play on any device and get new heroes.</p>
           )}
         </div>
       </section>

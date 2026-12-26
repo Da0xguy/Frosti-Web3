@@ -1,7 +1,11 @@
+import type { Gear } from '../data/journey';
 import type { CharacterId, CustomCharacterColors, LevelConfig, PowerUp2DKind, YetiColorId } from '../types';
 
 export const VIEW_W = 1200;
 export const VIEW_H = 675;
+
+/** Racing cameras: driver's seat, looking down from the sky, or behind the buggy. */
+export type RaceView = 'inside' | 'sky' | 'behind';
 
 export type StageButton = 'jump' | 'attack' | 'dash' | 'special' | 'powerup' | 'interact';
 
@@ -23,6 +27,8 @@ export interface StageHero {
   hatId: string;
   scarfId: string;
   outfitId: string;
+  /** Upgrades bought with coins. */
+  gear?: Gear;
   /** Extra special charge from hero mastery. */
   bonusCharge?: number;
 }
@@ -77,6 +83,8 @@ export interface StageEngine {
   press(button: StageButton): void;
   release(button: StageButton): void;
   draw(ctx: CanvasRenderingContext2D, t: number): void;
+  /** Racing only. */
+  setView?(view: RaceView): void;
   hud(): StageHud;
   dispose(): void;
 }

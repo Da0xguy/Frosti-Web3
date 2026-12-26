@@ -1,10 +1,11 @@
 import React from 'react';
-import { Check, Coins, Flame, Gift, Play } from 'lucide-react';
+import { Check, Flame, Gift, Play } from 'lucide-react';
 import type { GameModeId, LevelId } from '../types';
 import { MISSION_CHEST, currentStreak, getDailyMissions, missionProgress, readJourney, streakReward } from '../data/journey';
 import { getGameModeSpec } from '../data/gameCatalog';
 import { getLevelConfig, getTodayUtcDateString, toProgressionGameKey } from '../data/levelConfigs';
 import { useJourney } from '../lib/journeyContext';
+import { UpgradeShop } from './UpgradeShop';
 
 /** Today at a glance: what to play next, the streak and three missions. */
 export const DailyBoard: React.FC<{ mode: GameModeId; level: LevelId; onPlay: () => void }> = ({ mode, level, onPlay }) => {
@@ -53,12 +54,12 @@ export const DailyBoard: React.FC<{ mode: GameModeId; level: LevelId; onPlay: ()
             <Play className="h-4 w-4 shrink-0 fill-current" />
             <span className="truncate">{`${getGameModeSpec(mode).shortLabel}: ${config.title}`}</span>
           </button>
+          <div className="mt-8"><UpgradeShop /></div>
         </div>
 
         <div>
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="font-display text-3xl text-white">Today’s missions</h2>
-            <span className="inline-flex items-center gap-1.5 text-base font-bold tabular-nums text-amber-300"><Coins className="h-4 w-4" />{doc.coins.toLocaleString()}</span>
           </div>
           <ul className="mt-5 divide-y divide-slate-700/70">
             {missions.map((m, i) => {

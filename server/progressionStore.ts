@@ -1,3 +1,4 @@
+import { readLeaderboard, readOldFile, readPlayer, readState, removePlayer, transaction, writeLeaderboard, writePlayer, writeState } from './db';
 import { REGULAR_LEVELS, clampLevel } from '../src/data/levelCount';
 import { DATA_DIR } from './env';
 import express, { type Request, type Response, type NextFunction } from 'express';
@@ -26,7 +27,7 @@ import {
   isLevelUnlocked,
   validateLevelCompletionBounds,
 } from '../src/data/levelConfigs';
-import { applyRunToJourney, readJourney } from '../src/data/journey';
+import { applyRunToJourney, buyGear, readJourney, type GearKind } from '../src/data/journey';
 import {
   CHARACTER_ROSTER,
   ROSTER_IDS,
@@ -63,8 +64,6 @@ export async function isSignedBy(address: string, message: Uint8Array, signature
   }
 }
 
-const PLAYERS_DB_FILE = path.join(DATA_DIR, 'players-db.json');
-
 /** Without JWT_SECRET, keep a generated one beside the saves so restarts do not sign players out. */
 function loadSessionSecret(): string {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
@@ -87,10 +86,13 @@ const COOKIE_TTL_SEC = 60 * 60 * 24 * 30; // 30 days
 const SESSION_TTL_SEC = 60 * 60 * 24; // 24 hours
 const NONCE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const SUI_ADDR_REGEX = /^0x[a-fA-F0-9]{40,66}$/;
-const VALID_LEVEL_IDS = new Set<string>([
-  '1', '2', '3', '4', '5', '6', '7', '8', '9', '10',
-  'bonus_1', 'bonus_2', 'bonus_3', 'endless', 'daily',
-]);
+/** In the order they unlock. */
+const LEVEL_IDS = [...Array.from({ length: REGULAR_LEVELS }, (_, i) => String(i + 1)), 'bonus_1', 'bonus_2', 'bonus_3', 'endless', 'daily'] as LevelId[];
+const VALID_LEVEL_IDS = new Set<string>(LEVEL_IDS);
+/** Players without a wallet are saved under an id only their own browser can prove. */
+const DEVICE_ID_REGEX = /^guest_[a-f0-9]{32}$/;
+const DEVICE_COOKIE = 'frosti_device';
+const DEVICE_TTL_SEC = 60 * 60 * 24 * 365;
 
 interface PlayersDatabase {
   players: Record<string, PlayerProgressDoc>;
@@ -162,44 +164,36 @@ function seedInitialLeaderboards(): LevelLeaderboardEntry[] {
   ];
 }
 
-function loadPlayersDb(): PlayersDatabase {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
+/** Copies the old save file into the database the first time this runs. */
+function importOldSaves(): void {
+  if (readState('players_imported')) return;
+  const old = readOldFile<Partial<PlayersDatabase>>('players-db.json');
+  transaction(() => {
+    for (const [id, doc] of Object.entries(old?.players ?? {})) {
+      if (!readPlayer(id)) writePlayer(id, normalizePlayerDoc(id, doc));
     }
-    if (fs.existsSync(PLAYERS_DB_FILE)) {
-      const raw = fs.readFileSync(PLAYERS_DB_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<PlayersDatabase>;
-      return {
-        players: parsed.players && typeof parsed.players === 'object' ? parsed.players : {},
-        leaderboards: Array.isArray(parsed.leaderboards) ? parsed.leaderboards : seedInitialLeaderboards(),
-      };
-    }
-  } catch (err) {
-    console.error('Failed to load players-db.json, initializing fresh database:', err);
-  }
-  const initial: PlayersDatabase = {
-    players: {},
-    leaderboards: seedInitialLeaderboards(),
-  };
-  savePlayersDb(initial);
-  return initial;
+    writeLeaderboard(Array.isArray(old?.leaderboards) ? old.leaderboards : seedInitialLeaderboards());
+    writeState('players_imported', { at: new Date().toISOString() });
+  });
 }
+importOldSaves();
+let leaderboards = readLeaderboard();
+let leaderboardChanged = false;
 
-function savePlayersDb(db: PlayersDatabase): void {
+/** Throws if the database refused, so the player's browser keeps the save and tries again. */
+function savePlayer(player: PlayerProgressDoc): void {
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const tmpFile = `${PLAYERS_DB_FILE}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
-    fs.renameSync(tmpFile, PLAYERS_DB_FILE);
-  } catch (err) {
-    console.error('Failed to persist players-db.json:', err);
+    transaction(() => {
+      writePlayer(player.walletAddress, player);
+      if (leaderboardChanged) writeLeaderboard(leaderboards);
+    });
+    leaderboardChanged = false;
+  } catch (error) {
+    leaderboards = readLeaderboard();
+    leaderboardChanged = false;
+    throw error;
   }
 }
-
-const playersDb = loadPlayersDb();
 
 function normalizePlayerDoc(wallet: string, raw?: Partial<PlayerProgressDoc>): PlayerProgressDoc {
   const base = createDefaultPlayerProgress(wallet);
@@ -248,14 +242,59 @@ function normalizePlayerDoc(wallet: string, raw?: Partial<PlayerProgressDoc>): P
   };
 }
 
-function getOrCreatePlayer(walletAddress: string): PlayerProgressDoc {
-  const id = walletAddress.toLowerCase();
-  if (!playersDb.players[id]) {
-    playersDb.players[id] = createDefaultPlayerProgress(id);
-  } else {
-    playersDb.players[id] = normalizePlayerDoc(id, playersDb.players[id]);
+/** A new player is only written to the database once they have something to save. */
+function getOrCreatePlayer(id: string): PlayerProgressDoc {
+  return normalizePlayerDoc(id.toLowerCase(), readPlayer(id.toLowerCase()));
+}
+
+const isDeviceId = (id: string): boolean => DEVICE_ID_REGEX.test(id);
+
+/** Moves what was earned in this browser into the wallet that just signed, once. */
+function adoptDevice(req: Request, res: Response, player: PlayerProgressDoc): void {
+  const id = idFromCookie(req, DEVICE_COOKIE);
+  const saved = id && isDeviceId(id) ? readPlayer(id) : undefined;
+  if (!id || !saved) return;
+  const device = normalizePlayerDoc(id, saved);
+  for (const game of PROGRESSION_GAME_KEYS) {
+    const from = device.progress[game];
+    const to = player.progress[game];
+    to.highestLevel = Math.max(to.highestLevel, from.highestLevel);
+    for (const [level, rec] of Object.entries(from.levels)) {
+      const had = to.levels[level];
+      to.levels[level] = had
+        ? {
+            stars: Math.max(had.stars, rec.stars),
+            bestScore: Math.max(had.bestScore, rec.bestScore),
+            bestTime: Math.min(had.bestTime, rec.bestTime),
+            completedAt: had.completedAt,
+          }
+        : rec;
+    }
   }
-  return playersDb.players[id];
+  // Both saves started with the same welcome coins
+  player.coins += Math.max(0, device.coins - createDefaultPlayerProgress(id).coins);
+  player.unlockedCharacters = Array.from(new Set([...(player.unlockedCharacters ?? []), ...(device.unlockedCharacters ?? [])]));
+  player.unlockedYetis = Array.from(new Set([...player.unlockedYetis, ...device.unlockedYetis]));
+  player.achievements = Array.from(new Set([...player.achievements, ...device.achievements]));
+  mergeJourney(player, device);
+  awardAchievements(player);
+  transaction(() => {
+    writePlayer(player.walletAddress, player);
+    removePlayer(id);
+  });
+  addCookie(res, `${DEVICE_COOKIE}=; Path=/auth; HttpOnly; SameSite=Strict; Max-Age=0`);
+}
+
+function mergeJourney(player: PlayerProgressDoc, from: Partial<PlayerProgressDoc>): void {
+  const mine = readJourney(player.journey);
+  const theirs = readJourney(from.journey);
+  if (theirs.streak.last > mine.streak.last) mine.streak = theirs.streak;
+  if (theirs.day.date > mine.day.date) mine.day = theirs.day;
+  for (const id of ROSTER_IDS) mine.heroes[id] = Math.max(mine.heroes[id] ?? 0, Math.min(3200, theirs.heroes[id] ?? 0));
+  for (const kind of ['power', 'health', 'income'] as const) mine.gear[kind] = Math.max(mine.gear[kind], theirs.gear[kind]);
+  for (const [key, score] of Object.entries(theirs.best)) mine.best[key] = Math.max(mine.best[key] ?? 0, score);
+  mine.runs = Math.max(mine.runs, theirs.runs);
+  player.journey = mine;
 }
 
 // ============================================================================
@@ -312,7 +351,7 @@ function verifySessionJwt(token: string): string | null {
       exp?: number;
       iss?: string;
     };
-    if (!payload.sub || !SUI_ADDR_REGEX.test(payload.sub)) return null;
+    if (!payload.sub || !(SUI_ADDR_REGEX.test(payload.sub) || isDeviceId(payload.sub))) return null;
     if (payload.iss !== 'yeti-flurry-rush') return null;
     if (!payload.exp || payload.exp <= Math.floor(Date.now() / 1000)) return null;
     return payload.sub.toLowerCase();
@@ -321,18 +360,19 @@ function verifySessionJwt(token: string): string | null {
   }
 }
 
-/** Page scripts cannot read this cookie; it only lets the same browser sign back in. */
-function setSessionCookie(req: Request, res: Response, wallet: string | null): void {
-  const https = req.secure || String(req.headers['x-forwarded-proto'] || '').startsWith('https');
-  res.setHeader(
-    'Set-Cookie',
-    `${SESSION_COOKIE}=${wallet ? signSessionJwt(wallet, COOKIE_TTL_SEC) : ''}; Path=/auth; HttpOnly; SameSite=Strict; Max-Age=${wallet ? COOKIE_TTL_SEC : 0}${https ? '; Secure' : ''}`
-  );
+function addCookie(res: Response, cookie: string): void {
+  res.append('Set-Cookie', cookie);
 }
 
-function walletFromCookie(req: Request): string | null {
-  const pair = (req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(`${SESSION_COOKIE}=`));
-  return pair ? verifySessionJwt(pair.slice(SESSION_COOKIE.length + 1)) : null;
+/** Page scripts cannot read these cookies; they only let the same browser back into its own save. */
+function setSessionCookie(req: Request, res: Response, id: string | null, name = SESSION_COOKIE, ttl = COOKIE_TTL_SEC): void {
+  const https = req.secure || String(req.headers['x-forwarded-proto'] || '').startsWith('https');
+  addCookie(res, `${name}=${id ? signSessionJwt(id, ttl) : ''}; Path=/auth; HttpOnly; SameSite=Strict; Max-Age=${id ? ttl : 0}${https ? '; Secure' : ''}`);
+}
+
+function idFromCookie(req: Request, name = SESSION_COOKIE): string | null {
+  const pair = (req.headers.cookie || '').split(/;\s*/).find((c) => c.startsWith(`${name}=`));
+  return pair ? verifySessionJwt(pair.slice(name.length + 1)) : null;
 }
 
 interface AuthedRequest extends Request {
@@ -509,10 +549,12 @@ function applySingleCompletion(
 
   const newAchievements = awardAchievements(doc);
 
-  if (!options.skipLeaderboard) {
+  // The boards list wallets only
+  if (!options.skipLeaderboard && !isDeviceId(doc.walletAddress)) {
+    leaderboardChanged = true;
     const shortWallet = `${doc.walletAddress.slice(0, 6)}...${doc.walletAddress.slice(-4)}`;
     const safeName = (input.playerName || shortWallet).trim().slice(0, 24) || shortWallet;
-    const existingIdx = playersDb.leaderboards.findIndex(
+    const existingIdx = leaderboards.findIndex(
       (entry) =>
         entry.walletAddress === doc.walletAddress &&
         entry.game === game &&
@@ -533,15 +575,15 @@ function applySingleCompletion(
       dailyDate: level === 'daily' ? today : undefined,
     };
     if (existingIdx >= 0) {
-      if (cleanScore > playersDb.leaderboards[existingIdx].score) {
-        playersDb.leaderboards[existingIdx] = lbEntry;
+      if (cleanScore > leaderboards[existingIdx].score) {
+        leaderboards[existingIdx] = lbEntry;
       }
     } else {
-      playersDb.leaderboards.push(lbEntry);
+      leaderboards.push(lbEntry);
     }
-    playersDb.leaderboards.sort((a, b) => b.score - a.score || a.timeSec - b.timeSec);
-    if (playersDb.leaderboards.length > 500) {
-      playersDb.leaderboards = playersDb.leaderboards.slice(0, 500);
+    leaderboards.sort((a, b) => b.score - a.score || a.timeSec - b.timeSec);
+    if (leaderboards.length > 500) {
+      leaderboards = leaderboards.slice(0, 500);
     }
   }
 
@@ -614,8 +656,8 @@ export function registerProgressionRoutes(app: express.Express): void {
 
     const player = getOrCreatePlayer(addr);
     player.lastLogin = new Date().toISOString();
-    playersDb.players[addr] = player;
-    savePlayersDb(playersDb);
+    savePlayer(player);
+    adoptDevice(req, res, player);
 
     const token = signSessionJwt(addr);
     setSessionCookie(req, res, addr);
@@ -625,14 +667,22 @@ export function registerProgressionRoutes(app: express.Express): void {
   // 2b. POST /auth/session — a returning browser picks up where it signed in, without signing again
   app.post('/auth/session', (req, res) => {
     const wanted = String((req.body as { walletAddress?: string } | undefined)?.walletAddress || '').trim().toLowerCase();
-    const addr = walletFromCookie(req);
-    if (!addr || addr !== wanted) return res.json({ token: null, player: null });
+    const addr = idFromCookie(req);
+    if (!addr || isDeviceId(addr) || addr !== wanted) return res.json({ token: null, player: null });
     const player = getOrCreatePlayer(addr);
     player.lastLogin = new Date().toISOString();
-    playersDb.players[addr] = player;
-    savePlayersDb(playersDb);
+    savePlayer(player);
+    adoptDevice(req, res, player);
     setSessionCookie(req, res, addr);
     return res.json({ token: signSessionJwt(addr), player });
+  });
+
+  // 2c. POST /auth/device — a save for this browser, no wallet or signature needed
+  app.post('/auth/device', (req, res) => {
+    const known = idFromCookie(req, DEVICE_COOKIE);
+    const id = known && isDeviceId(known) ? known : `guest_${crypto.randomBytes(16).toString('hex')}`;
+    setSessionCookie(req, res, id, DEVICE_COOKIE, DEVICE_TTL_SEC);
+    return res.json({ token: signSessionJwt(id), player: getOrCreatePlayer(id) });
   });
 
   app.post('/auth/logout', (req, res) => {
@@ -643,9 +693,7 @@ export function registerProgressionRoutes(app: express.Express): void {
   // 3. GET /progress — load authenticated wallet's player progress doc
   app.get('/progress', requireWalletAuth, (req: AuthedRequest, res) => {
     const addr = req.walletAddress!;
-    const player = getOrCreatePlayer(addr);
-    savePlayersDb(playersDb);
-    return res.json({ player });
+    return res.json({ player: getOrCreatePlayer(addr) });
   });
 
   // 4. POST /progress/level-complete — validate & persist completed level
@@ -701,8 +749,7 @@ export function registerProgressionRoutes(app: express.Express): void {
     }
 
     player.lastLogin = new Date().toISOString();
-    playersDb.players[addr] = player;
-    savePlayersDb(playersDb);
+    savePlayer(player);
 
     return res.json({
       player,
@@ -751,9 +798,19 @@ export function registerProgressionRoutes(app: express.Express): void {
       getTodayUtcDateString()
     );
     next.lastLogin = new Date().toISOString();
-    playersDb.players[addr] = next;
-    savePlayersDb(playersDb);
+    savePlayer(next);
     return res.json({ player: next, report });
+  });
+
+  // 4c. POST /progress/upgrade — spend coins on a permanent upgrade
+  app.post('/progress/upgrade', requireWalletAuth, (req: AuthedRequest, res) => {
+    const addr = req.walletAddress!;
+    const kind = (req.body as { kind?: unknown } | undefined)?.kind;
+    if (kind !== 'power' && kind !== 'health' && kind !== 'income') return res.status(400).json({ error: 'Unknown upgrade.' });
+    const next = buyGear(getOrCreatePlayer(addr), kind satisfies GearKind);
+    if (!next) return res.status(400).json({ error: 'Not enough coins, or already fully upgraded.' });
+    savePlayer(next);
+    return res.json({ player: next });
   });
 
   // 5. POST /progress/sync-guest — merge guest localStorage progress into cloud doc on login
@@ -766,15 +823,18 @@ export function registerProgressionRoutes(app: express.Express): void {
 
     const player = getOrCreatePlayer(addr);
     let mergedCount = 0;
+    const isNew = !readPlayer(addr);
 
     for (const gameKey of PROGRESSION_GAME_KEYS) {
       const guestGp = guest.progress?.[gameKey];
       if (!guestGp?.levels || typeof guestGp.levels !== 'object') continue;
 
-      const orderedIds = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'bonus_1', 'bonus_2', 'bonus_3', 'endless', 'daily'];
-      for (const lid of orderedIds) {
+      for (const lid of LEVEL_IDS) {
         const rec = guestGp.levels[lid];
         if (!rec || typeof rec !== 'object') continue;
+        // Already saved: not a replay, so it earns nothing again
+        const had = player.progress[gameKey].levels[lid];
+        if (had && had.stars >= rec.stars && had.bestScore >= rec.bestScore) continue;
         const safeScore = Math.max(0, Math.round(Number(rec.bestScore) || 0));
         const safeTime = Math.max(1, Number(rec.bestTime) || 1);
         const coinTarget = getLevelConfig(gameKey, lid as LevelId).targetCollectibles;
@@ -796,21 +856,16 @@ export function registerProgressionRoutes(app: express.Express): void {
       }
     }
 
-    // Streaks and mastery built before signing in come along; coins do not
-    const mine = readJourney(player.journey);
-    const theirs = readJourney(guest.journey);
-    if (theirs.streak.last > mine.streak.last) mine.streak = theirs.streak;
-    if (theirs.day.date > mine.day.date) mine.day = theirs.day;
-    for (const id of ROSTER_IDS) mine.heroes[id] = Math.max(mine.heroes[id] ?? 0, Math.min(3200, theirs.heroes[id] ?? 0));
-    player.journey = mine;
+    mergeJourney(player, guest);
+    // A browser's first save keeps the coins it had before saves went online
+    if (isNew && isDeviceId(addr)) player.coins = Math.max(0, Math.min(20_000, Math.floor(Number(guest.coins) || 0)));
 
     if (typeof guest.selectedYeti === 'string' && guest.selectedYeti) {
       player.selectedYeti = guest.selectedYeti.slice(0, 32);
     }
 
     player.lastLogin = new Date().toISOString();
-    playersDb.players[addr] = player;
-    savePlayersDb(playersDb);
+    savePlayer(player);
 
     return res.json({ player, mergedCount });
   });
@@ -833,8 +888,7 @@ export function registerProgressionRoutes(app: express.Express): void {
     }
     player.unlockedCharacters = unlocked;
     player.lastLogin = new Date().toISOString();
-    playersDb.players[addr] = player;
-    savePlayersDb(playersDb);
+    savePlayer(player);
     return res.json({ player });
   });
 
@@ -872,7 +926,7 @@ export function registerProgressionRoutes(app: express.Express): void {
     } else if (method === 'nft_stub') {
       // TODO: Replace with live Sui RPC getOwnedObjects check using cfg.nftRequired
       const lastChar = addr.slice(-1);
-      if (!['0', '8', 'a', 'f'].includes(lastChar)) {
+      if (isDeviceId(addr) || !['0', '8', 'a', 'f'].includes(lastChar)) {
         return res.status(403).json({ error: 'Mock NFT ownership check did not find a matching pass.' });
       }
       unlocked.add(cfg.id);
@@ -884,8 +938,7 @@ export function registerProgressionRoutes(app: express.Express): void {
     player.selectedCharacter = cfg.id;
     player.selectedYeti = cfg.id;
     player.lastLogin = new Date().toISOString();
-    playersDb.players[addr] = player;
-    savePlayersDb(playersDb);
+    savePlayer(player);
     return res.json({ player, unlocked: cfg.id });
   });
 
@@ -911,8 +964,7 @@ export function registerProgressionRoutes(app: express.Express): void {
       updatedAt: new Date().toISOString(),
     };
     player.lastLogin = new Date().toISOString();
-    playersDb.players[addr] = player;
-    savePlayersDb(playersDb);
+    savePlayer(player);
     return res.json({ player });
   });
 
@@ -923,7 +975,7 @@ export function registerProgressionRoutes(app: express.Express): void {
     const levelParam = typeof req.query.level === 'string' ? req.query.level : '';
     const dateParam = typeof req.query.date === 'string' ? req.query.date : getTodayUtcDateString();
 
-    let entries = [...playersDb.leaderboards];
+    let entries = [...leaderboards];
     if (gameParam && (PROGRESSION_GAME_KEYS as string[]).includes(gameParam)) {
       entries = entries.filter((e) => e.game === gameParam);
     }

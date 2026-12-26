@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Coins, Flame, Gift, Swords } from 'lucide-react';
-import { MASTERY_STEPS, masteryProgress } from '../data/journey';
+import { Check, Coins, Flame, Gift, PackageOpen, Swords } from 'lucide-react';
+import { MASTERY_STEPS, PRIZE_RUNS, masteryProgress } from '../data/journey';
 import { getRosterCharacter } from '../data/characterRoster';
 import { toProgressionGameKey } from '../data/levelConfigs';
 import { useJourney } from '../lib/journeyContext';
 import { soundEngine } from '../lib/sound';
 import { HeroPortrait } from './HeroPortrait';
+import { UpgradeShop } from './UpgradeShop';
 
 /** Counts up to a value, so a score lands instead of just appearing. */
 export const CountUp: React.FC<{ value: number; ms?: number }> = ({ value, ms = 900 }) => {
@@ -42,6 +43,39 @@ const GrowBar: React.FC<{ from: number; to: number; className: string }> = ({ fr
   );
 };
 
+/** Fills one step per run and opens on the last; the coins are already the player's. */
+const PrizeChest: React.FC<{ filled: number; reward: number }> = ({ filled, reward }) => {
+  const [open, setOpen] = useState(false);
+  if (reward > 0) {
+    return open ? (
+      <p className="record-pop flex min-h-[52px] items-center justify-center gap-2 rounded-xl bg-amber-300 text-lg font-bold tabular-nums text-slate-950">
+        <PackageOpen className="h-6 w-6" /><span>+<CountUp value={reward} /> coins</span>
+      </p>
+    ) : (
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(true);
+          soundEngine.playChain(8);
+        }}
+        className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-violet-400 text-base font-bold text-slate-950 transition-colors hover:bg-violet-300 cursor-pointer"
+      >
+        <Gift className="h-6 w-6" />Open your chest
+      </button>
+    );
+  }
+  const left = PRIZE_RUNS - filled;
+  return (
+    <div className="flex items-center gap-3">
+      <Gift className="h-6 w-6 shrink-0 text-violet-300" />
+      <div className="flex flex-1 gap-1.5" aria-hidden="true">
+        {Array.from({ length: PRIZE_RUNS }, (_, i) => <span key={i} className={`h-2.5 flex-1 rounded-full ${i < filled ? 'bg-violet-400' : 'bg-slate-800'}`} />)}
+      </div>
+      <span className="text-xs font-bold text-violet-200">{left === 1 ? '1 more run opens it' : `${left} more runs open it`}</span>
+    </div>
+  );
+};
+
 /** How this run compares with the player's best, or with a friend's challenge. */
 export const RecordLine: React.FC = () => {
   const { report, challenge } = useJourney();
@@ -70,11 +104,14 @@ export const RunRewards: React.FC = () => {
   }, [done, levelled]);
   if (!report) return null;
 
-  const { mastery, missions, streak, chest, coins, run } = report;
+  const { mastery, missions, streak, chest, coins, run, loot, prize } = report;
+  const shown = coins - prize.reward;
   const top = mastery.levelAfter >= MASTERY_STEPS.length;
   return (
     <div className="space-y-3 rounded-xl bg-[#061226] p-3 text-left tabular-nums">
-      <div className="flex items-center gap-3">
+      <PrizeChest key={`${run.score}-${prize.filled}`} {...prize} />
+      <UpgradeShop />
+      <div className="flex items-center gap-3 border-t border-slate-700/70 pt-3">
         <span className="block h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-sky-900/60"><HeroPortrait characterId={run.hero} /></span>
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-baseline justify-between gap-2 text-sm font-bold text-white">
@@ -103,17 +140,18 @@ export const RunRewards: React.FC = () => {
         ))}
       </ul>
 
-      {(streak || chest > 0 || coins > 0) && (
+      {(streak || chest > 0 || shown > 0) && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-bold">
           {streak && <span className="inline-flex items-center gap-1 text-orange-300"><Flame className="h-4 w-4 fill-current" />Day {streak.count}, +{streak.reward}</span>}
           {chest > 0 && <span className="inline-flex items-center gap-1 text-violet-200"><Gift className="h-4 w-4" />All missions, +{chest}</span>}
-          {coins > 0 && <span className="ml-auto inline-flex items-center gap-1 text-amber-300"><Coins className="h-4 w-4" />+{coins} bonus coins</span>}
+          {loot > 0 && <span className="text-slate-200">Picked up +{loot}</span>}
+          {shown > 0 && <span className="ml-auto inline-flex items-center gap-1 text-amber-300"><Coins className="h-4 w-4" />+{shown} bonus coins</span>}
         </div>
       )}
 
       {connectWallet && (
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg bg-sky-400/20 py-2 pl-3 pr-2">
-          <p className="min-w-0 flex-1 basis-40 text-sm font-semibold text-sky-50">This is saved only in this browser. Connect a wallet to keep it.</p>
+          <p className="min-w-0 flex-1 basis-40 text-sm font-semibold text-sky-50">Saved for this browser. Connect a wallet to open it anywhere.</p>
           <button type="button" onClick={connectWallet} className="min-h-[44px] rounded-lg bg-sky-400 px-4 text-sm font-bold text-slate-950 transition-colors hover:bg-white cursor-pointer">
             Connect wallet
           </button>

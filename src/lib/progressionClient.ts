@@ -1,5 +1,5 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
-import { applyRunToJourney, type RunReport, type RunStats } from '../data/journey';
+import { applyRunToJourney, buyGear, type GearKind, type RunReport, type RunStats } from '../data/journey';
 import type {
   FrostwellSaveState,
   LevelCompletionMetrics,
@@ -25,6 +25,8 @@ const PENDING_QUEUE_KEY = 'yeti_flurry_pending_saves_v1';
 // Security: the session token stays in memory, never in localStorage. An HttpOnly cookie the page cannot read renews it.
 let inMemorySessionToken: string | null = null;
 let inMemoryWalletAddress: string | null = null;
+/** Goes up with every sign-in or sign-out, so a slow reply cannot undo a newer one. */
+let sessionRun = 0;
 
 export interface PendingLevelSave {
   id: string;
@@ -58,6 +60,7 @@ export function getSessionWallet(): string | null {
 }
 
 export function clearWalletSession(): void {
+  sessionRun += 1;
   inMemorySessionToken = null;
   inMemoryWalletAddress = null;
 }
@@ -68,8 +71,34 @@ export function signOut(): void {
   void fetch('/auth/logout', { method: 'POST' }).catch(() => {});
 }
 
+type DeviceSession = { token: string; player: PlayerProgressDoc } | null;
+let deviceRequest: Promise<DeviceSession> | null = null;
+
+/** One request at a time: two at once on a first visit would open two saves. */
+function requestDeviceSession(): Promise<DeviceSession> {
+  deviceRequest ??= fetch('/auth/device', { method: 'POST' })
+    .then((res) => (res.ok ? (res.json() as Promise<DeviceSession>) : null))
+    .finally(() => { deviceRequest = null; });
+  return deviceRequest;
+}
+
+/** Opens this browser's own online save. No wallet or signature needed; null when the server is out of reach. */
+export async function startDeviceSession(): Promise<PlayerProgressDoc | null> {
+  const run = ++sessionRun;
+  try {
+    const data = await requestDeviceSession();
+    if (!data || run !== sessionRun) return null;
+    inMemorySessionToken = data.token;
+    inMemoryWalletAddress = null;
+    return (await uploadDeviceProgress()).player ?? data.player;
+  } catch {
+    return null;
+  }
+}
+
 /** Signs a returning wallet back in without a new signature. Null when it has to sign. */
 export async function restoreSession(walletAddress: string): Promise<PlayerProgressDoc | null> {
+  const run = ++sessionRun;
   try {
     const res = await fetch('/auth/session', {
       method: 'POST',
@@ -78,7 +107,7 @@ export async function restoreSession(walletAddress: string): Promise<PlayerProgr
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { token: string | null; player: PlayerProgressDoc | null };
-    if (!data.token || !data.player) return null;
+    if (!data.token || !data.player || run !== sessionRun) return null;
     inMemorySessionToken = data.token;
     inMemoryWalletAddress = walletAddress.toLowerCase();
     return (await uploadDeviceProgress()).player ?? data.player;
@@ -95,18 +124,21 @@ async function authedFetch(url: string, body?: unknown): Promise<Response> {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const res = await send();
-  if (res.status !== 401 || !inMemoryWalletAddress) return res;
-  const renewed = await fetch('/auth/session', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ walletAddress: inMemoryWalletAddress }),
-  }).then((r) => (r.ok ? r.json() : null)) as { token: string | null } | null;
-  if (!renewed?.token) return res;
+  if (res.status !== 401) return res;
+  const run = sessionRun;
+  const renewed = inMemoryWalletAddress
+    ? await fetch('/auth/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ walletAddress: inMemoryWalletAddress }),
+    }).then((r) => (r.ok ? r.json() : null)) as { token: string | null } | null
+    : await requestDeviceSession();
+  if (!renewed?.token || run !== sessionRun) return res;
   inMemorySessionToken = renewed.token;
   return send();
 }
 
-/** Moves anything saved on this device into the wallet's save. */
+/** Moves anything kept in this browser while offline into the online save. */
 async function uploadDeviceProgress(): Promise<{ player: PlayerProgressDoc | null; merged: number }> {
   let player: PlayerProgressDoc | null = null;
   let merged = 0;
@@ -309,6 +341,7 @@ export async function authenticateWithSuiWallet(
     throw new Error(verifyData.error || 'Signature verification failed');
   }
 
+  sessionRun += 1;
   inMemorySessionToken = verifyData.token;
   inMemoryWalletAddress = walletAddress.toLowerCase();
 
@@ -409,6 +442,21 @@ export async function submitRun(currentDoc: PlayerProgressDoc, run: RunStats): P
     // Offline: the player still sees the result of this run
   }
   return local;
+}
+
+/** Spends coins on an upgrade. Null when it could not be bought. */
+export async function buyUpgrade(currentDoc: PlayerProgressDoc, kind: GearKind): Promise<PlayerProgressDoc | null> {
+  if (!inMemorySessionToken) {
+    const next = buyGear(currentDoc, kind);
+    if (next) saveGuestProgress(next);
+    return next;
+  }
+  try {
+    const res = await authedFetch('/progress/upgrade', { kind });
+    return res.ok ? ((await res.json()) as { player: PlayerProgressDoc }).player : null;
+  } catch {
+    return null;
+  }
 }
 
 export async function submitLevelComplete(
@@ -568,9 +616,8 @@ export async function saveFrostwellProgress(
       updatedAt: new Date().toISOString(),
     },
   };
-  saveGuestProgress(updated);
-
   if (!inMemorySessionToken) {
+    saveGuestProgress(updated);
     return { player: updated, syncedToCloud: false };
   }
 

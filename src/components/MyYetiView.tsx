@@ -732,7 +732,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} />
               </div>
               <p className="text-xs text-slate-200">
-                Clear levels across all 6 arcade games to earn stars, coins, special badges, and unlock Endless &amp; Bonus stages.
+                Clear levels across all five games to earn stars, coins, special badges, and unlock Endless &amp; Bonus stages.
               </p>
             </div>
 
@@ -744,7 +744,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 className="inline-flex min-h-[42px] items-center gap-2 rounded-lg border border-sky-400/50 bg-sky-500/15 px-4 py-2 text-xs font-bold text-sky-200 hover:bg-sky-500/25 disabled:opacity-60 transition-colors cursor-pointer"
               >
                 <Cloud className="h-4 w-4" />
-                {authBusy ? 'Loading profile...' : 'Sign In Cloud Save'}
+                {authBusy ? 'Loading profile...' : 'Sign to play on any device'}
               </button>
             )}
           </div>

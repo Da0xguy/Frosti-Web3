@@ -1,6 +1,6 @@
 import type { LevelThemeSpec } from '../types';
 import { drawPowerUpIcon } from '../lib/stickmanRenderer';
-import type { RaceFeature } from './raceTracks';
+import { pickLabel, type RaceFeature } from './raceTracks';
 import type { Spot } from './roadView';
 
 type Ctx = CanvasRenderingContext2D;
@@ -91,6 +91,25 @@ export function drawRoadFeature(ctx: Ctx, f: RaceFeature, p: Spot, t: number, th
       const y = 44 - i * 44;
       shape(ctx, [-30, y + 12, 0, y - 16, 30, y + 12, 30, y - 6, 0, y - 34, -30, y - 6], (t * 5 + 3 - i) % 3 < 1 ? '#e0fbff' : '#06b6d4');
     }
+  } else if (f.kind === 'pick') {
+    const good = (f.value ?? 0) > 0;
+    const glow = 0.5 + Math.sin(t * 5) * 0.08;
+    const g = ctx.createLinearGradient(0, -170, 0, 0);
+    g.addColorStop(0, good ? `rgba(56,189,248,${glow + 0.25})` : `rgba(244,63,94,${glow + 0.25})`);
+    g.addColorStop(1, good ? `rgba(14,116,214,${glow - 0.2})` : `rgba(190,18,60,${glow - 0.2})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(-91, -170, 182, 170);
+    ctx.fillStyle = '#e2e8f0';
+    for (const x of [-95, 85]) ctx.fillRect(x, -178, 10, 178);
+    ctx.fillStyle = good ? '#e0f2fe' : '#ffe4e6';
+    ctx.fillRect(-95, -182, 190, 12);
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 12;
+    ctx.strokeStyle = good ? '#0c4a6e' : '#881337';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 82px Oxanium, sans-serif';
+    ctx.strokeText(pickLabel(f), 0, -58);
+    ctx.fillText(pickLabel(f), 0, -58);
   } else if (f.kind === 'gate') {
     for (const [w, c] of [[15, `rgba(232,121,249,${0.35 + Math.sin(t * 7) * 0.15})`], [7, '#e879f9'], [2.5, '#ffffff']] as const) {
       ctx.strokeStyle = c;

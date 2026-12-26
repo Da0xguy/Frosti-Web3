@@ -1,7 +1,7 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowBigUp, Coins, Crosshair, Gauge, Heart, Home, Map as MapIcon, Maximize2, Minimize2, Pause, Play, Rocket, RotateCcw,
+  ArrowBigUp, Camera, Coins, Crosshair, Gauge, Heart, Home, Map as MapIcon, Maximize2, Minimize2, Pause, Play, Rocket, RotateCcw,
   SlidersHorizontal, Sword, Volume2, VolumeX, Wind, Zap,
 } from 'lucide-react';
 import type {
@@ -15,7 +15,7 @@ import {
 } from '../data/levelConfigs';
 import { DriftRace } from '../games/driftRace';
 import { FrostwellQuest } from '../games/frostwellQuest';
-import { VIEW_H, VIEW_W, type HeldInput, type StageButton, type StageEngine, type StageHud } from '../games/engine';
+import { VIEW_H, VIEW_W, type HeldInput, type RaceView, type StageButton, type StageEngine, type StageHud } from '../games/engine';
 import { soundEngine } from '../lib/sound';
 import { ArcadeBriefingOverlay, ArcadeCountdownOverlay, POWERUP_META } from './ArcadeFlowOverlays';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
@@ -25,7 +25,7 @@ import {
   MobileRotateOverlay, MobileTogglesDrawer, requestLandscapeOrientation, useMobileViewportPrefs,
 } from './MobilePlayGate';
 import { RecordWatch } from './RunRewards';
-import { getBestScore, masteryCharge } from '../data/journey';
+import { getBestScore, masteryCharge, readJourney } from '../data/journey';
 import { toRosterCharacterId } from '../data/characterRoster';
 import { useJourney } from '../lib/journeyContext';
 import { TouchControls, type StickDirs, type TouchButton } from './TouchControls';
@@ -52,6 +52,13 @@ interface Arcade2DStageProps {
 type Phase = 'MENU' | 'BRIEFING' | 'COUNTDOWN' | 'PLAYING' | 'PAUSED' | 'WON' | 'LOST';
 
 const clock = (s: number): string => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.floor(Math.max(0, s) % 60)).padStart(2, '0')}`;
+
+const RACE_VIEW_KEY = 'frosti_race_view';
+const RACE_VIEWS: { id: RaceView; label: string }[] = [
+  { id: 'inside', label: 'driver’s seat' },
+  { id: 'sky', label: 'sky' },
+  { id: 'behind', label: 'behind the buggy' },
+];
 
 /** Both games share their action keys with the other three. */
 const KEYS: Record<Arcade2DStageProps['mode'], Record<string, StageButton>> = {
@@ -163,12 +170,27 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     hatId: yeti?.equipped.hat || 'hat_goggles',
     scarfId: yeti?.equipped.scarf || 'scarf_lofi',
     outfitId: yeti?.equipped.outfit || 'outfit_hoodie',
+    gear: readJourney(doc.journey).gear,
     bonusCharge: masteryCharge(doc.journey?.heroes[toRosterCharacterId(selectedCharacterId ?? 'lofi_yeti')] ?? 0),
   }), [customColors, doc.journey, playerName, selectedCharacterId, selectedColorway, yeti]);
+
+  // Racing starts in the driver's seat; the choice is remembered on this device
+  const [view, setView] = useState<RaceView>(() => RACE_VIEWS.find((v) => v.id === localStorage.getItem(RACE_VIEW_KEY))?.id ?? 'inside');
+  const viewRef = useRef(view);
+  const nextView = RACE_VIEWS[(RACE_VIEWS.findIndex((v) => v.id === view) + 1) % RACE_VIEWS.length];
+  const switchView = useCallback(() => {
+    const at = RACE_VIEWS.findIndex((v) => v.id === viewRef.current);
+    const { id } = RACE_VIEWS[(at + 1) % RACE_VIEWS.length];
+    viewRef.current = id;
+    setView(id);
+    localStorage.setItem(RACE_VIEW_KEY, id);
+    engineRef.current?.setView?.(id);
+  }, []);
 
   const prepare = useCallback((lvl: LevelConfig, next: Phase) => {
     engineRef.current?.dispose();
     engineRef.current = mode === 'car_racing' ? new DriftRace(lvl, hero) : new FrostwellQuest(lvl, hero);
+    engineRef.current.setView?.(viewRef.current);
     keys.current.clear();
     fireHeld.current = false;
     setLevel(lvl);
@@ -291,6 +313,10 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
         setPhase((p) => (p === 'PLAYING' ? 'PAUSED' : p === 'PAUSED' ? 'PLAYING' : p));
         return;
       }
+      if (k === 'c' && inGame && mode === 'car_racing') {
+        switchView();
+        return;
+      }
       keys.current.add(k);
       if (phase === 'PLAYING' && map[k]) engineRef.current?.press(map[k]);
     };
@@ -305,7 +331,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [inGame, mode, phase]);
+  }, [inGame, mode, phase, switchView]);
 
   // Game loop
   useEffect(() => {
@@ -465,6 +491,11 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
               </div>
 
               <div className="flex items-center gap-1.5">
+                {mode === 'car_racing' && (
+                  <button type="button" onClick={switchView} className={barButton} aria-label={`Change view to ${nextView.label}`} title={`View: ${nextView.label}`}>
+                    <Camera className="h-4 w-4" />
+                  </button>
+                )}
                 <button type="button" onClick={pause} className={barButton} aria-label={phase === 'PAUSED' ? 'Resume' : 'Pause'}>
                   {phase === 'PAUSED' ? <Play className="h-4 w-4" /> : <Pause className="h-4 w-4" />}
                 </button>

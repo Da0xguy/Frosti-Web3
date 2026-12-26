@@ -36,15 +36,51 @@ export interface RaceSpec {
 }
 
 export interface RaceFeature {
-  kind: 'rock' | 'barrel' | 'log' | 'vent' | 'boost' | 'gate' | 'coin' | 'power';
+  kind: 'rock' | 'barrel' | 'log' | 'vent' | 'boost' | 'gate' | 'coin' | 'power' | 'pick';
   x: number;
   lane: number;
   /** Height above the road. */
   z: number;
   /** Barrels that roll across lanes. */
   roam?: number;
+  /** Number gates: how the coins in hand change. A negative `mul` divides. */
+  op?: 'add' | 'mul';
+  value?: number;
   power?: 'shield' | 'magnet' | 'heal' | 'rage' | 'slow_mo' | 'mega_shot' | 'triple_shot';
 }
+
+/** Most a doubling gate can add, so late laps stay honest. */
+const PICK_CAP = 20;
+
+export function applyPick(coins: number, f: RaceFeature): number {
+  const v = f.value ?? 0;
+  if (f.op === 'mul') return v > 0 ? coins + Math.min(PICK_CAP, coins * (v - 1)) : Math.ceil(coins / -v);
+  return coins + v;
+}
+
+export const pickLabel = (f: RaceFeature): string => {
+  const v = f.value ?? 0;
+  if (f.op === 'mul') return v > 0 ? `×${v}` : `÷${-v}`;
+  return v > 0 ? `+${v}` : `−${-v}`;
+};
+
+type Pick = [NonNullable<RaceFeature['op']>, number];
+/** Easy pairs have one clear answer; later ones depend on what you are holding. */
+const PICKS: [Pick, Pick][] = [
+  [['add', 10], ['add', -10]],
+  [['mul', 2], ['add', -5]],
+  [['add', 8], ['mul', 2]],
+  [['mul', -2], ['add', 5]],
+  [['mul', 3], ['add', 12]],
+  [['add', 6], ['add', 9]],
+  [['add', -6], ['mul', -2]],
+];
+
+const FIRST_PICKS: [Pick, Pick][] = [
+  [['add', 10], ['add', -10]],
+  [['add', 6], ['add', 9]],
+  [['add', 12], ['add', 5]],
+];
 
 export interface RaceZone { kind: 'ice' | 'gap' | 'crack'; x: number; w: number }
 export interface RaceRamp { x: number; w: number; h: number }
@@ -372,6 +408,19 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
     }
   });
 
+  // Two pairs of number gates per lap, on open road before a calm stretch
+  const calmBeats = beats.flatMap((b, i) => (['coins', 'boost', 'gate', 'power'].includes(b) && i > 0 ? [i] : []));
+  const spots = calm ? [] : [...new Set([calmBeats[0], calmBeats[Math.ceil(calmBeats.length / 2)]])].filter((i) => i !== undefined);
+  const luck = rng(9100 + n * 31);
+  spots.forEach((beat, i) => {
+    // Doubling nothing is no choice, so the first pair always adds
+    const pool = i === 0 ? FIRST_PICKS : PICKS.slice(0, 2 + Math.ceil(n / 3));
+    const pair = pool[Math.floor(luck() * pool.length)];
+    const [a, b] = luck() < 0.5 ? pair : [pair[1], pair[0]];
+    const x = START_X + 500 + beat * BEAT + 20 + i;
+    features.push({ kind: 'pick', x, lane: 0.5, z: 0, op: a[0], value: a[1] }, { kind: 'pick', x, lane: 2.5, z: 0, op: b[0], value: b[1] });
+  });
+
   const length = START_X + 500 + beats.length * BEAT;
   const coinCount = features.filter((f) => f.kind === 'coin').length;
   const seconds = (length * layout.laps) / 540;
@@ -380,7 +429,7 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
     level: n,
     timeLimitSec: Math.round(seconds * (1.4 - softLevel(n) * 0.022) * (layout.goal === 'clock' ? (n > 10 ? 0.92 : 0.8) : layout.goal === 'coins' && n <= 10 ? 0.92 : 1)),
     parTimeSec: Math.round(seconds * (n > 10 && layout.goal === 'clock' ? 1 : 1.06)),
-    coinGoal: Math.round(coinCount * (0.62 + softLevel(n) * 0.022)),
+    coinGoal: Math.round(coinCount * (0.62 + softLevel(n) * 0.022)) + spots.length * 4,
   };
   const track: RaceTrack = { spec, length, features, zones, ramps, coinCount };
   cache.set(key, track);

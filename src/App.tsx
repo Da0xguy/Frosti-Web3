@@ -24,19 +24,23 @@ import { WalletPrompt } from './components/WalletPrompt';
 import { useMobileViewportPrefs } from './components/MobilePlayGate';
 import {
   authenticateWithSuiWallet,
+  buyUpgrade,
   clearWalletSession,
   createDefaultPlayerProgress,
   flushPendingLevelSaves,
+  getSessionToken,
   getSessionWallet,
   hasMeaningfulGuestProgress,
   loadGuestProgress,
   restoreSession,
   signOut,
+  startDeviceSession,
   saveSelectedYetiCloud,
   submitLevelComplete,
   submitRun,
   unlockCharacterCloud,
 } from './lib/progressionClient';
+import type { GearKind } from './data/journey';
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from './data/gameCatalog';
 import { getTodayUtcDateString, isLevelUnlocked, migrateGameModeId } from './data/levelConfigs';
 import { currentStreak, readJourney, type RunReport, type RunStats } from './data/journey';
@@ -126,7 +130,7 @@ export default function App() {
   const [progressDoc, setProgressDoc] = useState<PlayerProgressDoc>(
     () => loadGuestProgress() || createDefaultPlayerProgress('guest')
   );
-  const [saveStatus, setSaveStatus] = useState<SaveSyncStatus>('guest');
+  const [saveStatus, setSaveStatus] = useState<SaveSyncStatus>('saving');
   const [walletSignedIn, setWalletSignedIn] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
@@ -153,9 +157,9 @@ export default function App() {
   }, []);
   const connectModalRef = useRef<ComponentRef<typeof ConnectModal>>(null);
   const walletAccount = walletConnection.account?.address;
-  /** Anyone can play. Only a returning wallet has progress to wait for. */
-  const progressReady = walletAccount ? readyWallet === walletAccount : walletConnection.status !== 'reconnecting';
-  const [promptDismissed, setPromptDismissed] = useState<string | null>(null);
+  const reconnecting = walletConnection.status === 'reconnecting' && !walletAccount;
+  /** Progress has been looked up for the wallet, or for this browser when there is none. */
+  const progressReady = !reconnecting && readyWallet === (walletAccount ?? 'device');
   // Guests play as Lofi; the rest of the crew joins with a wallet
   const hasWallet = Boolean(walletAccount) || walletConnection.status === 'reconnecting';
   const activeHero: CharacterId = hasWallet ? yeti?.characterId || selectedCharacterId : 'lofi_yeti';
@@ -189,7 +193,6 @@ export default function App() {
         showToast('Signed in to cloud progression save.');
       }
     } catch (err) {
-      setSaveStatus('guest');
       console.error('Wallet sign-in failed:', err);
       const reason = err instanceof Error && /try again|try signing/i.test(err.message) ? err.message : explainWalletError(err);
       setWalletError(reason);
@@ -200,12 +203,16 @@ export default function App() {
   }, [dAppKit, showToast, walletConnection.account?.address]);
 
   const handleRetrySync = useCallback(async () => {
-    if (!walletSignedIn) {
-      if (walletConnection.account?.address) await handleSignCloudSave();
-      else void connectModalRef.current?.show();
+    setSaveStatus('saving');
+    if (!getSessionToken()) {
+      const address = walletConnection.account?.address;
+      const restored = address ? await restoreSession(address) : null;
+      const player = restored ?? (await startDeviceSession());
+      if (player) setProgressDoc(player);
+      setWalletSignedIn(Boolean(restored));
+      setSaveStatus(player ? 'saved' : 'offline');
       return;
     }
-    setSaveStatus('saving');
     const latest = await flushPendingLevelSaves();
     if (latest) {
       setProgressDoc(latest);
@@ -214,13 +221,13 @@ export default function App() {
     } else {
       setSaveStatus(navigator.onLine ? 'saved' : 'offline');
     }
-  }, [handleSignCloudSave, showToast, walletConnection.account?.address, walletSignedIn]);
+  }, [showToast, walletConnection.account?.address]);
 
   const handleLevelComplete = useCallback(
     async (metrics: LevelCompletionMetrics): Promise<{ coinsEarned: number; unlockedNext: string | null }> => {
       // A friend's challenge can open a level ahead of the player's own progress
       if (!isLevelUnlocked(progressDocRef.current, metrics.game, metrics.level)) return { coinsEarned: 0, unlockedNext: null };
-      setSaveStatus(walletSignedIn ? 'saving' : 'guest');
+      setSaveStatus(getSessionToken() ? 'saving' : 'guest');
       const result = await submitLevelComplete(progressDocRef.current, {
         ...metrics,
         playerName: yeti?.name || 'Lofi Cub',
@@ -229,21 +236,17 @@ export default function App() {
       setProgressDoc(result.player);
       if (result.syncedToCloud) {
         setSaveStatus('saved');
-      } else if (walletSignedIn && !getSessionWallet()) {
-        // The sign-in ran out; the badge offers to sign again
-        setWalletSignedIn(false);
-        setSaveStatus('guest');
-      } else if (result.offlineQueued) {
-        setSaveStatus('offline');
       } else {
-        setSaveStatus(walletSignedIn ? 'idle' : 'guest');
+        // Kept in the browser until the server can take it
+        if (!getSessionWallet()) setWalletSignedIn(false);
+        setSaveStatus(result.offlineQueued ? 'offline' : 'guest');
       }
       if (result.newAchievements.length > 0) {
         showToast(`Achievement unlocked: ${result.newAchievements[0]}!`);
       }
       return { coinsEarned: result.coinsEarned, unlockedNext: result.unlockedNext };
     },
-    [showToast, walletSignedIn, yeti?.name]
+    [showToast, yeti?.name]
   );
 
   const heroRef = useRef(activeHero);
@@ -264,6 +267,16 @@ export default function App() {
     setRunReport(null);
     setResultReminder(false);
   }, []);
+  const upgrade = useCallback(async (kind: GearKind) => {
+    const next = await buyUpgrade(progressDocRef.current, kind);
+    if (!next) {
+      showToast('That upgrade did not go through. Try again.');
+      return false;
+    }
+    progressDocRef.current = next;
+    setProgressDoc(next);
+    return true;
+  }, [showToast]);
   const quickStartHandled = useCallback(() => setQuickStart(null), []);
 
   const startLevel = useCallback((mode: GameModeId, level: LevelId) => {
@@ -366,17 +379,15 @@ export default function App() {
   }, [isMobileDevice, showToast, yeti?.name]);
 
   const journeyApi = useMemo<JourneyApi>(
-    () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, quickStartHandled, shareChallenge, connectWallet: resultReminder && !hasWallet ? openWallets : null }),
-    [challenge, clearReport, finishRun, hasWallet, openWallets, resultReminder, progressDoc, quickStart, quickStartHandled, runReport, shareChallenge]
+    () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, upgrade, quickStartHandled, shareChallenge, connectWallet: resultReminder && !hasWallet ? openWallets : null }),
+    [challenge, clearReport, finishRun, hasWallet, openWallets, resultReminder, progressDoc, quickStart, quickStartHandled, runReport, shareChallenge, upgrade]
   );
   const streak = currentStreak(readJourney(progressDoc.journey), getTodayUtcDateString());
   const upNext = { mode: selectedGameMode, level: nextLevelFor(progressDoc, selectedGameMode) };
 
   useEffect(() => {
     const onOnline = () => {
-      if (getSessionWallet()) {
-        void handleRetrySync();
-      }
+      void handleRetrySync();
     };
     window.addEventListener('online', onOnline);
     return () => window.removeEventListener('online', onOnline);
@@ -398,6 +409,14 @@ export default function App() {
   // Connecting a wallet loads its on-chain profile, hero and saved progress
   useEffect(() => {
     const walletAddress = walletConnection.account?.address;
+    if (reconnecting) return;
+    let cancelled = false;
+    const openDeviceSave = async () => {
+      const player = await startDeviceSession();
+      if (cancelled) return;
+      if (player) setProgressDoc(player);
+      setSaveStatus(player ? 'saved' : 'offline');
+    };
     if (!walletAddress) {
       const previous = bootstrappedWalletRef.current;
       bootstrappedWalletRef.current = null;
@@ -405,7 +424,7 @@ export default function App() {
       setReadyWallet(null);
       clearWalletSession();
       setWalletSignedIn(false);
-      setSaveStatus('guest');
+      setSaveStatus('saving');
       setProgressDoc(loadGuestProgress() || createDefaultPlayerProgress('guest'));
       if (previous) {
         signOut();
@@ -413,23 +432,29 @@ export default function App() {
         localStorage.removeItem(STORAGE_ADDR_KEY);
         setYeti(null);
       }
-      return;
+      void openDeviceSave().then(() => {
+        if (!cancelled) setReadyWallet('device');
+      });
+      return () => { cancelled = true; };
     }
     if (getSessionWallet() !== walletAddress.toLowerCase()) {
       clearWalletSession();
       setWalletSignedIn(false);
-      setSaveStatus('guest');
-      setProgressDoc(loadGuestProgress() || createDefaultPlayerProgress('guest'));
+      setSaveStatus('saving');
     }
-    let cancelled = false;
     setProfileLoading(true);
-    const restoring = restoreSession(walletAddress).then((player) => {
+    const restoring = restoreSession(walletAddress).then(async (player) => {
       if (cancelled) return;
+      if (player) {
+        setProgressDoc(player);
+        setWalletSignedIn(true);
+        setSaveStatus('saved');
+      } else {
+        // Not signed yet: keep saving to this browser's online save
+        await openDeviceSave();
+        if (cancelled) return;
+      }
       setReadyWallet(walletAddress);
-      if (!player) return;
-      setProgressDoc(player);
-      setWalletSignedIn(true);
-      setSaveStatus('saved');
     });
     loadWalletProfile(walletAddress)
       .then(({ info, yeti: hero, source }) => {
@@ -456,7 +481,7 @@ export default function App() {
       cancelled = true;
       setProfileLoading(false);
     };
-  }, [applyHero, showToast, walletConnection.account?.address]);
+  }, [applyHero, reconnecting, showToast, walletConnection.account?.address]);
 
   const loadGlobalState = useCallback(async () => {
     try {
@@ -880,19 +905,8 @@ export default function App() {
         </header>
       )}
 
-      {walletAccount && progressReady && !walletSignedIn && promptDismissed !== walletAccount && !isGamePlaying && (
-        <WalletPrompt
-          step="sign"
-          busy={authBusy}
-          error={walletError}
-          onAccept={() => void handleSignCloudSave()}
-          onDismiss={() => setPromptDismissed(walletAccount)}
-        />
-      )}
       {reminderOpen && (
         <WalletPrompt
-          step="connect"
-          busy={false}
           error={walletError}
           onAccept={() => {
             writeReminder({ at: Date.now() });

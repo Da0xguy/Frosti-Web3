@@ -1,4 +1,5 @@
-import { DATA_DIR } from './server/env';
+import './server/env';
+import { readOldFile, readState, writeState } from './server/db';
 import express from 'express';
 import http from 'http';
 import fs from 'fs';
@@ -46,7 +47,6 @@ import { registerProgressionRoutes } from './server/progressionStore';
 import { configured as contractConfigured, heroFromChain, readOnChainProfile, readWallet, toWalletAddress } from './server/chainProfile';
 
 const PORT = Number(process.env.PORT) || 3000;
-const STATE_FILE = path.join(DATA_DIR, 'game-state.json');
 
 interface PersistedState {
   yetis: Record<string, YetiObject>;
@@ -180,32 +180,21 @@ function normalizeYeti(y: YetiObject): YetiObject {
 }
 
 function loadState(): PersistedState {
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    if (fs.existsSync(STATE_FILE)) {
-      const raw = fs.readFileSync(STATE_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as PersistedState;
-      for (const k of Object.keys(parsed.yetis || {})) {
-        parsed.yetis[k] = normalizeYeti(parsed.yetis[k]);
-      }
-      return parsed;
-    }
-  } catch (err) {
-    console.error('Failed to load game state, using defaults:', err);
+  // The JSON file from older versions is copied in once
+  const saved = readState<PersistedState>('game') ?? readOldFile<PersistedState>('game-state.json');
+  if (!saved) {
+    const initial = defaultState();
+    saveState(initial);
+    return initial;
   }
-  const initial = defaultState();
-  saveState(initial);
-  return initial;
+  for (const k of Object.keys(saved.yetis || {})) saved.yetis[k] = normalizeYeti(saved.yetis[k]);
+  saveState(saved);
+  return saved;
 }
 
 function saveState(state: PersistedState): void {
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), 'utf-8');
+    writeState('game', state);
   } catch (err) {
     console.error('Failed to save game state:', err);
   }

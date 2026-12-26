@@ -1,7 +1,7 @@
 import type { LevelThemeSpec } from '../types';
 import { blend, css, drawScenery, hash, rgb, worldSet, type SceneryKind } from '../lib/sceneryKit';
 import { drawStageBackdrop } from '../lib/stageBackdrops';
-import { VIEW_H, VIEW_W, clamp } from './engine';
+import { VIEW_H, VIEW_W, clamp, type RaceView } from './engine';
 import { LANES, bendAt, hillAt, roadAt, type RaceTrack } from './raceTracks';
 
 type Ctx = CanvasRenderingContext2D;
@@ -11,21 +11,22 @@ export const LANE_W = 96;
 const ROAD = (LANES * LANE_W) / 2;
 const SEG = 40;
 const FAR = 3400;
-const HORIZON = 228;
-const EYE = 189;
 const SCENERY_STEP = 130;
 
 export interface Spot { x: number; y: number; /** Pixels per unit. */ k: number }
 /** Something standing on the course, drawn in order of distance. */
 export interface RoadItem { s: number; lane: number; up: number; draw: (ctx: Ctx, at: Spot) => void }
-export interface RoadSubject { s: number; lane: number; y: number; steer: number; boost: boolean; speed: number }
+export interface RoadSubject { s: number; lane: number; y: number; steer: number; boost: boolean; speed: number; /** 0..1 through a flip. */ flip?: number }
 
 type Tone = [number, number, number];
 
 /** Chase camera: draws a circuit from behind the player with bends, hills and scenery. */
 export class RoadView {
+  cam: RaceView = 'behind';
   private back = 240;
   private zoom = 520;
+  private horizon = 228;
+  private eye = 189;
   private roll = 0;
   private camX = 0;
   private camH = 0;
@@ -51,6 +52,13 @@ export class RoadView {
     this.accent = rgb(theme.accentHex);
   }
 
+  /** Moves the camera at once, without a swoop through the driver. */
+  use(cam: RaceView): void {
+    if (this.cam === cam) return;
+    this.cam = cam;
+    this.ready = false;
+  }
+
   private lapX(s: number): number {
     const l = this.track.length;
     return ((s % l) + l) % l;
@@ -63,12 +71,22 @@ export class RoadView {
     const hill = hillAt(this.track, x);
     this.s = p.s;
     this.bend = bendAt(this.track, x);
-    this.camX += ((p.lane - (LANES - 1) / 2) * LANE_W * 0.74 - this.camX) * ease(7);
-    this.camH += (hill.h + (p.y - hill.h) * 0.5 - this.camH) * ease(9);
+    const boost = p.boost ? 1 : 0;
+    // Each camera: eye height, horizon, distance back, zoom, how closely it tracks, and its lean
+    const rig = this.cam === 'inside'
+      // A flip throws the horizon down and back up
+      ? { eye: 92, horizon: 262 + Math.sin((p.flip ?? 0) * Math.PI * 2) * 150, back: 96, zoom: 530 - boost * 75, side: 1, lift: 1, rate: 16, roll: 0.045 }
+      : this.cam === 'sky'
+        ? { eye: 760, horizon: -250, back: 620 + boost * 70, zoom: 620, side: 0.55, lift: 0.1, rate: 6, roll: 0.012 }
+        : { eye: 189, horizon: 228, back: 240 + boost * 46, zoom: 520 - boost * 50, side: 0.74, lift: 0.5, rate: 7, roll: 0.026 };
+    this.eye = rig.eye;
+    this.horizon = rig.horizon;
+    this.camX += ((p.lane - (LANES - 1) / 2) * LANE_W * rig.side - this.camX) * ease(rig.rate);
+    this.camH += (hill.h + (p.y - hill.h) * rig.lift - this.camH) * ease(rig.rate + 3);
     this.pitch += (hill.m * 0.72 - this.pitch) * ease(5);
-    this.back += ((p.boost ? 286 : 240) - this.back) * ease(4);
-    this.zoom += ((p.boost ? 470 : 520) - this.zoom) * ease(4);
-    this.roll += (p.steer * 0.026 - this.roll) * ease(6);
+    this.back += (rig.back - this.back) * ease(4);
+    this.zoom += (rig.zoom - this.zoom) * ease(4);
+    this.roll += (p.steer * rig.roll - this.roll) * ease(6);
     this.ready = true;
   }
 
@@ -79,7 +97,7 @@ export class RoadView {
     const { c } = bendAt(this.track, this.lapX(s));
     const side = c - this.bend.c - this.bend.m * (s - this.s) + x - this.camX;
     const k = this.zoom / d;
-    return { x: VIEW_W / 2 + side * k, y: HORIZON + (EYE + this.camH + this.pitch * (s - this.s) - h) * k, k };
+    return { x: VIEW_W / 2 + side * k, y: this.horizon + (this.eye + this.camH + this.pitch * (s - this.s) - h) * k, k };
   }
 
   onLane(s: number, lane: number, up: number): Spot | null {
@@ -95,7 +113,7 @@ export class RoadView {
     ctx.translate(-VIEW_W / 2, -420);
 
     // Far scenery turns with the road
-    const level = HORIZON + this.pitch * this.zoom;
+    const level = this.horizon + this.pitch * this.zoom;
     const z = 0.6;
     ctx.save();
     ctx.translate(-40, 0);
@@ -219,13 +237,14 @@ export class RoadView {
           if (x1 < x0 || Math.floor(this.lapX(s0) / SEG) === 10) this.drawGrid(ctx, a, b);
         }
       }
-      if (this.cave) this.drawRoof(ctx, i, s0, s1, fog);
+      // From above, the roof is cut away
+      if (this.cave && this.cam !== 'sky') this.drawRoof(ctx, i, s0, s1, fog);
       this.drawRoadside(ctx, set, i, s0, near, Boolean(hole), t);
       while (q < queue.length && queue[q].s >= s0) {
         const it = queue[q++];
         const p = this.onLane(it.s, it.lane, it.up);
         if (!p || p.x < -400 || p.x > VIEW_W + 400) continue;
-        ctx.globalAlpha = clamp((FAR - (it.s - this.s)) / 500, 0, 1) * clamp((it.s - this.s + this.back - 90) / 70, 0, 1);
+        ctx.globalAlpha = clamp((FAR - (it.s - this.s)) / 500, 0, 1) * clamp((it.s - this.s + this.back - (this.cam === 'inside' ? 62 : 90)) / (this.cam === 'inside' ? 16 : 70), 0, 1);
         it.draw(ctx, p);
         ctx.globalAlpha = 1;
       }
@@ -345,6 +364,7 @@ export class RoadView {
     const { theme } = this;
     const w = ROAD + 60;
     ctx.save();
+    if (this.cam === 'sky') ctx.globalAlpha *= 0.55;
     ctx.translate(p.x, p.y);
     ctx.scale(p.k, p.k);
     ctx.lineJoin = 'round';
@@ -454,12 +474,12 @@ export class RoadView {
       const k = this.zoom / d;
       const k2 = this.zoom / (d + 26);
       const px = VIEW_W / 2 + x * k;
-      const py = HORIZON + (EYE - y) * k;
+      const py = this.horizon + (this.eye - y) * k;
       if (px < -20 || px > VIEW_W + 20 || py < -20 || py > VIEW_H + 20) continue;
       ctx.lineWidth = Math.min(4.5, (rain ? 1.1 : 2.4) * k);
       ctx.beginPath();
       ctx.moveTo(px, py);
-      ctx.lineTo(VIEW_W / 2 + x * k2, HORIZON + (EYE - y - (rain ? 34 : 0)) * k2);
+      ctx.lineTo(VIEW_W / 2 + x * k2, this.horizon + (this.eye - y - (rain ? 34 : 0)) * k2);
       ctx.stroke();
     }
   }

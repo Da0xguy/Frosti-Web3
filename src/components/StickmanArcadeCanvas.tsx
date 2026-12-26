@@ -52,7 +52,7 @@ import {
 import { soundEngine } from '../lib/sound';
 import { StrikeFx } from '../lib/strikeFx';
 import { RecordWatch } from './RunRewards';
-import { getBestScore, masteryCharge } from '../data/journey';
+import { gearBoost, getBestScore, masteryCharge } from '../data/journey';
 import { nextLevelFor, useJourney } from '../lib/journeyContext';
 import { TouchControls, type TouchButton } from './TouchControls';
 import {
@@ -1125,7 +1125,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
 
       const heroMults = getCharacterStatMultipliers(activeCharacterIdRef.current);
-      const scaledMaxHp = Math.round(100 * heroMults.maxHpMult);
+      const scaledMaxHp = Math.round(100 * heroMults.maxHpMult * gearBoost(journeyDocRef.current.journey?.gear?.health));
       player.maxHp = scaledMaxHp;
       player.hp = scaledMaxHp;
       player.finisher += masteryCharge(journeyDocRef.current.journey?.heroes[toRosterCharacterId(activeCharacterIdRef.current)] ?? 0);
@@ -1527,7 +1527,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           st.slowMoUntil = now + duration * 1000;
           showBanner(`SLOW-MO ACTIVE · ${duration}s`, undefined, '#22d3ee', 1000);
         } else {
-          const heroPower = getCharacterStatMultipliers(activeCharacterIdRef.current).powerMult;
+          const heroPower = getCharacterStatMultipliers(activeCharacterIdRef.current).powerMult * gearBoost(journeyDocRef.current.journey?.gear?.power);
           st.projectiles.push({
             x: p.x + p.facing * 28,
             y: p.y - 48,
@@ -1556,7 +1556,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
         const roster = getRosterCharacter(toRosterCharacterId(activeCharacterIdRef.current));
         const special = roster.abilities.special;
-        const power = getCharacterStatMultipliers(roster.id).powerMult;
+        const power = getCharacterStatMultipliers(roster.id).powerMult * gearBoost(journeyDocRef.current.journey?.gear?.power);
         p.finisher = 0;
         p.pose = 'finisher';
         p.actionTimer = 0.36;
@@ -2060,7 +2060,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (!st) return;
       const now = performance.now();
       st.hitStopUntil = Math.max(st.hitStopUntil, now + getTwoDConfig(st.mode).presentation.hitStopMs);
-      const heroPower = getCharacterStatMultipliers(activeCharacterIdRef.current).powerMult;
+      const heroPower = getCharacterStatMultipliers(activeCharacterIdRef.current).powerMult * gearBoost(journeyDocRef.current.journey?.gear?.power);
       const mult = (now < st.player.rageUntil ? 1.6 : 1) * heroPower;
       const dealt = Math.round(dmg * mult);
       e.hp = Math.max(0, e.hp - dealt);
