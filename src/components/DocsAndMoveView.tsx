@@ -34,7 +34,7 @@ export const DocsAndMoveView: React.FC<{ characterId: CharacterId }> = ({ charac
       <header>
         <h2 className="font-display text-3xl text-white sm:text-4xl">How to play</h2>
         <p className="mt-3 max-w-2xl text-base text-slate-300">
-          Every game has {REGULAR_LEVELS} levels with a boss every fifth one. Finish a level to open the next, and earn up to three stars on each. On a phone, the same moves are buttons on the screen. Every run also writes a song, which you can play, keep and share when it ends.
+          Open Games to see all six and pick one. Every game has {REGULAR_LEVELS} levels with a boss every fifth one. Finish a level to open the next, and earn up to three stars on each. On a phone, the same moves are buttons on the screen. Every run also writes a song, which you can play, keep and share when it ends.
         </p>
         <dl className="mt-6 divide-y divide-slate-700/70 border-y border-slate-700/70">
           {PLAYABLE_GAME_MODES.map((g) => (

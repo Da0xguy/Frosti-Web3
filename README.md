@@ -2,9 +2,9 @@
 
 **Six fast arcade games in your browser, starring Lofi the Yeti and crew. Every run you play writes its own lofi song, and your heroes can live on Sui.**
 
-![The Frosti landing page with the full crew in the snow](docs/images/home.jpg)
+![The Frosti landing page with Lofi and the crew on floating ice](docs/images/home.jpg)
 
-Press play and you are in a game within seconds: no install, no account, no wallet. Progress saves online by itself. Players who want more can connect a Sui wallet to use their save on any device, bring in new heroes and store their hero on-chain.
+Press play, pick a game and you're in within seconds: no install, no account, no wallet. Progress saves online by itself. Players who want more can connect a Sui wallet to use their save on any device, bring in new heroes and store their hero on-chain.
 
 - **Play online:** <https://web3-frosti.vercel.app>
 - **Network:** Sui Devnet
@@ -24,7 +24,9 @@ The website runs on Vercel, the backend on Render, and saves are kept in MongoDB
 | **Frosti Strike** | Raid guarded compounds with slow-motion dives |
 | **Frosti Station** | Find the clues and reach the airlock before the imposters reach you |
 
-Each game has 30 levels with a boss every fifth level: 180 levels and 36 boss fights in all.
+Each game has 30 levels with a boss every fifth level: 180 levels and 36 boss fights in all. **Play now** and **Launch game** both open one page with all six, and **Continue** takes returning players back to their level.
+
+![The games page with all six games](docs/images/games.jpg)
 
 | | |
 | --- | --- |
@@ -49,9 +51,10 @@ Every run in every game becomes a **Frost Tape**: a lofi track made from what ha
 - **Reasons to return:** daily missions, a seven-day streak, hero mastery, upgrades and a prize chest every third run.
 - **Mystic yetis:** every power-up is a yeti with its own look and gift, from shields to slow motion.
 - **Phone and computer:** on-screen joystick or arrows on a phone, keyboard on a computer.
+- **Older devices:** built to open on phones and browsers from about 2020 on, even when private windows block storage.
 - **Wallet optional:** all six games are free to play without one.
 - **Challenge links:** send a friend your score and dare them to beat it.
-- **Player card:** pick a name, picture, colour and favourite game, and earn titles by playing.
+- **Player card:** pick a name, picture, colour and favourite game on the Heroes page, and earn titles by playing.
 - **One save on every device:** sign once with the same wallet on a phone and a computer, and both share the same progress.
 
 ## How it uses Sui
@@ -139,6 +142,7 @@ server/                       Database, sign-in, progress and Sui reading
 src/games/                    Frosti Drift, Orbit, Dash and Quest engines
 src/components/               Screens, and the three stickman games
 src/data/                     Levels, heroes, weapons and rewards
+legacyCss.ts                  Makes the styling for older browsers
 src/lib/                      Drawing, sound, physics, saving, Sui and Walrus
 docs/                         Documentation and screenshots
 ```

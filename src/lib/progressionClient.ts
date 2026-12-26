@@ -170,6 +170,8 @@ export function loadGuestProgress(): PlayerProgressDoc | null {
 
 export function hasMeaningfulGuestProgress(doc: PlayerProgressDoc | null): boolean {
   if (!doc?.progress) return false;
+  // A player card or a kept song counts before the first finished level
+  if (doc.journey?.profile || doc.journey?.tapes.length || doc.journey?.runs) return true;
   return Object.values(doc.progress).some((gp) => Object.keys(gp?.levels || {}).length > 0);
 }
 

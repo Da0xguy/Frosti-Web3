@@ -74,7 +74,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td>Games</td><td>Six, with 30 levels and 6 bosses each: 180 levels and 36 boss fights</td></tr>
     <tr><td>Heroes</td><td>Eight, each with their own weapon and special move</td></tr>
     <tr><td>Songs</td><td>One from every run, on any of eight instruments</td></tr>
-    <tr><td>Plays on</td><td>Computers and phones, in the browser</td></tr>
+    <tr><td>Plays on</td><td>Computers and phones, in browsers from about 2020 on</td></tr>
     <tr><td>Uses from Sui</td><td>Move contract, owned objects, wallet sign-in, Walrus storage</td></tr>
     <tr><td>Contract</td><td>Published on Sui Devnet (<a href="#contract">section 7</a>)</td></tr>
     <tr><td>Play online</td><td><a href="https://web3-frosti.vercel.app">web3-frosti.vercel.app</a></td></tr>
@@ -86,6 +86,12 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
 <section id="games">
   <h2>2. The games</h2>
   <p>All six games share the same heroes, coins and upgrades. Finishing a level opens the next one, and each level gives up to three stars. Levels get harder from 1 to 30, and every fifth level is a boss.</p>
+  <h3>Finding a game</h3>
+  <p><b>Play now</b> and <b>Launch game</b> open one page with all six games. Picking one shows its levels, the goal and a single <b>Play</b> button. Returning players also get a <b>Continue</b> button for the level they are up to. The browser's Back button moves between pages.</p>
+  <div class="pair" style="grid-template-columns:3.1fr 1fr">
+    <figure><img src="images/games.jpg" alt="The games page with all six games on a computer"><figcaption>All six games on one page</figcaption></figure>
+    <figure><img src="images/games-phone.jpg" alt="The same page at phone size"><figcaption>The same page at phone size</figcaption></figure>
+  </div>
   <h3>Frosti Drift</h3>
   <p>Race snow buggies over ramps and crevasses. Players switch between the driver's seat, a view from the sky and a view from behind. Number gates on the road add, remove or double the coins being carried.</p>
   <div class="pair">
@@ -149,7 +155,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td><b>Blub</b></td><td>Speedster</td><td>Bubble Popper</td><td>Bubble Barrage: a ten-bubble fan</td><td>Frosti Dash level 5, or 300 coins</td></tr>
     <tr><td><b>NODE-X</b></td><td>Striker</td><td>Rail Rifle</td><td>Consensus Overload: chain lightning</td><td>Level 10 in any game, or 900 coins</td></tr>
   </table>
-  <figure style="width:80%"><img src="images/heroes.jpg" alt="The heroes page"><figcaption>The heroes page</figcaption></figure>
+  <figure style="width:80%"><img src="images/heroes.jpg" alt="The Heroes page with the player card above the heroes"><figcaption>The Heroes page, with the player card at the top</figcaption></figure>
   <h3>Mystic yetis</h3>
   <p>Every power-up is a small mystic yeti. Each has its own face and gift, and most levels have one or two.</p>
   <table>
@@ -175,7 +181,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td>Prize chest</td><td>Opens every third run with 40 to 300 coins.</td></tr>
     <tr><td>Hero mastery</td><td>Ten levels per hero. Higher levels start each run with more special-move charge.</td></tr>
     <tr><td>Challenge links</td><td>A link that carries a score and opens the same level for a friend.</td></tr>
-    <tr><td>Player card</td><td>A name, picture, colour, favourite game and short bio, plus seven titles, six of them earned by playing. Friends see the name on shared songs and challenges.</td></tr>
+    <tr><td>Player card</td><td>A name, picture, colour, favourite game and short bio, plus seven titles, six of them earned by playing. It sits at the top of the Heroes page, and friends see the name on shared songs and challenges.</td></tr>
     <tr><td>Frost Tapes</td><td>A song from every run, won or lost. Players can keep 12.</td></tr>
   </table>
   <figure style="width:80%"><img src="images/levels.jpg" alt="The level screen with levels, stars and bosses"><figcaption>The level screen</figcaption></figure>
@@ -222,6 +228,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
   <table class="keys">
     <thead><tr><th>Part</th><th>Technology</th></tr></thead>
     <tr><td>Website</td><td>React 19, TypeScript, Vite 8, Tailwind CSS 4</td></tr>
+    <tr><td>Older browsers</td><td>Code built for browsers from about 2020, small stand-ins for missing features, and a second stylesheet that only older browsers load</td></tr>
     <tr><td>Games</td><td>HTML canvas with engines and characters drawn in code; Web Audio for sound</td></tr>
     <tr><td>Wallet and chain</td><td>Mysten dApp Kit and Sui TypeScript SDK over gRPC</td></tr>
     <tr><td>Contract</td><td>Move, 2024 edition</td></tr>
@@ -242,6 +249,9 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td><code>src/data/</code></td><td>Levels, heroes, weapons and rewards</td></tr>
     <tr><td><code>src/data/tapes.ts</code></td><td>Turns a run into a song and a song into a short code</td></tr>
     <tr><td><code>src/lib/tapePlayer.ts</code></td><td>Listens to runs, plays songs and makes the sound files</td></tr>
+    <tr><td><code>src/data/profile.ts</code></td><td>Player cards and the titles players can earn</td></tr>
+    <tr><td><code>src/components/GamesHub.tsx</code></td><td>The page with all six games</td></tr>
+    <tr><td><code>src/lib/polyfills.ts</code>, <code>legacyCss.ts</code></td><td>Support for older browsers</td></tr>
     <tr><td><code>src/lib/blockchain.ts</code></td><td>Builds the Sui transactions</td></tr>
     <tr><td><code>src/lib/walrus.ts</code></td><td>Uploads hero backups</td></tr>
   </table>
@@ -311,7 +321,7 @@ if (high_score > profile.high_score) {
   <h3>Database tables</h3>
   <table class="keys">
     <thead><tr><th>Table</th><th>What it holds</th></tr></thead>
-    <tr><td><code>players</code></td><td>One row per player: levels, stars, coins, missions, streak, mastery, upgrades and kept songs</td></tr>
+    <tr><td><code>players</code></td><td>One row per player: levels, stars, coins, missions, streak, mastery, upgrades, kept songs and the player card</td></tr>
     <tr><td><code>leaderboard</code></td><td>Best scores of signed-in wallets. Recorded, but not shown in the game at the moment</td></tr>
     <tr><td><code>game_state</code></td><td>Heroes held by the server and shared game state</td></tr>
   </table>
@@ -369,6 +379,8 @@ if (high_score > profile.high_score) {
     <tr><td>Profile values are self-reported</td><td>The contract proves who wrote a profile, not that its level or score was earned.</td></tr>
     <tr><td>Collection passes are placeholders</td><td>The code has a stand-in for unlocking heroes with NFTs. It doesn't check real collections.</td></tr>
     <tr><td>The free backend sleeps</td><td>After a quiet spell, the first online save can take up to a minute while the server wakes.</td></tr>
+    <tr><td>Wallets need a newer browser</td><td>The games are built for browsers from about 2020 on, but connecting a wallet may need a more recent one.</td></tr>
+    <tr><td>Player names are not unique</td><td>Two players can choose the same name, and names aren't checked for bad language.</td></tr>
     <tr><td>Test networks are temporary</td><td>Devnet is wiped from time to time, and Walrus testnet copies expire. If Walrus is unavailable, the Sui profile is saved without a working backup link.</td></tr>
   </table>
 </section>
@@ -424,6 +436,8 @@ sui client publish contracts/yeti_flurry_rush</pre>
     <tr><td>Frost Tapes</td><td>Notes recorded from real play in all six games, songs made for all eight heroes, and one kept, shared and opened from its link</td></tr>
     <tr><td>Racing on older phones</td><td>11 levels in all three views, including a browser without a drawing feature that older phones lack</td></tr>
     <tr><td>Sign-in</td><td>Real signatures accepted, forged social logins refused, and sessions kept through a server restart</td></tr>
+    <tr><td>Finding games</td><td>From the home page to all six games, into two of them and back with the browser's Back button, at computer and phone sizes</td></tr>
+    <tr><td>Player card</td><td>Made, saved and still there after a refresh, including one made while the backend could not be reached</td></tr>
     <tr><td>Screens</td><td>Computer and simulated phone sizes in a real browser</td></tr>
     <tr><td>Contract</td><td>Built and published on Devnet</td></tr>
   </table>
