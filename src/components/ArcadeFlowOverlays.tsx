@@ -3,24 +3,18 @@ import React from 'react';
 import {
   ArrowLeft,
   SlidersHorizontal,
-  Clock,
   Coins,
   Compass,
-  Crosshair,
-  Flame,
-  Heart,
-  Magnet,
   Play,
-  Shield,
   Sparkles,
   Star,
-  Sword,
-  Target,
   Timer,
   X,
 } from 'lucide-react';
 import type { CharacterId, GameModeId, LevelConfig, PowerUp2DKind } from '../types';
+import { MysticYetiIcon } from './MysticYetiIcon';
 import { getControls, getHeroWeapon } from '../data/weapons';
+import { getGameModeSpec } from '../data/gameCatalog';
 
 const TUTORIAL_STORAGE_KEY = 'lofi_2d_tutorials_seen_v1';
 
@@ -57,25 +51,17 @@ export interface TutorialPromptItem {
 
 export const POWERUP_META: Record<
   PowerUp2DKind,
-  { label: string; colorClass: string; Icon: React.ComponentType<{ className?: string }> }
+  { label: string; gives: string; colorClass: string }
 > = {
-  shield: { label: 'Frost Shield', colorClass: 'text-sky-300 border-sky-400/40 bg-sky-500/10', Icon: Shield },
-  rage: { label: 'Rage Boost', colorClass: 'text-orange-300 border-orange-400/40 bg-orange-500/10', Icon: Flame },
-  magnet: { label: 'Loot Magnet', colorClass: 'text-fuchsia-300 border-fuchsia-400/40 bg-fuchsia-500/10', Icon: Magnet },
-  heal: { label: 'Medkit', colorClass: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/10', Icon: Heart },
-  slow_mo: { label: 'Slow-Mo', colorClass: 'text-cyan-200 border-cyan-300/55 bg-cyan-500/15', Icon: Clock },
-  mega_shot: { label: 'Mega Blast', colorClass: 'text-amber-200 border-rose-400/55 bg-rose-500/15', Icon: Crosshair },
-  frost_blade: { label: 'Weapon Boost', colorClass: 'text-sky-200 border-sky-300/50 bg-sky-500/15', Icon: Sword },
-  triple_shot: { label: 'Weapon Boost', colorClass: 'text-rose-200 border-rose-400/50 bg-rose-500/15', Icon: Target },
+  shield: { label: 'Glacier Yeti', gives: 'Frost shield', colorClass: 'text-sky-200 border-sky-400/40 bg-sky-500/10' },
+  rage: { label: 'Ember Yeti', gives: 'Hits harder', colorClass: 'text-orange-200 border-orange-400/40 bg-orange-500/10' },
+  magnet: { label: 'Midas Yeti', gives: 'Pulls in coins', colorClass: 'text-amber-200 border-amber-400/40 bg-amber-500/10' },
+  heal: { label: 'Blossom Yeti', gives: 'Restores health', colorClass: 'text-emerald-200 border-emerald-400/40 bg-emerald-500/10' },
+  slow_mo: { label: 'Dream Yeti', gives: 'Slows time', colorClass: 'text-violet-200 border-violet-300/50 bg-violet-500/15' },
+  mega_shot: { label: 'Storm Yeti', gives: 'Mega blast', colorClass: 'text-yellow-200 border-yellow-400/50 bg-yellow-500/15' },
+  frost_blade: { label: 'Ronin Yeti', gives: 'Weapon boost', colorClass: 'text-lime-200 border-lime-300/50 bg-lime-500/15' },
+  triple_shot: { label: 'Tide Yeti', gives: 'Weapon boost', colorClass: 'text-sky-200 border-sky-300/50 bg-sky-500/15' },
 };
-
-function getModeLabel(mode: GameModeId): string {
-  if (mode === 'car_racing') return 'Snow Drifter';
-  if (mode === 'frostwell_quest') return 'Frostwell Quest';
-  if (mode === 'stickman_wrestling') return 'Bean Raid 2D';
-  if (mode === 'stickman_brawl') return 'Room Escape 2D';
-  return 'Glacier Run 2D';
-}
 
 interface ArcadeBriefingOverlayProps {
   mode: GameModeId;
@@ -131,7 +117,7 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
               <span style={{ color: level.themeTintHex }}>{kindLabel}</span>
               <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>{getModeLabel(mode)}</span>
+              <span>{getGameModeSpec(mode).name}</span>
               <span aria-hidden="true" className="text-slate-600">·</span>
               <span className="truncate">{stageName}</span>
             </div>
@@ -195,21 +181,20 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
         {uniquePowerUps.length > 0 && (
           <div className="space-y-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Power-ups on Stage
+              Mystic yetis on this level
             </span>
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
               {uniquePowerUps.map((pu) => {
                 const meta = POWERUP_META[pu.kind];
-                const Icon = meta.Icon;
                 return (
                   <div
                     key={pu.kind}
                     className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${meta.colorClass}`}
                   >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="whitespace-nowrap">
+                    <MysticYetiIcon kind={pu.kind} className="-my-1 h-9 w-9 shrink-0" />
+                    <span className="leading-tight">
                       {meta.label}
-                      {pu.riskySidePath ? ' · Side Path' : ''}
+                      <span className="block text-[11px] font-medium opacity-80">{meta.gives}</span>
                     </span>
                   </div>
                 );
@@ -226,7 +211,9 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
               : mode === 'frostwell_quest'
               ? `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. ${weapon.kind === 'blade' ? `Tap ${weapon.short} three times for a combo` : `Hold ${weapon.short} to keep firing`}, and use ${weapon.moveShort} when it glows.`
               : mode === 'stickman_run'
-              ? 'Tap Jump to clear gaps, hold Slide to duck, and use your weapon on crates.'
+              ? `Swipe left or right to change lane, up to jump and down to slide. The ${moveControl === 'arrows' ? 'arrows' : 'stick'} and buttons work too.`
+              : mode === 'shooting'
+              ? `Fly with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. Your ship fires by itself. Tap Roll to pass through fire.`
               : mode === 'stickman_brawl'
               ? `Use the ${moveControl === 'arrows' ? 'arrows' : 'stick'} to move and climb ladders. Tap Scan near clues and Radar to locate the next objective.`
               : `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'} and tap Jump. Use ${weapon.short}, Dive and ${weapon.moveShort} to clear the stage.`

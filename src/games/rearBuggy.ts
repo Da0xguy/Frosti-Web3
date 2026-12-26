@@ -46,23 +46,20 @@ function shape(ctx: Ctx, pts: number[], fill: string, line = true): void {
 }
 
 /** Back of the hero's head, centred on (0, 0). */
-function drawHead(ctx: Ctx, id: string, fur: string, second: string, accent: string, t: number, sway: number): void {
+export function drawHeadBack(ctx: Ctx, id: string, fur: string, second: string, accent: string, t: number, sway: number): void {
   const dark = shade(fur, '#0b2340', 0.28);
   if (id === 'walrus') {
     blob(ctx, 0, 0, 27, 25, fur);
     blob(ctx, 0, 9, 21, 13, dark, false);
-    ctx.beginPath();
-    ctx.ellipse(0, -5, 28, 25, 0, Math.PI, 0);
-    ctx.closePath();
+    // Goggle strap and three tufts
     ctx.fillStyle = '#334155';
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = second;
     ctx.beginPath();
-    ctx.roundRect(-30, -10, 60, 11, 5);
+    ctx.roundRect(-28, -12, 56, 11, 4);
     ctx.fill();
     ctx.stroke();
-    blob(ctx, sway * 4, -32, 8, 8, '#e2e8f0');
+    ctx.fillStyle = '#f1f5f9';
+    ctx.fillRect(-7, -12, 14, 11);
+    for (const [x, h] of [[-8, 13], [0, 18], [8, 12]] as const) shape(ctx, [x - 4, -22, x + sway * 5, -22 - h, x + 4, -22], fur);
   } else if (id === 'ika') {
     for (let i = -2; i <= 2; i++) {
       ctx.beginPath();
@@ -103,6 +100,8 @@ function drawHead(ctx: Ctx, id: string, fur: string, second: string, accent: str
     ctx.stroke();
     blob(ctx, -13, -8, 4, 10, 'rgba(255,255,255,0.75)', false);
   } else if (id === 'scallop') {
+    shape(ctx, [-26, -26, -24, -52, -8, -38], '#eef1f7');
+    shape(ctx, [26, -26, 24, -52, 8, -38], '#eef1f7');
     ctx.beginPath();
     ctx.moveTo(-14, 18);
     for (let i = 0; i <= 6; i++) {
@@ -114,7 +113,7 @@ function drawHead(ctx: Ctx, id: string, fur: string, second: string, accent: str
     ctx.fillStyle = fur;
     ctx.fill();
     ctx.stroke();
-    ctx.strokeStyle = accent;
+    ctx.strokeStyle = second;
     ctx.lineWidth = 3;
     ctx.beginPath();
     for (let i = 0; i <= 5; i++) {
@@ -132,12 +131,10 @@ function drawHead(ctx: Ctx, id: string, fur: string, second: string, accent: str
       blob(ctx, -12 + Math.sin(i * 4) * 8 * u, -26 - u * 30, 3.4 * (1 - u) + 1, 4 * (1 - u) + 1, `rgba(186,230,253,${1 - u})`, false);
     }
   } else if (id === 'blub') {
-    shape(ctx, [-24, -2, -46, -16 + Math.sin(t * 8) * 4, -42, 12, -24, 8], accent);
-    shape(ctx, [24, -2, 46, -16 + Math.sin(t * 8) * 4, 42, 12, 24, 8], accent);
+    shape(ctx, [-24, -2, -46, -16 + Math.sin(t * 8) * 4, -42, 12, -24, 8], second);
+    shape(ctx, [24, -2, 46, -16 + Math.sin(t * 8) * 4, 42, 12, 24, 8], second);
     blob(ctx, 0, 0, 27, 28, fur);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-25, -7, 50, 9);
-    shape(ctx, [-4, -22, -9 + sway * 8, -50, 8 + sway * 8, -42, 6, -22], accent);
+    shape(ctx, [-4, -22, -9 + sway * 8, -50, 8 + sway * 8, -42, 6, -22], second);
   } else if (id === 'node_x') {
     ctx.fillStyle = second;
     ctx.beginPath();
@@ -160,15 +157,21 @@ function drawHead(ctx: Ctx, id: string, fur: string, second: string, accent: str
     ctx.stroke();
     blob(ctx, 20 + sway * 5, -48, 5, 5, accent, false);
   } else {
-    // Yeti: shaggy fur, round ears and a goggle strap
+    // Yeti: stubby horns, big round ears and a shaggy ruff
     ctx.strokeStyle = INK;
-    blob(ctx, -23, -20, 9, 10, fur);
-    blob(ctx, 23, -20, 9, 10, fur);
+    shape(ctx, [-17, -24, -17, -44, -7, -28], second);
+    shape(ctx, [17, -24, 17, -44, 7, -28], second);
+    blob(ctx, -30, -6, 8, 11, second);
+    blob(ctx, 30, -6, 8, 11, second);
     ctx.beginPath();
-    for (let i = 0; i < 30; i++) {
-      const a = (i / 30) * Math.PI * 2;
-      const r = i % 2 ? 26 : 33 + Math.sin(t * 7 + i) * 1.2;
-      ctx.lineTo(Math.cos(a) * r - sway * 2, Math.sin(a) * r * 0.95);
+    for (let i = 0; i <= 32; i++) {
+      const a = (i / 32) * Math.PI * 2;
+      const low = Math.max(0, Math.sin(a));
+      const r = i % 2 ? 26 + low * 2 : 33 + low * 8 + Math.sin(t * 7 + i) * 1.2;
+      const x = Math.cos(a) * r - sway * (2 + low * 3);
+      const y = Math.sin(a) * r * 0.98;
+      if (i) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
     }
     ctx.closePath();
     ctx.fillStyle = fur;
@@ -177,15 +180,11 @@ function drawHead(ctx: Ctx, id: string, fur: string, second: string, accent: str
     ctx.strokeStyle = dark;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    for (const [x, y] of [[-13, -14], [0, -19], [12, -12], [-9, 10], [8, 12], [18, 5]] as const) {
+    for (const [x, y] of [[-13, -14], [0, -19], [12, -12], [-9, 6], [8, 8], [18, 1], [-1, 18], [-17, 14], [14, 19]] as const) {
       ctx.moveTo(x, y);
       ctx.quadraticCurveTo(x + 2, y + 5, x - 1, y + 9);
     }
     ctx.stroke();
-    ctx.fillStyle = accent;
-    ctx.fillRect(-29, -7, 58, 8);
-    ctx.fillStyle = INK;
-    ctx.fillRect(-6, -9, 12, 12);
   }
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2.6;
@@ -295,7 +294,7 @@ export function drawRearBuggy(ctx: Ctx, look: RearLook): void {
   ctx.save();
   ctx.translate(lean * 0.35, -98 + (look.pose === 'hurt' ? Math.sin(t * 40) * 3 : 0));
   ctx.rotate(steer * 0.1);
-  drawHead(ctx, id, fur, colors.secondaryHex, accent, t, -steer);
+  drawHeadBack(ctx, id, fur, colors.secondaryHex, accent, t, -steer);
   ctx.restore();
   ctx.restore();
 

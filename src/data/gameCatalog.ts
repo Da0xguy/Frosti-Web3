@@ -28,63 +28,63 @@ export const RACE_BOUNDS = {
 
 export const GAME_MODES: GameModeSpec[] = [
   {
-    id: 'frostwell_quest',
-    dimension: '2D',
-    name: 'Frostwell Quest',
-    shortLabel: 'Frostwell',
-    subtitle: 'Side-scrolling adventure · 30 quests · 6 bosses',
-    description:
-      'Help the villagers of Frostwell across thirty side-scrolling quests. Light hearths, mend the bridge, bring Pip home and climb the watchtower, with your hero’s own weapon and move.',
-    supportsTunnel: false,
-  },
-  {
     id: 'car_racing',
     dimension: '2D',
-    name: 'Snow Drifter Racing',
-    shortLabel: 'Snow Drifter',
-    subtitle: '30 circuits · Ramps, flips and crevasses · 6 boss rivals',
+    name: 'Frosti Drift',
+    shortLabel: 'Drift',
+    subtitle: 'Snow buggy racing · 30 circuits · 6 boss rivals',
     description:
       'Race the crew in snow buggies over thirty circuits, from the driver’s seat, behind the buggy or the sky. Launch off ramps, flip for boost, and knock rivals aside with your hero’s weapon.',
     supportsTunnel: false,
   },
   {
     id: 'shooting',
-    dimension: '3D',
-    name: 'Frost Fire',
-    shortLabel: 'Shooter 3D',
-    subtitle: 'Wave Combat · Cryo Drones · Tri-Blaster & Frost Nova',
-    description:
-      'Aim your 3D Frost Blaster across the vast open arena to shatter Cryo Drones, spinning Ice Bullseyes, and rival Yeti sharpshooters while grabbing combat power-ups.',
-    supportsTunnel: false,
-  },
-  {
-    id: 'stickman_wrestling',
     dimension: '2D',
-    name: 'Shadow Bean: Level Raid',
-    shortLabel: 'Bean Raid',
-    subtitle: 'Killer Bean Action · Hero Weapons · Slow-Mo Dive · Exit Gate',
+    name: 'Frosti Orbit',
+    shortLabel: 'Orbit',
+    subtitle: 'Spaceship battles · 30 flights · 6 boss ships',
     description:
-      'Blast and gun-fu your way across thirty fortified compounds with your hero’s own weapon! Dive in slow-motion over enemy tracers, shatter explosive barrels, and reach the Extraction Gate.',
-    supportsTunnel: false,
-  },
-  {
-    id: 'stickman_brawl',
-    dimension: '2D',
-    name: 'Frost Station Escape',
-    shortLabel: 'Room Escape',
-    subtitle: 'Side-View Mystery · Search Rooms · Find Clues · Unlock Doors',
-    description:
-      'Explore interconnected station rooms in a side-view 2D cutaway! Search Cafeteria, Medbay, Lab, Reactor & Electrical for hidden Clues to unlock sealed doors, dodge vent Imposters, and escape through the Airlock.',
+      'Fly your hero’s own ship through thirty flights. Pick the gate that grows your crew, roll through enemy fire and bring down the boss ships.',
     supportsTunnel: false,
   },
   {
     id: 'stickman_run',
     dimension: '2D',
-    name: 'Stickman Glacier Run',
-    shortLabel: 'Glacier Run',
-    subtitle: 'Fast 2D Platform Runner · Slide · Double Jump · Blasts',
+    name: 'Frosti Dash',
+    shortLabel: 'Dash',
+    subtitle: 'Three-lane avalanche chase · 30 runs · 6 boss chases',
     description:
-      'Sprint as 2D Stickman Lofi across crumbling frozen cliffs, slide under icicle volleys, shatter ice crates with snowballs, and rack up Glacial Drops & Combo multipliers.',
+      'Outrun the avalanche on three lanes. Swipe to change lane, jump holes, slide under gates and run along sled roofs for the best coins.',
+    supportsTunnel: false,
+  },
+  {
+    id: 'frostwell_quest',
+    dimension: '2D',
+    name: 'Frosti Quest',
+    shortLabel: 'Quest',
+    subtitle: 'Side-scrolling adventure · 30 quests · 6 bosses',
+    description:
+      'Help the villagers of Frostwell across thirty side-scrolling quests. Light hearths, mend the bridge, bring Pip home and climb the watchtower, with your hero’s own weapon and move.',
+    supportsTunnel: false,
+  },
+  {
+    id: 'stickman_wrestling',
+    dimension: '2D',
+    name: 'Frosti Strike',
+    shortLabel: 'Strike',
+    subtitle: 'Slow-motion base raids · 30 compounds · 6 bosses',
+    description:
+      'Fight through thirty guarded compounds with your hero’s own weapon. Dive in slow motion past enemy fire, set off fuel barrels and reach the exit gate.',
+    supportsTunnel: false,
+  },
+  {
+    id: 'stickman_brawl',
+    dimension: '2D',
+    name: 'Frosti Station',
+    shortLabel: 'Station',
+    subtitle: 'Search and escape · 30 stations · 6 bosses',
+    description:
+      'Search the decks of a frozen space station for clues, dodge the imposters in the vents and escape through the airlock.',
     supportsTunnel: false,
   },
 ];
@@ -453,7 +453,7 @@ export function getMapModeDetails(mapId: MapId, gameMode: GameModeId): {
     }
     return {
       tag: 'Frozen Warehouse Raid',
-      summary: 'Classic Killer-Bean style depot shootout with dual frost pistols, crate cover, and extraction gates.',
+      summary: 'A frozen depot full of guards, crate cover and one exit gate.',
     };
   }
   if (gameMode === 'stickman_brawl') {
@@ -1405,7 +1405,7 @@ export const CAREER_QUESTS: CareerQuest[] = [
   {
     id: 'quest_well_guardian',
     title: 'Glacial Drop Collector',
-    description: 'Gather 25 Glacial Drops across any Lofi Arcade runs.',
+    description: 'Gather 25 Glacial Drops across any Frosti runs.',
     metric: 'wellDrops',
     target: 25,
     rewardGems: 25,
@@ -1414,7 +1414,7 @@ export const CAREER_QUESTS: CareerQuest[] = [
   {
     id: 'quest_snowball_ace',
     title: 'Frost Marksman',
-    description: 'Land 12 hits across Frostwell Quest or Frost Fire runs.',
+    description: 'Land 12 hits in Frosti Quest or Frosti Orbit.',
     metric: 'hitsLanded',
     target: 12,
     rewardGems: 20,

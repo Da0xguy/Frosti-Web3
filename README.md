@@ -1,6 +1,6 @@
 # Frosti
 
-**Five fast 2D arcade games in your browser, starring Lofi the Yeti and crew, with heroes you can own on Sui.**
+**Six fast arcade games in your browser, starring Lofi the Yeti and crew, with heroes you can own on Sui.**
 
 ![The Frosti landing page with the full crew in the snow](docs/images/home.jpg)
 
@@ -11,31 +11,34 @@ Press play and you are in a game within seconds: no install, no account, no wall
 - **Contract:** [`0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486`](https://suiscan.xyz/devnet/object/0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486)
 - **Full documentation:** [docs/Frosti-Documentation.pdf](docs/Frosti-Documentation.pdf)
 
-> The online version runs the games without the backend for now, so progress there stays in your browser. For online saves, wallet sign-in and heroes on Sui, [run the full version](#run-it-on-your-computer).
+The website runs on Vercel, and the backend and database on Render.
 
 ## The games
 
 | Game | What you do |
 | --- | --- |
-| **Frostwell Quest** | Fight wolves, help villagers and light the beacon in a side-scrolling adventure |
-| **Snow Drifter Racing** | Race snow buggies from the driver's seat, behind the buggy or the sky |
-| **Shadow Bean: Level Raid** | Raid guarded compounds with slow-motion dives |
-| **Frost Station Escape** | Find the clues and reach the airlock before the imposters reach you |
-| **Stickman Glacier Run** | Sprint, double-jump and slide across breaking ice |
+| **Frosti Drift** | Race snow buggies from the driver's seat, behind the buggy or the sky |
+| **Frosti Orbit** | Fly your hero's own spaceship, grow your crew at the gates and take down boss ships |
+| **Frosti Dash** | Outrun an avalanche on three lanes: jump, slide and run along sled roofs |
+| **Frosti Quest** | Fight wolves, help villagers and light the beacon in a side-scrolling adventure |
+| **Frosti Strike** | Raid guarded compounds with slow-motion dives |
+| **Frosti Station** | Find the clues and reach the airlock before the imposters reach you |
 
-Each game has 30 levels with a boss every fifth level: 150 levels and 30 boss fights in all.
+Each game has 30 levels with a boss every fifth level: 180 levels and 36 boss fights in all.
 
 | | |
 | --- | --- |
-| ![Racing from the driver's seat](docs/images/racing-driver.jpg) | ![Frostwell Quest](docs/images/frostwell.jpg) |
-| ![Shadow Bean](docs/images/shadow-bean.jpg) | ![Frost Station Escape](docs/images/frost-station.jpg) |
+| ![Frosti Drift from the driver's seat](docs/images/racing-driver.jpg) | ![Frosti Orbit](docs/images/orbit.jpg) |
+| ![Frosti Dash](docs/images/dash.jpg) | ![Frosti Quest](docs/images/frostwell.jpg) |
+| ![Frosti Strike](docs/images/shadow-bean.jpg) | ![Frosti Station](docs/images/frost-station.jpg) |
 
 ## What makes it work
 
 - **Eight heroes**, each with one weapon and one special move of their own.
 - **Reasons to return:** daily missions, a seven-day streak, hero mastery, upgrades and a prize chest every third run.
+- **Mystic yetis:** every power-up is a yeti with its own look and gift, from shields to slow motion.
 - **Phone and computer:** on-screen joystick or arrows on a phone, keyboard on a computer.
-- **Wallet optional:** all five games are free to play without one.
+- **Wallet optional:** all six games are free to play without one.
 - **Challenge links:** send a friend your score and dare them to beat it.
 
 ## How it uses Sui
@@ -118,7 +121,7 @@ It uses a paid plan because the database needs a disk that survives restarts.
 contracts/yeti_flurry_rush/   Move contract and its published address
 server.ts                     Web server and hero API
 server/                       Database, sign-in, progress and Sui reading
-src/games/                    Racing and Frostwell Quest engines
+src/games/                    Frosti Drift, Orbit, Dash and Quest engines
 src/components/               Screens, and the three stickman games
 src/data/                     Levels, heroes, weapons and rewards
 src/lib/                      Drawing, sound, physics, saving, Sui and Walrus

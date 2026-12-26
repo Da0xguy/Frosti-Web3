@@ -1442,14 +1442,14 @@ export class FrostwellQuest implements StageEngine {
   private applyPower(found: QuestPower): void {
     const kind = this.boost(found);
     const tell: Record<QuestPower, [string, string, string]> = {
-      shield: ['Frost shield', 'Soaks up blows', '#38bdf8'],
-      rage: ['Yeti rage', 'Faster, and your weapon hits 50% harder', '#fb923c'],
-      magnet: ['Coin magnet', '', '#c084fc'],
-      heal: ['Patched up', '+40 health', '#4ade80'],
-      frost_blade: ['Weapon boost', 'Longer reach, and every cut throws ice', '#7dd3fc'],
-      triple_shot: ['Weapon boost', 'Two extra shots each time', '#fb7185'],
-      slow_mo: ['Slow-mo stored', '', '#22d3ee'],
-      mega_shot: ['Mega blast stored', '', '#facc15'],
+      shield: ['Glacier Yeti', 'Frost shield soaks up blows', '#38bdf8'],
+      rage: ['Ember Yeti', 'Faster, and your weapon hits 50% harder', '#fb923c'],
+      magnet: ['Midas Yeti', 'Pulls in coins', '#fbbf24'],
+      heal: ['Blossom Yeti', '+40 health', '#4ade80'],
+      frost_blade: ['Ronin Yeti', 'Longer reach, and every cut throws ice', '#7dd3fc'],
+      triple_shot: ['Tide Yeti', 'Two extra shots each time', '#fb7185'],
+      slow_mo: ['Dream Yeti', 'Slow-mo stored', '#22d3ee'],
+      mega_shot: ['Storm Yeti', 'Mega blast stored', '#facc15'],
     };
     const [title, sub, color] = tell[kind];
     if (kind === 'heal') this.hp = Math.min(this.maxHp, this.hp + 40);

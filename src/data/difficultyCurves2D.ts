@@ -158,11 +158,11 @@ const BEAN_RAID_TITLES = [
 const BEAN_RAID_OVERRIDES: Partial<Record<number, Partial<BeanRaidLevelSpec>>> = {
   1: { enemyCount: 3, enemyHp: 57, fireRateSec: 1.68, hazardCount: 2, newMechanic: 'Core Gun-Fu', practiceNote: 'Start lane is safe—practice moving, jumping, and your weapon against lone guards.' },
   2: { enemyCount: 4, enemyHp: 71, fireRateSec: 1.55, hazardCount: 3 },
-  3: { enemyCount: 5, enemyHp: 87, fireRateSec: 1.43, hazardCount: 4, newMechanic: 'Shield Bean', practiceNote: 'First Shield Bean patrols alone ahead—jump over or use your weapon or hero move to break its front guard.' },
+  3: { enemyCount: 5, enemyHp: 87, fireRateSec: 1.43, hazardCount: 4, newMechanic: 'Shield Guard', practiceNote: 'First Shield Guard patrols alone ahead—jump over or use your weapon or hero move to break its front guard.' },
   4: { enemyCount: 6, enemyHp: 101, fireRateSec: 1.32, hazardCount: 5 },
   5: { enemyCount: 6, enemyHp: 116, fireRateSec: 1.22, hazardCount: 6, bossType: 'mini', newMechanic: 'Heavy Gunner & Mini-Boss', practiceNote: 'A single Heavy Gunner spawns before the plaza so you can learn its double-shot rhythm before Iron Enforcer.' },
   6: { enemyCount: 8, enemyHp: 135, fireRateSec: 1.14, hazardCount: 7 },
-  7: { enemyCount: 9, enemyHp: 151, fireRateSec: 1.05, hazardCount: 8, newMechanic: 'Grenadier Bean', practiceNote: 'Watch the first Grenadier lobbing a slow cryo arc in the opening lane—dash or jump underneath it.' },
+  7: { enemyCount: 9, enemyHp: 151, fireRateSec: 1.05, hazardCount: 8, newMechanic: 'Grenadier', practiceNote: 'Watch the first Grenadier lobbing a slow cryo arc in the opening lane—dash or jump underneath it.' },
   8: { enemyCount: 10, enemyHp: 170, fireRateSec: 0.96, hazardCount: 9 },
   9: { enemyCount: 11, enemyHp: 189, fireRateSec: 0.88, hazardCount: 10, newMechanic: 'Shadow Assassin', practiceNote: 'First Shadow Assassin telegraphs its dash in an open hallway—counter with Slow-Mo Dive.' },
   10: { enemyCount: 12, enemyHp: 208, fireRateSec: 0.81, hazardCount: 11, bossType: 'full' },
@@ -279,14 +279,14 @@ const GLACIER_RUN_TITLES = [
 ];
 
 const GLACIER_RUN_OVERRIDES: Partial<Record<number, Partial<GlacierRunLevelSpec>>> = {
-  1: { stageDistanceM: 640, baseSpeed: 352, maxSpeed: 431, gapMin: 80, gapMax: 115, safeZoneWidth: 560, hazardChance: 0.49, hazardSpeedMult: 0.85, movingPlatforms: 0, crumblingPlatforms: 0, newMechanic: 'Double Jump & Slide', practiceNote: 'The opening deck is wide and safe. Warm up your jumps before the first gap.' },
-  2: { stageDistanceM: 780, baseSpeed: 370, maxSpeed: 457, gapMin: 88, gapMax: 130, safeZoneWidth: 530, hazardChance: 0.57, hazardSpeedMult: 0.93, movingPlatforms: 0, crumblingPlatforms: 0, newMechanic: 'Hanging Icicles', practiceNote: 'Bridges carry low icicles. Hold S to slide under them.' },
-  3: { stageDistanceM: 920, baseSpeed: 391, maxSpeed: 483, gapMin: 95, gapMax: 142, safeZoneWidth: 500, hazardChance: 0.62, hazardSpeedMult: 1.02, movingPlatforms: 0, crumblingPlatforms: 2, newMechanic: 'Crumbling Ice', practiceNote: 'Cracked ledges drop just after you land. Keep moving.' },
-  4: { stageDistanceM: 1060, baseSpeed: 412, maxSpeed: 509, gapMin: 102, gapMax: 156, safeZoneWidth: 475, hazardChance: 0.67, hazardSpeedMult: 1.10, movingPlatforms: 3, crumblingPlatforms: 2, newMechanic: 'Moving Platforms', practiceNote: 'Lifts bob up and down. Jump as they rise.' },
-  5: { stageDistanceM: 1200, baseSpeed: 433, maxSpeed: 536, gapMin: 112, gapMax: 172, safeZoneWidth: 455, hazardChance: 0.73, hazardSpeedMult: 1.19, movingPlatforms: 2, crumblingPlatforms: 3, bossType: 'mini' },
-  6: { stageDistanceM: 1400, baseSpeed: 456, maxSpeed: 562, gapMin: 120, gapMax: 188, safeZoneWidth: 435, hazardChance: 0.79, hazardSpeedMult: 1.27, movingPlatforms: 4, crumblingPlatforms: 3 },
-  7: { stageDistanceM: 1600, baseSpeed: 479, maxSpeed: 588, gapMin: 128, gapMax: 202, safeZoneWidth: 418, hazardChance: 0.85, hazardSpeedMult: 1.36, movingPlatforms: 3, crumblingPlatforms: 4 },
-  8: { stageDistanceM: 1820, baseSpeed: 502, maxSpeed: 614, gapMin: 136, gapMax: 216, safeZoneWidth: 400, hazardChance: 0.89, hazardSpeedMult: 1.45, movingPlatforms: 5, crumblingPlatforms: 4 },
+  1: { stageDistanceM: 640, baseSpeed: 352, maxSpeed: 431, gapMin: 80, gapMax: 115, safeZoneWidth: 560, hazardChance: 0.49, hazardSpeedMult: 0.85, movingPlatforms: 0, crumblingPlatforms: 0, newMechanic: 'Three lanes' },
+  2: { stageDistanceM: 780, baseSpeed: 370, maxSpeed: 457, gapMin: 88, gapMax: 130, safeZoneWidth: 530, hazardChance: 0.57, hazardSpeedMult: 0.93, movingPlatforms: 0, crumblingPlatforms: 0, newMechanic: 'Slide gates' },
+  3: { stageDistanceM: 920, baseSpeed: 391, maxSpeed: 483, gapMin: 95, gapMax: 142, safeZoneWidth: 500, hazardChance: 0.62, hazardSpeedMult: 1.02, movingPlatforms: 0, crumblingPlatforms: 2, newMechanic: 'Holes in the ice' },
+  4: { stageDistanceM: 1060, baseSpeed: 412, maxSpeed: 509, gapMin: 102, gapMax: 156, safeZoneWidth: 475, hazardChance: 0.67, hazardSpeedMult: 1.10, movingPlatforms: 3, crumblingPlatforms: 2, newMechanic: 'Sled roofs' },
+  5: { stageDistanceM: 1200, baseSpeed: 433, maxSpeed: 536, gapMin: 112, gapMax: 172, safeZoneWidth: 455, hazardChance: 0.73, hazardSpeedMult: 1.19, movingPlatforms: 2, crumblingPlatforms: 3, bossType: 'mini', newMechanic: 'Wolves on the road' },
+  6: { stageDistanceM: 1400, baseSpeed: 456, maxSpeed: 562, gapMin: 120, gapMax: 188, safeZoneWidth: 435, hazardChance: 0.79, hazardSpeedMult: 1.27, movingPlatforms: 4, crumblingPlatforms: 3, newMechanic: 'Ice walls' },
+  7: { stageDistanceM: 1600, baseSpeed: 479, maxSpeed: 588, gapMin: 128, gapMax: 202, safeZoneWidth: 418, hazardChance: 0.85, hazardSpeedMult: 1.36, movingPlatforms: 3, crumblingPlatforms: 4, newMechanic: 'Rolling boulders' },
+  8: { stageDistanceM: 1820, baseSpeed: 502, maxSpeed: 614, gapMin: 136, gapMax: 216, safeZoneWidth: 400, hazardChance: 0.89, hazardSpeedMult: 1.45, movingPlatforms: 5, crumblingPlatforms: 4, newMechanic: 'Express sleds' },
   9: { stageDistanceM: 2080, baseSpeed: 527, maxSpeed: 643, gapMin: 146, gapMax: 232, safeZoneWidth: 385, hazardChance: 0.94, hazardSpeedMult: 1.53, movingPlatforms: 5, crumblingPlatforms: 5 },
   10: { stageDistanceM: 2300, baseSpeed: 552, maxSpeed: 672, gapMin: 154, gapMax: 246, safeZoneWidth: 370, hazardChance: 0.96, hazardSpeedMult: 1.61, movingPlatforms: 5, crumblingPlatforms: 5, bossType: 'full' },
 };

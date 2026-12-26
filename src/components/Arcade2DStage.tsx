@@ -1,7 +1,7 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowBigUp, Camera, Coins, Crosshair, Gauge, Heart, Home, Map as MapIcon, Maximize2, Minimize2, Pause, Play, Rocket, RotateCcw,
+  ArrowBigDown, ArrowBigUp, Camera, Coins, Crosshair, Gauge, Heart, Home, Map as MapIcon, Maximize2, Minimize2, Pause, Play, Rocket, RotateCcw, RotateCw,
   SlidersHorizontal, Sword, Volume2, VolumeX, Wind, Zap,
 } from 'lucide-react';
 import type {
@@ -14,11 +14,14 @@ import {
   computeLevelStars, getLevelConfig, getNextRegularLevelId, getTodayUtcDateString, isLevelUnlocked, toProgressionGameKey,
 } from '../data/levelConfigs';
 import { DriftRace } from '../games/driftRace';
+import { DashRun } from '../games/dashRun';
 import { FrostwellQuest } from '../games/frostwellQuest';
-import { VIEW_H, VIEW_W, type HeldInput, type RaceView, type StageButton, type StageEngine, type StageHud } from '../games/engine';
+import { StarPilot } from '../games/starPilot';
+import { VIEW_H, VIEW_W, type HeldInput, type RaceView, type StageButton, type StageEngine, type StageEngineFactory, type StageHud } from '../games/engine';
 import { soundEngine } from '../lib/sound';
 import { ArcadeBriefingOverlay, ArcadeCountdownOverlay, POWERUP_META } from './ArcadeFlowOverlays';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
+import { MysticYetiIcon } from './MysticYetiIcon';
 import { LevelCompleteOverlay } from './LevelCompleteOverlay';
 import { LevelSelectOverlay } from './LevelSelectOverlay';
 import {
@@ -31,7 +34,7 @@ import { useJourney } from '../lib/journeyContext';
 import { TouchControls, type StickDirs, type TouchButton } from './TouchControls';
 
 interface Arcade2DStageProps {
-  mode: 'car_racing' | 'frostwell_quest';
+  mode: 'car_racing' | 'frostwell_quest' | 'shooting' | 'stickman_run';
   yeti: YetiObject | null;
   playerName: string;
   selectedCharacterId?: CharacterId;
@@ -60,10 +63,19 @@ const RACE_VIEWS: { id: RaceView; label: string }[] = [
   { id: 'behind', label: 'behind the buggy' },
 ];
 
-/** Both games share their action keys with the other three. */
+const ENGINES: Record<Arcade2DStageProps['mode'], StageEngineFactory> = {
+  car_racing: (level, hero) => new DriftRace(level, hero),
+  frostwell_quest: (level, hero) => new FrostwellQuest(level, hero),
+  shooting: (level, hero) => new StarPilot(level, hero),
+  stickman_run: (level, hero) => new DashRun(level, hero),
+};
+
+/** Weapon, move and power-up keys are the same in every game. */
 const KEYS: Record<Arcade2DStageProps['mode'], Record<string, StageButton>> = {
   car_racing: { k: 'jump', shift: 'jump', ' ': 'dash', j: 'attack', u: 'attack', l: 'special', q: 'powerup' },
   frostwell_quest: { w: 'jump', arrowup: 'jump', ' ': 'dash', j: 'attack', u: 'attack', l: 'special', e: 'interact', q: 'powerup' },
+  shooting: { ' ': 'dash', k: 'dash', l: 'special', q: 'powerup' },
+  stickman_run: { w: 'jump', arrowup: 'jump', ' ': 'jump', s: 'dash', arrowdown: 'dash', j: 'attack', u: 'attack', l: 'special', q: 'powerup' },
 };
 
 /** Runs one of the engine-based 2D games: menus, HUD, input, sound and results. */
@@ -189,7 +201,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
 
   const prepare = useCallback((lvl: LevelConfig, next: Phase) => {
     engineRef.current?.dispose();
-    engineRef.current = mode === 'car_racing' ? new DriftRace(lvl, hero) : new FrostwellQuest(lvl, hero);
+    engineRef.current = ENGINES[mode](lvl, hero);
     engineRef.current.setView?.(viewRef.current);
     keys.current.clear();
     fireHeld.current = false;
@@ -381,13 +393,25 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     return () => cancelAnimationFrame(raf);
   }, [finish, level, phase]);
 
+  // One flick changes lane, jumps or slides, anywhere on the picture
+  const flick = useRef<{ id: number; x: number; y: number } | null>(null);
+  const onFlick = (e: React.PointerEvent) => {
+    const f = flick.current;
+    if (!f || f.id !== e.pointerId || phase !== 'PLAYING') return;
+    const dx = e.clientX - f.x;
+    const dy = e.clientY - f.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 26) return;
+    flick.current = null;
+    engineRef.current?.swipe?.(Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down');
+  };
+
   const press = (b: StageButton) => () => engineRef.current?.press(b);
   const release = (b: StageButton) => () => engineRef.current?.release(b);
   const charge = hud?.charge ?? 0;
   const icon = 'h-5 w-5';
   const heroId = yeti?.characterId ?? selectedCharacterId;
   const weapon = getHeroWeapon(heroId);
-  const moveCost = mode === 'car_racing' ? 100 : 60;
+  const moveCost = mode === 'frostwell_quest' ? 60 : 100;
   const fireButton: TouchButton = {
     id: 'attack', label: weapon.short, tone: 'sky', slot: 1, icon: weapon.kind === 'blade' ? <Sword className={icon} /> : <Crosshair className={icon} />,
     onPress: () => {
@@ -397,15 +421,23 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     onRelease: () => { fireHeld.current = false; },
   };
   const stored: TouchButton[] = hud?.stored
-    ? [{ id: 'power', label: hud.stored === 'slow_mo' ? 'Slow-mo' : 'Mega', tone: 'amber', slot: 4, icon: <Zap className="h-4 w-4" />, onPress: press('powerup') }]
+    ? [{ id: 'power', label: hud.stored === 'slow_mo' ? 'Dream' : 'Storm', tone: 'amber', slot: 4, icon: <MysticYetiIcon kind={hud.stored} className="h-7 w-7" />, onPress: press('powerup') }]
     : [];
-  const buttons: TouchButton[] = [
+  const special = (slot: number): TouchButton => ({ id: 'special', label: weapon.moveShort, tone: 'rose', slot, icon: <Zap className={icon} />, onPress: press('special'), meter: charge / moveCost });
+  // The ship fires by itself, so flying needs only a roll and the hero's move
+  const buttons: TouchButton[] = mode === 'shooting' ? [
+    { id: 'dash', label: 'Roll', tone: 'violet', slot: 0, icon: <RotateCw className="h-6 w-6" />, onPress: press('dash') },
+    special(1),
+    ...stored,
+  ] : [
     { id: 'jump', label: mode === 'car_racing' ? 'Hop' : 'Jump', tone: 'emerald', slot: 0, icon: <ArrowBigUp className="h-6 w-6" />, onPress: press('jump'), onRelease: release('jump') },
     fireButton,
     mode === 'car_racing'
       ? { id: 'nitro', label: 'Nitro', tone: 'amber', slot: 2, icon: <Rocket className={icon} />, onPress: press('dash'), meter: charge / 25 }
+      : mode === 'stickman_run'
+      ? { id: 'slide', label: 'Slide', tone: 'violet', slot: 2, icon: <ArrowBigDown className={icon} />, onPress: press('dash') }
       : { id: 'dash', label: 'Dash', tone: 'violet', slot: 2, icon: <Wind className={icon} />, onPress: press('dash') },
-    { id: 'special', label: weapon.moveShort, tone: 'rose', slot: 3, icon: <Zap className={icon} />, onPress: press('special'), meter: charge / moveCost },
+    special(3),
     ...stored,
   ];
   const touchPad = (
@@ -416,7 +448,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
       moveControl={prefs.moveControl}
       swapHands={prefs.swapHands}
       docked={docked}
-      axes={mode === 'car_racing' ? 'both' : 'horizontal'}
+      axes={mode === 'car_racing' || mode === 'shooting' ? 'both' : 'horizontal'}
     />
   );
 
@@ -442,6 +474,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
           width={isMobileDevice ? VIEW_W : VIEW_W * 1.4}
           height={isMobileDevice ? VIEW_H : VIEW_H * 1.4}
           aria-label={`${gameSpec.name} game view`}
+          onPointerDown={mode === 'stickman_run' ? (e) => { flick.current = { id: e.pointerId, x: e.clientX, y: e.clientY }; } : undefined}
+          onPointerMove={mode === 'stickman_run' ? onFlick : undefined}
           className="absolute inset-0 block h-full w-full touch-none object-contain"
         />
 
@@ -519,10 +553,10 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-wrap gap-1.5">
                 {hud.effects.map((e) => {
-                  const { Icon, label, colorClass } = POWERUP_META[e.kind];
+                  const { label, colorClass } = POWERUP_META[e.kind];
                   return (
                     <span key={e.kind} className={`relative inline-flex items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 text-[11px] font-bold tabular-nums ${colorClass} ${e.left < 2.5 ? 'animate-pulse' : ''}`}>
-                      <Icon className="h-3.5 w-3.5" />
+                      <MysticYetiIcon kind={e.kind} className="-my-1 h-7 w-7 shrink-0" />
                       <span className="hidden sm:inline">{label}</span>
                       {Math.ceil(e.left)}s
                       <span className="absolute bottom-0 left-0 h-0.5 bg-current" style={{ width: `${(e.left / e.total) * 100}%` }} />
@@ -531,7 +565,9 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
                 })}
                 {hud.stored && !showTouchControls && (
                   <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/60 bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-100">
-                    <span className="arcade-kbd">Q</span>{hud.stored === 'slow_mo' ? 'Slow-mo ready' : 'Mega-shot ready'}
+                    <span className="arcade-kbd">Q</span>
+                    <MysticYetiIcon kind={hud.stored} className="-my-1 h-7 w-7 shrink-0" />
+                    {POWERUP_META[hud.stored].label} ready
                   </span>
                 )}
               </div>

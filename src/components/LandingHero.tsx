@@ -48,7 +48,8 @@ const LINEUP: { id: RosterCharacterId; x: number; depth: number }[] = [
 const GAME_COPY: Partial<Record<GameModeId, string>> = {
   frostwell_quest: 'Take your hero’s weapon, help the villagers and light the beacon over thirty quests.',
   car_racing: 'Launch snow buggies over crevasses, flip for boost and knock rivals off the road.',
-  stickman_run: 'Sprint the ice shelf, double-jump the gaps and slide under the icicles.',
+  shooting: 'Fly your own ship, grow your crew at the gates and take down giant bosses.',
+  stickman_run: 'Outrun the avalanche on three lanes. Jump, slide and run along sled roofs.',
   stickman_wrestling: 'Fight and slow-mo dive through thirty Syndicate compounds.',
   stickman_brawl: 'Search the station for clues and reach the airlock before the imposters reach you.',
 };
@@ -217,7 +218,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
           <p className="mt-5 max-w-[34rem] text-balance text-base font-medium text-sky-50 sm:text-lg">
             {challenge
               ? `${challenge.name} scored ${challenge.score.toLocaleString()} in ${getGameModeSpec(challenge.mode).name}${/^\d+$/.test(challenge.level) ? `, level ${challenge.level}` : ''}. Can you beat it?`
-              : `${yeti ? `${yeti.name} is ready. ` : ''}Take on five fast 2D arcade games.`}
+              : `${yeti ? `${yeti.name} is ready. ` : ''}Take on six fast arcade games.`}
           </p>
           <div className="pointer-events-auto mt-6 flex flex-wrap justify-center gap-3">
             <button
@@ -246,14 +247,14 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
 
       <section className="bg-[#f1f8fe] text-slate-900">
         <div className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 sm:py-20">
-          <h2 className="font-display text-3xl sm:text-4xl">Five games, one crew</h2>
+          <h2 className="font-display text-3xl sm:text-4xl">Six games, one crew</h2>
           <div className="mt-8 grid gap-5 sm:grid-cols-2 lg:grid-cols-6">
-            {PLAYABLE_GAME_MODES.map((gm, i) => (
+            {PLAYABLE_GAME_MODES.map((gm) => (
               <button
                 key={gm.id}
                 type="button"
                 onClick={() => onLaunchMode(gm.id)}
-                className={`group flex flex-col overflow-hidden rounded-2xl bg-[#071226] text-left text-white shadow-[0_14px_30px_rgba(12,48,86,0.22)] transition-transform duration-300 ease-out hover:-translate-y-1.5 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-sky-500 cursor-pointer ${i < 2 ? 'lg:col-span-3' : 'lg:col-span-2'} ${i === 0 ? 'sm:col-span-2 lg:col-span-3' : ''}`}
+                className={`group flex flex-col overflow-hidden rounded-2xl bg-[#071226] text-left text-white shadow-[0_14px_30px_rgba(12,48,86,0.22)] transition-transform duration-300 ease-out hover:-translate-y-1.5 focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-sky-500 cursor-pointer lg:col-span-2`}
               >
                 <span className="block h-56 w-full overflow-hidden">
                   <GameScene mode={gm.id} characterId={lead} colorwayId={selectedColorway} />

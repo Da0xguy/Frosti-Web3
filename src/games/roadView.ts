@@ -8,7 +8,6 @@ type Ctx = CanvasRenderingContext2D;
 
 /** Width of one lane in the same units as distance. */
 export const LANE_W = 96;
-const ROAD = (LANES * LANE_W) / 2;
 const SEG = 40;
 const FAR = 3400;
 const SCENERY_STEP = 130;
@@ -16,6 +15,8 @@ const SCENERY_STEP = 130;
 export interface Spot { x: number; y: number; /** Pixels per unit. */ k: number }
 /** Something standing on the course, drawn in order of distance. */
 export interface RoadItem { s: number; lane: number; up: number; draw: (ctx: Ctx, at: Spot) => void }
+/** Lane count and lane width, for courses that are not the four-lane circuits. */
+export interface RoadShape { lanes: number; laneW: number }
 export interface RoadSubject { s: number; lane: number; y: number; steer: number; boost: boolean; speed: number; /** 0..1 through a flip. */ flip?: number }
 
 type Tone = [number, number, number];
@@ -40,7 +41,14 @@ export class RoadView {
   private readonly haze: Tone;
   private readonly accent: Tone;
 
-  constructor(private readonly track: RaceTrack, private readonly theme: LevelThemeSpec) {
+  private readonly half: number;
+  private readonly mids: number[];
+  private readonly lines: number[];
+
+  constructor(private readonly track: RaceTrack, private readonly theme: LevelThemeSpec, private readonly shape: RoadShape = { lanes: LANES, laneW: LANE_W }) {
+    this.half = (shape.lanes * shape.laneW) / 2;
+    this.mids = Array.from({ length: shape.lanes }, (_, i) => i - (shape.lanes - 1) / 2);
+    this.lines = Array.from({ length: shape.lanes - 1 }, (_, i) => i + 1 - shape.lanes / 2);
     this.cave = theme.id === 'ice_cave_tunnel';
     const g = rgb(theme.groundHex);
     const fog = rgb(theme.fogHex);
@@ -81,7 +89,7 @@ export class RoadView {
         : { eye: 189, horizon: 228, back: 240 + boost * 46, zoom: 520 - boost * 50, side: 0.74, lift: 0.5, rate: 7, roll: 0.026 };
     this.eye = rig.eye;
     this.horizon = rig.horizon;
-    this.camX += ((p.lane - (LANES - 1) / 2) * LANE_W * rig.side - this.camX) * ease(rig.rate);
+    this.camX += ((p.lane - (this.shape.lanes - 1) / 2) * this.shape.laneW * rig.side - this.camX) * ease(rig.rate);
     this.camH += (hill.h + (p.y - hill.h) * rig.lift - this.camH) * ease(rig.rate + 3);
     this.pitch += (hill.m * 0.72 - this.pitch) * ease(5);
     this.back += (rig.back - this.back) * ease(4);
@@ -101,7 +109,7 @@ export class RoadView {
   }
 
   onLane(s: number, lane: number, up: number): Spot | null {
-    return this.at(s, (lane - (LANES - 1) / 2) * LANE_W, up);
+    return this.at(s, (lane - (this.shape.lanes - 1) / 2) * this.shape.laneW, up);
   }
 
   render(ctx: Ctx, t: number, lap: number, items: RoadItem[]): void {
@@ -199,7 +207,7 @@ export class RoadView {
         }
         // Ramp sides hang from the road edge down to the ground
         if (land0.y - a.y > 1) {
-          for (const e of [-ROAD - 14, ROAD + 14]) {
+          for (const e of [-this.half - 14, this.half + 14]) {
             ctx.fillStyle = fill([44, 62, 92], fog);
             ctx.beginPath();
             ctx.moveTo(a.x + e * a.k, a.y);
@@ -211,27 +219,27 @@ export class RoadView {
         }
         if (a.y > b.y - 0.5) {
           const kerb = Math.floor(i / 2) % 2;
-          quad(a, b, -ROAD - 40, ROAD + 40, fill(blend(this.ground[0], [255, 255, 255], 0.35), fog));
-          quad(a, b, -ROAD - 13, ROAD + 13, fill(kerb ? this.accent : [246, 250, 255], fog));
+          quad(a, b, -this.half - 40, this.half + 40, fill(blend(this.ground[0], [255, 255, 255], 0.35), fog));
+          quad(a, b, -this.half - 13, this.half + 13, fill(kerb ? this.accent : [246, 250, 255], fog));
           const x = this.lapX(s0 + SEG / 2);
           const ice = track.zones.some((zn) => zn.kind === 'ice' && x >= zn.x && x < zn.x + zn.w);
           const ramp = track.ramps.some((r) => x >= r.x && x < r.x + r.w);
-          quad(a, b, -ROAD, ROAD, fill(ramp ? (kerb ? [30, 58, 110] : [40, 74, 134]) : ice ? (band ? [140, 212, 244] : [168, 228, 252]) : this.road[band], fog));
+          quad(a, b, -this.half, this.half, fill(ramp ? (kerb ? [30, 58, 110] : [40, 74, 134]) : ice ? (band ? [140, 212, 244] : [168, 228, 252]) : this.road[band], fog));
           if (ramp) {
             // Chevrons point up the kicker
-            for (const lane of [-1.5, -0.5, 0.5, 1.5]) if (kerb) quad(a, b, lane * LANE_W - 26, lane * LANE_W + 26, fill([253, 224, 71], fog, 0.92));
+            for (const lane of this.mids) if (kerb) quad(a, b, lane * this.shape.laneW - 26, lane * this.shape.laneW + 26, fill([253, 224, 71], fog, 0.92));
           } else {
             const line: Tone = theme.id === 'neon_arcade' ? this.accent : [255, 255, 255];
-            if (i % 4 < 2) for (const e of [-1, 0, 1]) quad(a, b, e * LANE_W - 3, e * LANE_W + 3, fill(line, fog, 0.62));
+            if (i % 4 < 2) for (const e of this.lines) quad(a, b, e * this.shape.laneW - 3, e * this.shape.laneW + 3, fill(line, fog, 0.62));
             // Tyre ruts hold loose snow
-            if (!ice) for (const lane of [-1.5, -0.5, 0.5, 1.5]) {
+            if (!ice) for (const lane of this.mids) {
               const drift = Math.sin(i * 0.31 + lane * 4) * 5;
-              for (const w of [-24, 24]) quad(a, b, lane * LANE_W + w - 5 + drift, lane * LANE_W + w + 5 + drift, fill([16, 26, 46], fog, 0.13));
-            } else if (i % 3 === 0) quad(a, b, -ROAD + hash(i) * ROAD * 1.6, -ROAD + hash(i) * ROAD * 1.6 + 26, fill([255, 255, 255], fog, 0.6));
+              for (const w of [-24, 24]) quad(a, b, lane * this.shape.laneW + w - 5 + drift, lane * this.shape.laneW + w + 5 + drift, fill([16, 26, 46], fog, 0.13));
+            } else if (i % 3 === 0) quad(a, b, -this.half + hash(i) * this.half * 1.6, -this.half + hash(i) * this.half * 1.6 + 26, fill([255, 255, 255], fog, 0.6));
           }
           const crack = track.zones.find((zn) => zn.kind === 'crack' && lap < 1 && x >= zn.x && x < zn.x + zn.w);
           if (crack) for (let c = 0; c < 5; c++) {
-            const cx = -ROAD + 40 + c * 78 + Math.sin(i * 2.1 + c * 5) * 22;
+            const cx = -this.half + 40 + c * (this.half * 0.4) + Math.sin(i * 2.1 + c * 5) * 22;
             quad(a, b, cx - 5, cx + 5, fill([6, 16, 34], fog, 0.85));
           }
           if (x1 < x0 || Math.floor(this.lapX(s0) / SEG) === 10) this.drawGrid(ctx, a, b);
@@ -258,8 +266,8 @@ export class RoadView {
       const y1 = a.y + (b.y - a.y) * ((r + 1) / 2);
       for (let c = 0; c < 16; c++) {
         ctx.fillStyle = (c + r) % 2 ? '#0f172a' : '#ffffff';
-        const x = a.x + (-ROAD + c * (ROAD / 8)) * a.k;
-        ctx.fillRect(x, y1, (ROAD / 8) * a.k + 1, y0 - y1 + 1);
+        const x = a.x + (-this.half + c * (this.half / 8)) * a.k;
+        ctx.fillRect(x, y1, (this.half / 8) * a.k + 1, y0 - y1 + 1);
       }
     }
   }
@@ -313,7 +321,7 @@ export class RoadView {
     // Marker posts keep the road edge readable at speed
     if (i % 5 === 0 && !hole) {
       const y = roadAt(track, x).h;
-      for (const e of [-ROAD - 30, ROAD + 30]) {
+      for (const e of [-this.half - 30, this.half + 30]) {
         const p = this.at(s0, e, y);
         if (!p) continue;
         ctx.fillStyle = '#e2e8f0';
@@ -334,7 +342,7 @@ export class RoadView {
   }
 
   private drawArrow(ctx: Ctx, s: number, h: number, dir: number): void {
-    const p = this.at(s, -dir * (ROAD + 92), h);
+    const p = this.at(s, -dir * (this.half + 92), h);
     if (!p) return;
     ctx.save();
     ctx.translate(p.x, p.y);
@@ -362,7 +370,7 @@ export class RoadView {
     const p = this.at(s, 0, h);
     if (!p) return;
     const { theme } = this;
-    const w = ROAD + 60;
+    const w = this.half + 60;
     ctx.save();
     if (this.cam === 'sky') ctx.globalAlpha *= 0.55;
     ctx.translate(p.x, p.y);

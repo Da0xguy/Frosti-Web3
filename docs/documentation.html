@@ -49,7 +49,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
   <img src="images/home.jpg" alt="The Frosti landing page with the full crew standing in the snow">
   <div>
     <h1>Frosti</h1>
-    <p>Five fast 2D arcade games in your browser, with heroes you can own on Sui.</p>
+    <p>Six fast arcade games in your browser, with heroes you can own on Sui.</p>
     <p class="meta">Project documentation, December 2026<br>Play online: web3-frosti.vercel.app<br>Code: github.com/Da0xguy/Frosti-Web3<br>Network: Sui Devnet</p>
   </div>
 </div>
@@ -68,62 +68,67 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
   <p>Put the game first and make Sui a reward for staying. Everyone plays for free with their progress saved online. A player who likes it can then connect a wallet to use that save on any device, bring in new heroes and own their hero as an object on Sui.</p>
   <table class="keys">
     <thead><tr><th>At a glance</th><th></th></tr></thead>
-    <tr><td>Games</td><td>Five, with 30 levels and 6 bosses each: 150 levels and 30 boss fights</td></tr>
+    <tr><td>Games</td><td>Six, with 30 levels and 6 bosses each: 180 levels and 36 boss fights</td></tr>
     <tr><td>Heroes</td><td>Eight, each with their own weapon and special move</td></tr>
     <tr><td>Plays on</td><td>Computers and phones, in the browser</td></tr>
     <tr><td>Uses from Sui</td><td>Move contract, owned objects, wallet sign-in, Walrus storage</td></tr>
     <tr><td>Contract</td><td>Published on Sui Devnet (<a href="#contract">section 6</a>)</td></tr>
     <tr><td>Play online</td><td><a href="https://web3-frosti.vercel.app">web3-frosti.vercel.app</a></td></tr>
     <tr><td>Code</td><td><a href="https://github.com/Da0xguy/Frosti-Web3">github.com/Da0xguy/Frosti-Web3</a></td></tr>
-    <tr><td>Status</td><td>The games are playable online. The online version doesn't have the backend yet, so progress there stays in the browser, and wallet sign-in and hero saving need the full version from the repository.</td></tr>
+    <tr><td>Status</td><td>Playable online. The website runs on Vercel, and the backend and database on Render.</td></tr>
   </table>
 </section>
 
 <section id="games" class="fresh">
   <h2>2. The games</h2>
-  <p>All five games share the same heroes, coins and upgrades. Finishing a level opens the next one, and each level gives up to three stars. Levels get harder from 1 to 30, and every fifth level is a boss.</p>
-  <h3>Snow Drifter Racing</h3>
+  <p>All six games share the same heroes, coins and upgrades. Finishing a level opens the next one, and each level gives up to three stars. Levels get harder from 1 to 30, and every fifth level is a boss.</p>
+  <h3>Frosti Drift</h3>
   <p>Race snow buggies over ramps and crevasses. Players switch between the driver's seat, a view from the sky and a view from behind. Number gates on the road add, remove or double the coins being carried.</p>
   <div class="pair">
     <figure><img src="images/racing-driver.jpg" alt="Racing from the driver's seat with steering wheel and dashboard"><figcaption>Driver's seat</figcaption></figure>
     <figure><img src="images/racing-sky.jpg" alt="Racing seen from the sky"><figcaption>From the sky</figcaption></figure>
   </div>
-  <h3>Frostwell Quest</h3>
+  <h3>Frosti Orbit</h3>
+  <p>Each hero flies their own spaceship, which fires their own weapon by itself. Players pick gates that add or take crew ships, roll through enemy fire and take down a boss ship every fifth level.</p>
+  <h3>Frosti Dash</h3>
+  <p>A chase on three lanes with an avalanche close behind. Players change lane, jump holes, slide under gates and run along the roofs of cargo sleds. On boss levels they catch a giant and fight it on the move.</p>
+  <div class="pair">
+    <figure><img src="images/orbit.jpg" alt="A spaceship and its crew flying at enemy ships"><figcaption>Frosti Orbit</figcaption></figure>
+    <figure><img src="images/dash.jpg" alt="Lofi running down a three-lane road, seen from behind"><figcaption>Frosti Dash</figcaption></figure>
+  </div>
+  <h3>Frosti Quest</h3>
   <p>A side-scrolling adventure. Players fight wolves, help villagers and light the beacon across 30 quests, up to the final boss, the Heart of Winter.</p>
-  <h3>Shadow Bean: Level Raid</h3>
+  <h3>Frosti Strike</h3>
   <p>Break into guarded compounds, dive in slow motion past gunfire and reach the exit gate.</p>
   <div class="pair">
-    <figure><img src="images/frostwell.jpg" alt="Frostwell Quest gameplay"><figcaption>Frostwell Quest</figcaption></figure>
-    <figure><img src="images/shadow-bean.jpg" alt="Shadow Bean gameplay"><figcaption>Shadow Bean</figcaption></figure>
+    <figure><img src="images/frostwell.jpg" alt="Frosti Quest gameplay"><figcaption>Frosti Quest</figcaption></figure>
+    <figure><img src="images/shadow-bean.jpg" alt="Frosti Strike gameplay"><figcaption>Frosti Strike</figcaption></figure>
   </div>
-  <h3>Frost Station Escape</h3>
+  <h3>Frosti Station</h3>
   <p>Search the rooms of a station for clues, unlock the doors and reach the airlock before the imposters catch up.</p>
-  <h3>Stickman Glacier Run</h3>
-  <p>A running game across breaking ice, with double jumps, slides and wide gaps.</p>
-  <div class="pair">
-    <figure><img src="images/frost-station.jpg" alt="Frost Station Escape gameplay"><figcaption>Frost Station Escape</figcaption></figure>
-    <figure><img src="images/glacier-run.jpg" alt="Glacier Run gameplay"><figcaption>Stickman Glacier Run</figcaption></figure>
-  </div>
+  <figure style="width:62%"><img src="images/frost-station.jpg" alt="Frosti Station gameplay"><figcaption>Frosti Station</figcaption></figure>
   <h3>Final bosses</h3>
   <table>
     <thead><tr><th>Game</th><th>Level 30</th><th>Boss</th></tr></thead>
-    <tr><td>Snow Drifter Racing</td><td>The Winter Crown</td><td>Frost Emperor</td></tr>
-    <tr><td>Frostwell Quest</td><td>Heart of Winter</td><td>Heart of Winter</td></tr>
-    <tr><td>Shadow Bean</td><td>The Last Bean</td><td>Shadow Tsar</td></tr>
-    <tr><td>Frost Station Escape</td><td>Abandon Ship</td><td>Station Mind</td></tr>
-    <tr><td>Stickman Glacier Run</td><td>Top of the World</td><td>World Serpent</td></tr>
+    <tr><td>Frosti Drift</td><td>The Winter Crown</td><td>Frost Emperor</td></tr>
+    <tr><td>Frosti Quest</td><td>Heart of Winter</td><td>Heart of Winter</td></tr>
+    <tr><td>Frosti Strike</td><td>The Last Stand</td><td>Shadow Tsar</td></tr>
+    <tr><td>Frosti Station</td><td>Abandon Ship</td><td>Station Mind</td></tr>
+    <tr><td>Frosti Orbit</td><td>The Void Yeti</td><td>Void Yeti</td></tr>
+    <tr><td>Frosti Dash</td><td>Top of the World</td><td>World Serpent</td></tr>
   </table>
   <h3>Controls</h3>
-  <p>In every game, <code>J</code> uses the hero's weapon and <code>L</code> their special move. Each game shows only the controls it needs. On phones they become on-screen buttons, with a choice of joystick or arrows.</p>
+  <p><code>L</code> uses the hero's special move in every game, and <code>J</code> their weapon in every game except Frosti Orbit. Each game shows only the controls it needs. On phones they become on-screen buttons, with a choice of joystick or arrows.</p>
   <table>
     <thead><tr><th>Game</th><th>Other keys</th></tr></thead>
-    <tr><td>Snow Drifter Racing</td><td><code>A</code>/<code>D</code> steer, <code>W</code>/<code>S</code> gas and brake, <code>Space</code> nitro, <code>K</code> hop and flip, <code>C</code> change view</td></tr>
-    <tr><td>Frostwell Quest</td><td><code>A</code>/<code>D</code> move, <code>W</code> jump, <code>Space</code> dash, <code>E</code> use</td></tr>
-    <tr><td>Shadow Bean</td><td><code>A</code>/<code>D</code> move, <code>W</code> jump, <code>Space</code> slow-motion dive</td></tr>
-    <tr><td>Frost Station Escape</td><td><code>A</code>/<code>D</code> move, <code>W</code>/<code>S</code> jump and climb, <code>E</code> scan clue, <code>R</code> radar, <code>Space</code> dash</td></tr>
-    <tr><td>Stickman Glacier Run</td><td><code>W</code> jump, <code>S</code> slide</td></tr>
+    <tr><td>Frosti Drift</td><td><code>A</code>/<code>D</code> steer, <code>W</code>/<code>S</code> gas and brake, <code>Space</code> nitro, <code>K</code> hop and flip, <code>C</code> change view</td></tr>
+    <tr><td>Frosti Quest</td><td><code>A</code>/<code>D</code> move, <code>W</code> jump, <code>Space</code> dash, <code>E</code> use</td></tr>
+    <tr><td>Frosti Strike</td><td><code>A</code>/<code>D</code> move, <code>W</code> jump, <code>Space</code> slow-motion dive</td></tr>
+    <tr><td>Frosti Station</td><td><code>A</code>/<code>D</code> move, <code>W</code>/<code>S</code> jump and climb, <code>E</code> scan clue, <code>R</code> radar, <code>Space</code> dash</td></tr>
+    <tr><td>Frosti Orbit</td><td><code>W</code>/<code>A</code>/<code>S</code>/<code>D</code> fly, <code>Space</code> roll through fire. The ship fires by itself</td></tr>
+    <tr><td>Frosti Dash</td><td><code>A</code>/<code>D</code> change lane, <code>W</code> jump, <code>S</code> slide, or swipe on a phone</td></tr>
   </table>
-  <figure style="width:62%"><img src="images/phone.jpg" alt="Frostwell Quest on a phone-sized screen with touch controls"><figcaption>Touch controls on a phone-sized screen</figcaption></figure>
+  <figure style="width:62%"><img src="images/phone.jpg" alt="Frosti Quest on a phone-sized screen with touch controls"><figcaption>Touch controls on a phone-sized screen</figcaption></figure>
 </section>
 
 <section id="heroes">
@@ -132,15 +137,27 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
   <table>
     <thead><tr><th>Hero</th><th>Role</th><th>Weapon</th><th>Special move</th><th>How to unlock</th></tr></thead>
     <tr><td><b>Lofi the Yeti</b></td><td>Balanced</td><td>Frost Sword</td><td>Flurry Rush: a dash that freezes foes</td><td>Free</td></tr>
-    <tr><td><b>Walrus</b></td><td>Tank</td><td>Vault Anchor</td><td>Tusk Slam: a shockwave that stuns</td><td>Shadow Bean level 4, or 350 coins</td></tr>
-    <tr><td><b>Ika</b></td><td>Agile</td><td>Ink Daggers</td><td>Split Signature: two decoy clones</td><td>Frost Station level 3, or 350 coins</td></tr>
+    <tr><td><b>Walrus</b></td><td>Tank</td><td>Vault Anchor</td><td>Tusk Slam: a shockwave that stuns</td><td>Frosti Strike level 4, or 350 coins</td></tr>
+    <tr><td><b>Ika</b></td><td>Agile</td><td>Ink Daggers</td><td>Split Signature: two decoy clones</td><td>Frosti Station level 3, or 350 coins</td></tr>
     <tr><td><b>Sui Droplet</b></td><td>Support</td><td>Tide Blaster</td><td>Tidal Wave: pushes foes back and heals</td><td>Level 3 in any game, or 200 coins</td></tr>
-    <tr><td><b>Scallop</b></td><td>Defensive</td><td>Pearl Trident</td><td>Shell Guard: blocks and reflects damage</td><td>Frost Station level 5, or 400 coins</td></tr>
-    <tr><td><b>Cetus</b></td><td>Heavy hitter</td><td>Hydro Cannon</td><td>Liquidity Burst: pulls foes in, then explodes</td><td>Shadow Bean level 5, or 500 coins</td></tr>
-    <tr><td><b>Blub</b></td><td>Speedster</td><td>Bubble Popper</td><td>Bubble Barrage: a ten-bubble fan</td><td>Glacier Run level 5, or 300 coins</td></tr>
+    <tr><td><b>Scallop</b></td><td>Defensive</td><td>Pearl Trident</td><td>Shell Guard: blocks and reflects damage</td><td>Frosti Station level 5, or 400 coins</td></tr>
+    <tr><td><b>Cetus</b></td><td>Heavy hitter</td><td>Hydro Cannon</td><td>Liquidity Burst: pulls foes in, then explodes</td><td>Frosti Strike level 5, or 500 coins</td></tr>
+    <tr><td><b>Blub</b></td><td>Speedster</td><td>Bubble Popper</td><td>Bubble Barrage: a ten-bubble fan</td><td>Frosti Dash level 5, or 300 coins</td></tr>
     <tr><td><b>NODE-X</b></td><td>Striker</td><td>Rail Rifle</td><td>Consensus Overload: chain lightning</td><td>Level 10 in any game, or 900 coins</td></tr>
   </table>
   <figure style="width:80%"><img src="images/heroes.jpg" alt="The heroes page"><figcaption>The heroes page</figcaption></figure>
+  <h3>Mystic yetis</h3>
+  <p>Every power-up is a small mystic yeti. Each has its own face and gift, and most levels have one or two.</p>
+  <table>
+    <thead><tr><th>Yeti</th><th>What it gives</th></tr></thead>
+    <tr><td>Glacier Yeti</td><td>A shield that soaks up damage</td></tr>
+    <tr><td>Ember Yeti</td><td>Harder hits</td></tr>
+    <tr><td>Midas Yeti</td><td>Pulls in coins</td></tr>
+    <tr><td>Blossom Yeti</td><td>Health</td></tr>
+    <tr><td>Dream Yeti</td><td>Slow motion, kept until the player uses it</td></tr>
+    <tr><td>Storm Yeti</td><td>A mega blast, kept until the player uses it</td></tr>
+    <tr><td>Ronin Yeti, Tide Yeti</td><td>A stronger blade or gun, matching the hero's weapon</td></tr>
+  </table>
 </section>
 
 <section id="rewards">
@@ -187,8 +204,8 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td><code>server/progressionStore.ts</code></td><td>Sign-in, sessions and progress</td></tr>
     <tr><td><code>server/chainProfile.ts</code></td><td>Reads profiles from Sui and rebuilds heroes</td></tr>
     <tr><td><code>server/db.ts</code></td><td>Database tables and queries</td></tr>
-    <tr><td><code>src/games/</code></td><td>Racing and Frostwell Quest engines, tracks and maps</td></tr>
-    <tr><td><code>src/components/StickmanArcadeCanvas.tsx</code></td><td>Shadow Bean, Frost Station and Glacier Run</td></tr>
+    <tr><td><code>src/games/</code></td><td>Engines and maps for Frosti Drift, Orbit, Dash and Quest</td></tr>
+    <tr><td><code>src/components/StickmanArcadeCanvas.tsx</code></td><td>Frosti Strike and Frosti Station</td></tr>
     <tr><td><code>src/data/</code></td><td>Levels, heroes, weapons and rewards</td></tr>
     <tr><td><code>src/lib/blockchain.ts</code></td><td>Builds the Sui transactions</td></tr>
     <tr><td><code>src/lib/walrus.ts</code></td><td>Uploads hero backups</td></tr>
@@ -277,7 +294,7 @@ if (high_score > profile.high_score) {
     <tr><td><code>POST /progress/upgrade</code></td><td>Buys an upgrade with coins</td></tr>
     <tr><td><code>POST /progress/select-yeti</code></td><td>Changes the active hero</td></tr>
     <tr><td><code>POST /progress/unlock-character</code></td><td>Unlocks a hero</td></tr>
-    <tr><td><code>POST /progress/frostwell</code></td><td>Saves a Frostwell Quest checkpoint</td></tr>
+    <tr><td><code>POST /progress/frostwell</code></td><td>Saves a Frosti Quest checkpoint</td></tr>
     <tr><td><code>POST /progress/sync-guest</code></td><td>Uploads progress kept in the browser</td></tr>
     <tr><td><code>GET /leaderboard</code></td><td>Top recorded scores by game and level</td></tr>
     <tr><td><code>GET /api/profile/:address</code></td><td>Reads a wallet's balance, Sui profile and hero</td></tr>
@@ -339,7 +356,7 @@ sui client faucet
 sui client publish contracts/yeti_flurry_rush</pre>
   <p>Copy the PackageID from the output into <code>PLAYER_PROFILE_PACKAGE_ID</code>. After a Devnet wipe, put the new chain ID from <code>sui client chain-identifier</code> into <code>Move.toml</code> and publish again.</p>
   <h3>Host it</h3>
-  <p>The online version on Vercel serves the website only. For the full version, the repository includes <code>render.yaml</code>, which sets up the website, backend and database on Render:</p>
+  <p>The online version uses Vercel for the website and Render for the backend and database. <code>vercel.json</code> passes every save and sign-in on to Render. To host your own copy, <code>render.yaml</code> sets up everything on Render:</p>
   <ol>
     <li>Push the repository to GitHub.</li>
     <li>In Render, choose <b>New &gt; Blueprint</b> and pick the repository.</li>
@@ -353,7 +370,8 @@ sui client publish contracts/yeti_flurry_rush</pre>
   <p>These checks were run during development:</p>
   <table class="keys">
     <thead><tr><th>Area</th><th>What was checked</th></tr></thead>
-    <tr><td>Levels</td><td>An automatic check of all 150 levels for goals, clues and jumps that can't be reached</td></tr>
+    <tr><td>Levels</td><td>An automatic check of goals, clues and jumps that can't be reached</td></tr>
+    <tr><td>Orbit and Dash balance</td><td>All 30 levels of both games played by a computer player</td></tr>
     <tr><td>Racing balance</td><td>Simulated races with careful and careless drivers on the later tracks</td></tr>
     <tr><td>Saving</td><td>30 levels saved in a row, then loaded after a refresh and moved to a second device with a throwaway wallet</td></tr>
     <tr><td>Sign-in</td><td>Real signatures accepted, forged social logins refused, and sessions kept through a server restart</td></tr>

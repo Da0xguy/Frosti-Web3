@@ -3106,7 +3106,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               else far += 1;
             }
             npcDebugStore.publish({
-              scene: 'Bean Raid 2D',
+              scene: 'Frosti Strike',
               total: st.enemies.length,
               active: activeRaidAi,
               pooled: 0,
@@ -4382,20 +4382,20 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           } else if (pk.kind === 'medkit') {
             p.hp = Math.min(p.maxHp, p.hp + 35);
             soundEngine.playPickup('power');
-            showBanner('+35 HP MEDKIT!', undefined, '#22c55e', 900);
+            showBanner('Blossom Yeti', '+35 health', '#22c55e', 900);
           } else if (pk.kind === 'shield') {
             p.shieldUntil = now + getTwoDConfig(st.mode).powerUpDurations.shield * 1000;
             soundEngine.playPickup('power');
             spawnParticles(pk.x, pk.y, '#38bdf8', 14, 210);
-            showBanner(`FROST SHIELD ACTIVE (${getTwoDConfig(st.mode).powerUpDurations.shield}s)`, 'Invulnerable to enemy contact!', '#38bdf8', 1100);
+            showBanner('Glacier Yeti', `Frost shield for ${getTwoDConfig(st.mode).powerUpDurations.shield}s`, '#38bdf8', 1100);
           } else if (pk.kind === 'rage') {
             p.rageUntil = now + getTwoDConfig(st.mode).powerUpDurations.rage * 1000;
             soundEngine.playPickup('power');
-            showBanner(`YETI RAGE BOOST (${getTwoDConfig(st.mode).powerUpDurations.rage}s)`, undefined, '#fb923c', 900);
+            showBanner('Ember Yeti', `Hits harder for ${getTwoDConfig(st.mode).powerUpDurations.rage}s`, '#fb923c', 900);
           } else if (pk.kind === 'magnet') {
             p.magnetUntil = now + getTwoDConfig(st.mode).powerUpDurations.magnet * 1000;
             soundEngine.playPickup('power');
-            showBanner(`DROP MAGNET (${getTwoDConfig(st.mode).powerUpDurations.magnet}s)`, undefined, '#c084fc', 900);
+            showBanner('Midas Yeti', `Pulls in coins for ${getTwoDConfig(st.mode).powerUpDurations.magnet}s`, '#c084fc', 900);
           } else if (pk.kind === 'frost_blade' || pk.kind === 'triple_shot') {
             const boost = weaponBoostKind(activeCharacterIdRef.current);
             armsRef.current[boost === 'frost_blade' ? 'frostUntil' : 'tripleUntil'] = now + 10000;
@@ -4405,7 +4405,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             st.storedSpecial = pk.kind;
             soundEngine.playPickup('power');
             showBanner(
-              `${pk.kind === 'slow_mo' ? 'SLOW-MO' : 'MEGA BLAST'} STORED`,
+              `${pk.kind === 'slow_mo' ? 'Dream Yeti' : 'Storm Yeti'} ready`,
               'Press Q or Use Power-Up to activate.',
               pk.kind === 'slow_mo' ? '#22d3ee' : '#facc15',
               1200
@@ -6030,14 +6030,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                       const active = gm.id === selectedGameMode;
                       const quickTag =
                         gm.id === 'stickman_wrestling'
-                          ? 'Bean Gun-Fu · Reach Exit'
+                          ? 'Slow-mo raids · Reach the exit'
                           : gm.id === 'stickman_brawl'
                           ? 'Rooms · Clues · Escape'
                           : gm.id === 'car_racing'
                           ? 'Buggies · Ramps · Rivals'
                           : gm.id === 'frostwell_quest'
-                          ? 'Sword Quest · Two Bosses'
-                          : 'Cliff Runner · Blasts';
+                          ? 'Side-scrolling adventure'
+                          : gm.id === 'shooting' ? 'Ships · Crew · Bosses' : 'Three lanes · Avalanche';
                       return (
                         <button
                           key={gm.id}

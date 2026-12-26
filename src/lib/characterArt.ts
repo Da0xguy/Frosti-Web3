@@ -949,153 +949,300 @@ function drawBackpack(ctx: Ctx, rig: CharacterRig, shell: string, light: string)
   });
 }
 
+/** Shaggy ruff and crown, clockwise from the brow: [tip x, tip y, base x, base y]. */
+const YETI_TUFTS: [number, number, number, number][] = [
+  [24, -20.5, 19, -19.5], [15.5, -26, 13, -21], [9, -26, 7, -21.5], [3, -28.5, 1.5, -22.5], [-3.5, -26.5, -4.5, -21.5],
+  [-9.5, -25, -9, -19.5], [-14.5, -21.5, -12.5, -15.5], [-17, -16, -15, -9], [-20, -3, -18, 0], [-25.5, 1, -20.5, 4],
+  [-27.5, 7, -21, 9], [-27, 14, -20, 13.5], [-22.5, 19.5, -16.5, 17], [-18, 23.5, -12, 18.5], [-13.5, 27, -7.5, 20],
+  [-5, 26, -2.5, 20.5], [2.5, 29.5, 5, 21], [9.5, 27, 11, 20.5], [15.5, 27, 16, 19], [21.5, 24, 19.5, 15], [25.5, 18, 21, 10],
+];
+
+export type MysticEyes = 'glow' | 'closed' | 'sleepy' | 'drops' | 'coins';
+
+interface YetiFace {
+  fur: string;
+  furShadow: string;
+  skin: string;
+  jaw: string;
+  t: number;
+  sway: number;
+  mood: Mood;
+  look: Pt;
+  blink: number;
+  eyes?: MysticEyes;
+  glow?: string;
+  teeth?: boolean;
+  shades?: boolean;
+}
+
+/** Lofi's head: stubby horns, blue eye mask, pale jaw, wavy lips and a beard ruff. */
+function paintYetiHead(ctx: Ctx, f: YetiFace): void {
+  const skinDark = darken(f.skin, 0.3);
+  const drift = f.sway * 2.6 + Math.sin(f.t * 2.2) * 0.35;
+
+  // Stubby horns poke out behind the hair
+  for (const [x, y, s] of [[-7, -20.5, -1], [18.4, -20.5, 1]] as const) {
+    const horn = shape((p) => {
+      p.moveTo(x - 3.2, y + 3);
+      p.quadraticCurveTo(x - 3.4 + s, y - 4, x + s * 1.6 - 0.6, y - 8);
+      p.quadraticCurveTo(x + 3.6, y - 3, x + 3.2, y + 3);
+    });
+    solid(ctx, horn, f.skin, { color: skinDark, dx: 1.5, dy: -0.6 }, 1.5);
+  }
+
+  const hood = shape((p) => {
+    p.moveTo(22.5, -15.5);
+    let bx = 22.5;
+    let by = -15.5;
+    for (const [tx, ty, x, y] of YETI_TUFTS) {
+      const k = clamp((Math.hypot(tx, ty) - 18) / 10, 0, 1) * drift;
+      p.quadraticCurveTo((bx + tx) / 2 + (tx - x) * 0.24, (by + ty) / 2 + (ty - y) * 0.2, tx + k, ty);
+      p.quadraticCurveTo((x + tx) / 2 - (tx - x) * 0.1, (y + ty) / 2, x, y);
+      bx = x;
+      by = y;
+    }
+    p.lineTo(22, 0);
+  });
+  ink(ctx, hood, 1.8);
+  ctx.save();
+  ctx.clip(hood);
+  ctx.fillStyle = tint(f.fur);
+  ctx.fill(hood);
+  ctx.fillStyle = tint(f.furShadow);
+  ctx.beginPath();
+  ctx.moveTo(-32, -8);
+  for (const [x, y] of [[-17, -8], [-14.5, -2], [-16.5, 4], [-13, 8], [-14.5, 13], [-10, 15], [-10, 20], [-4, 18.5], [-2, 23], [4, 19.5], [8, 23], [13, 18.5], [17, 21], [23, 14]]) ctx.lineTo(x, y);
+  ctx.lineTo(30, 34);
+  ctx.lineTo(-32, 34);
+  ctx.fill();
+  ctx.restore();
+
+  // Loose strands inside the crown and the ruff
+  for (const s of [
+    [-11, -17, -9.4, -15, -9.8, -12.5], [-5, -22, -3.4, -20.5, -3.4, -18.6], [2.6, -23.6, 3, -21.6, 2, -19.8],
+    [8, -22, 8, -20, 7, -18.4], [14, -21.6, 13.6, -20, 12.4, -18.6], [-18.5, 7, -16, 6, -14, 6.4], [-16, 13.6, -14, 12, -12, 12],
+    [-7, 21.4, -6, 19, -4, 17.8], [7, 22, 7.4, 20, 9, 18.6], [16.6, 19.6, 16.6, 17.8, 17.8, 16],
+  ]) line(ctx, s, 1);
+
+  // Big round ear
+  solid(ctx, ellipsePath(-17.4, -6.4, 5, 6.7, 0.12), f.skin, { color: skinDark, dx: 1.4, dy: -0.6 }, 1.6);
+  line(ctx, [-19, -9.6, -14.2, -10, -15.6, -3], 1.3);
+
+  // Pale jaw first, the blue mask sits on top of it
+  const jaw = shape((p) => {
+    p.moveTo(-9, -4);
+    p.bezierCurveTo(-11, 1, -11.6, 9, -7.4, 13.4);
+    p.bezierCurveTo(-1, 17, 13, 17.4, 20, 12.6);
+    p.bezierCurveTo(24.6, 9, 24.4, 2, 23.8, -4);
+  });
+  solid(ctx, jaw, f.jaw, { color: mixHex(f.jaw, '#5a6b8c', 0.34), dx: 2.4, dy: -2.4 }, 1.6);
+  const mask = shape((p) => {
+    p.moveTo(-8.4, -13.6);
+    p.bezierCurveTo(-5, -20.4, 5.6, -21, 9.6, -16.4);
+    p.bezierCurveTo(13, -20.8, 21, -20, 23.4, -15.4);
+    p.bezierCurveTo(24.6, -10, 24.6, -5, 23.6, -0.6);
+    p.quadraticCurveTo(16, 1.6, 9, 0.6);
+    p.quadraticCurveTo(-1, 1.8, -8.2, -2.6);
+    p.quadraticCurveTo(-9, -8, -8.4, -13.6);
+  });
+  solid(ctx, mask, f.skin, { color: skinDark, dx: 1.8, dy: -1 }, 1.5);
+
+  const pinch = f.mood === 'effort' ? 1.8 : 0;
+  const raise = f.mood === 'happy' || f.mood === 'hurt' ? -1.2 : 0;
+  // Furrowed brow and the folds over and under each eye
+  line(ctx, [9.4, -16.6, 8.2, -13.6, 9.2, -10.6], 1.5);
+  line(ctx, [-6, -12 + raise, 1, -18.2 + raise, 8, -13 + raise + pinch], 1.4);
+  line(ctx, [-6.4, -14.6 + raise, 0.6, -20.4 + raise, 7.6, -15.6 + raise + pinch], 0.9, skinDark);
+  line(ctx, [11, -13 + raise + pinch, 17, -18 + raise, 23, -12.4 + raise], 1.4);
+  line(ctx, [-5.4, -4.6, 0.6, -1.8, 5.4, -3.4], 0.9);
+  line(ctx, [14.4, -3.2, 18.6, -2, 22.6, -4.4], 0.9);
+
+  if (f.shades) {
+    line(ctx, [-13, -11, 23, -11], 2.2);
+    const lens = shape((p) => {
+      p.roundRect(-6, -13.4, 14, 9, 2.4);
+      p.roundRect(11, -13.4, 12.4, 9, 2.4);
+    });
+    solid(ctx, lens, '#0b1020', undefined, 1);
+    line(ctx, [-2, -6.6, 2, -12], 1.5, '#e2e8f0');
+    line(ctx, [14, -6.6, 18, -12], 1.5, '#e2e8f0');
+  } else {
+    for (const [x, y, rx, ry] of [[1.6, -8.8, 7, 4], [17.2, -9, 6.3, 3.8]] as const) {
+      if (f.eyes === 'closed') {
+        line(ctx, [x - rx * 0.9, y, x, y + 4.4, x + rx * 0.9, y - 0.4], 1.7);
+        continue;
+      }
+      if (f.eyes === 'coins' || f.eyes === 'drops') {
+        const lens =
+          f.eyes === 'coins'
+            ? ellipsePath(x, y, 5.6, 5.6)
+            : shape((p) => {
+                p.moveTo(x, y - 8);
+                p.bezierCurveTo(x + 2, y - 3, x + 6, y - 1, x + 5.8, y + 2);
+                p.bezierCurveTo(x + 5, y + 7, x - 5, y + 7, x - 5.8, y + 2);
+                p.bezierCurveTo(x - 6, y - 1, x - 2, y - 3, x, y - 8);
+              });
+        solid(ctx, lens, f.eyes === 'coins' ? '#fde047' : '#e8fbff', { color: f.eyes === 'coins' ? '#d97706' : '#7dd3fc', dx: 1.6, dy: -1.4 }, 1.7);
+        if (f.eyes === 'coins') suiDrop(ctx, x, y, 3, '#92400e');
+        else line(ctx, [x + 2.4, y - 2.6, x - 4, y + 1, x + 1.6, y + 4], 2.2);
+        continue;
+      }
+      if (f.mood === 'ko' || f.mood === 'happy' || f.mood === 'hurt') {
+        drawEye(ctx, x, y, rx * 0.86, ry, { look: f.look, blink: 0, lidColor: f.skin, mood: f.mood });
+        continue;
+      }
+      const almond = shape((p) => {
+        p.moveTo(x - rx, y + 0.8);
+        p.bezierCurveTo(x - rx * 0.5, y - ry * 1.35, x + rx * 0.5, y - ry * 1.35, x + rx, y + 0.2);
+        p.bezierCurveTo(x + rx * 0.4, y + ry * 1.25, x - rx * 0.5, y + ry * 1.25, x - rx, y + 0.8);
+      });
+      if (f.eyes === 'glow') {
+        ctx.save();
+        ctx.shadowColor = f.glow ?? '#ffffff';
+        ctx.shadowBlur = 8;
+        ctx.fillStyle = '#ffffff';
+        ctx.fill(almond);
+        ctx.restore();
+        ink(ctx, almond, 0.7, darken(f.skin, 0.5));
+        ctx.fillStyle = '#ffffff';
+        ctx.fill(almond);
+        continue;
+      }
+      ink(ctx, almond, 0.8);
+      ctx.save();
+      ctx.clip(almond);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill(almond);
+      const px = x + clamp(f.look.x, -1, 1) * 2.4;
+      const py = y - 0.2 + f.look.y * 0.8;
+      ctx.fillStyle = '#05070d';
+      ctx.beginPath();
+      ctx.arc(px, py, 3.5, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(px - 1.1, py - 1.4, 1, 0, TAU);
+      ctx.fill();
+      const lid = Math.max(f.blink, f.eyes === 'sleepy' ? 0.5 : f.mood === 'effort' ? 0.3 : 0.12);
+      ctx.fillStyle = tint(mixHex(f.skin, skinDark, 0.3));
+      ctx.beginPath();
+      ctx.rect(x - rx, y - ry - 1, rx * 2, 1 + lid * ry * 2);
+      ctx.fill();
+      line(ctx, [x - rx, y - ry + lid * ry * 2, x + rx, y - ry + lid * ry * 2], 1.3);
+      ctx.restore();
+    }
+  }
+
+  // Button nose
+  const nose = shape((p) => {
+    p.moveTo(6.4, -6);
+    p.bezierCurveTo(5, -3, 3.6, -1.4, 5.4, 0.4);
+    p.bezierCurveTo(7.4, 1.8, 11.6, 1.8, 13.4, 0.2);
+    p.bezierCurveTo(14.8, -1.6, 12.8, -3.4, 12, -6);
+  });
+  ctx.fillStyle = tint(f.skin);
+  ctx.fill(nose);
+  line(ctx, [6, -4.6, 3.4, -0.4, 6.4, 1], 1.4);
+  line(ctx, [12.4, -4.6, 15.2, -0.6, 12.6, 1], 1.4);
+  ctx.fillStyle = INK;
+  ctx.beginPath();
+  ctx.ellipse(7.2, -1.6, 1.15, 1, 0.3, 0, TAU);
+  ctx.ellipse(11.6, -1.6, 1.15, 1, -0.3, 0, TAU);
+  ctx.fill();
+
+  // Enormous wavy lips
+  if (f.mood === 'happy' || f.mood === 'hurt' || f.mood === 'ko') {
+    const h = f.mood === 'happy' ? 9 : 6.4;
+    const lips = shape((p) => {
+      p.moveTo(-6.4, 3.4);
+      p.bezierCurveTo(0, 1, 4, 3.4, 9.4, 2);
+      p.bezierCurveTo(14, 3.4, 20, 1, 24.4, 3.6);
+      p.bezierCurveTo(23, 4 + h, 15, 5.6 + h, 9, 5.6 + h);
+      p.bezierCurveTo(2, 5.6 + h, -4.6, 4 + h, -6.4, 3.4);
+    });
+    solid(ctx, lips, f.skin, { color: skinDark, dx: 0.8, dy: -1.4 }, 1.5);
+    const gap = ellipsePath(9.4, 3.4 + h * 0.5, 10.6, h * 0.4);
+    ink(ctx, gap, 0.7);
+    ctx.save();
+    ctx.clip(gap);
+    ctx.fillStyle = '#5b1029';
+    ctx.fill(gap);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-4, 0, 28, 3.4 + h * 0.18);
+    ctx.fillStyle = '#ff7d92';
+    ctx.beginPath();
+    ctx.ellipse(9.4, 4 + h * 0.95, 6, h * 0.3, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  } else {
+    const open = f.teeth || f.mood === 'effort' ? 3 : 0;
+    const lower = shape((p) => {
+      p.moveTo(-7.2, 3.4);
+      p.bezierCurveTo(0, 6 + open, 14, 6.4 + open, 24.8, 4);
+      p.bezierCurveTo(23, 9.6 + open, 13, 10.4 + open, 6, 10 + open);
+      p.bezierCurveTo(-2, 9.6 + open, -6.4, 7 + open * 0.6, -7.2, 3.4);
+    });
+    solid(ctx, lower, f.skin, { color: skinDark, dx: 0.6, dy: -1.5 }, 1.5);
+    if (open) {
+      const teeth = shape((p) => {
+        p.moveTo(-5.4, 3.4);
+        p.quadraticCurveTo(9, 2.6, 23.6, 3.8);
+        p.quadraticCurveTo(9, 10.6, -5.4, 3.4);
+      });
+      ink(ctx, teeth, 0.7);
+      ctx.save();
+      ctx.clip(teeth);
+      ctx.fillStyle = '#fffdf2';
+      ctx.fill(teeth);
+      for (let i = 0; i < 7; i++) line(ctx, [-2 + i * 3.7, 1, -2 + i * 3.7, 9], 0.8);
+      line(ctx, [-6, 5, 25, 5.2], 0.8);
+      ctx.restore();
+    }
+    const upper = shape((p) => {
+      p.moveTo(-7.4, 3.6);
+      p.bezierCurveTo(-8.4, 0.6, -3, 1, 0.6, 1.4);
+      p.bezierCurveTo(4, 1.8, 6, 3.4, 9.2, 1.4);
+      p.bezierCurveTo(13, 0, 15, 2.6, 18.4, 1.6);
+      p.bezierCurveTo(22, 0.4, 26.4, 1.8, 25, 4.2);
+      p.bezierCurveTo(18, 5.4, 14, 3.8, 9.6, 5.2);
+      p.bezierCurveTo(4, 6.4, 0, 4.4, -7.4, 3.6);
+    });
+    solid(ctx, upper, f.skin, { color: skinDark, dx: 0.6, dy: -0.9 }, 1.4);
+    line(ctx, [2, 8.4 + open, 8, 9 + open, 14, 8.6 + open], 0.9, 'rgba(255,255,255,0.4)');
+  }
+}
+
 function drawYetiHead(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   const { fur, furShadow, skin } = look;
   const t = rig.time;
-  const skinDark = darken(skin, 0.26);
-  const skinLight = lighten(skin, 0.28);
   ctx.save();
-  ctx.translate(rig.head.x, rig.head.y);
+  ctx.translate(rig.head.x, rig.head.y - 1);
   ctx.rotate(rig.headTilt);
-
-  // Shaggy hood with the grey cel shadow wrapping the back of the head
-  const hood = furBlob(20, 21, 19, 5, 4, rig.sway + Math.sin(t * 2.2) * 0.12);
-  ink(ctx, hood);
-  ctx.save();
-  ctx.clip(hood);
-  ctx.fillStyle = tint(furShadow);
-  ctx.fill(hood);
-  ctx.fillStyle = tint(fur);
-  ctx.beginPath();
-  ctx.moveTo(-9, -32);
-  for (let i = 0; i < 7; i++) {
-    const y = -26 + i * 8;
-    const x = -9 + Math.sin(i * 0.8) * -4;
-    ctx.lineTo(x - 3.4, y);
-    ctx.lineTo(x + 1.5, y + 3);
-  }
-  ctx.lineTo(34, 34);
-  ctx.lineTo(34, -32);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  // Ear tucked into the fur
-  solid(ctx, ellipsePath(-10.5, 0, 3.6, 5, -0.15), skin, { color: skinDark, dx: 1.2, dy: 0 }, 1.5);
-  line(ctx, [-11.5, -2, -9, -1, -10.4, 2.2], 1.1);
-
-  // Long, heavy-browed face with the wide muzzle
-  const face = shape((p) => {
-    p.moveTo(-6.5, -11);
-    p.bezierCurveTo(-1, -17.5, 13, -17.5, 17.5, -11);
-    p.bezierCurveTo(20.5, -7, 18.5, -1, 19.5, 3);
-    p.bezierCurveTo(23, 9, 19, 17.5, 8.5, 17.5);
-    p.bezierCurveTo(-3, 17.5, -9, 12, -7.2, 4);
-    p.bezierCurveTo(-6.4, 0, -10, -6, -6.5, -11);
+  paintYetiHead(ctx, {
+    fur, furShadow, skin, t,
+    jaw: mixHex(fur, '#a9b0bd', 0.42),
+    sway: rig.sway,
+    mood: rig.mood,
+    look: gaze(rig),
+    blink: blinkAmount(t),
+    shades: look.variant === 'street',
   });
-  solid(ctx, face, skin, { color: skinDark, dx: 3, dy: -1.4 }, 1.7);
-  ctx.save();
-  ctx.clip(face);
-  ctx.fillStyle = tint(skinLight);
-  ctx.globalAlpha = 0.55;
-  ctx.beginPath();
-  ctx.ellipse(10, -12.5, 7, 2.6, 0.08, 0, TAU);
-  ctx.fill();
-  // Eye-socket shadow under the brow ridge
-  ctx.globalAlpha = 0.5;
-  ctx.fillStyle = tint(skinDark);
-  ctx.beginPath();
-  ctx.ellipse(1.2, -3.4, 7.4, 6.4, 0, 0, TAU);
-  ctx.ellipse(13.4, -3.4, 6, 6, 0, 0, TAU);
-  ctx.fill();
-  ctx.restore();
-
-  const look2 = gaze(rig);
-  const blink = blinkAmount(t);
-  if (look.variant === 'street') {
-    const shades = shape((p) => {
-      p.roundRect(-5.5, -8, 11.5, 8.4, 2);
-      p.roundRect(8, -8, 10.5, 8.4, 2);
-    });
-    line(ctx, [-9, -6, 18, -6], 2.4);
-    solid(ctx, shades, '#0b1020', undefined, 1);
-    line(ctx, [-2.5, -2, 1, -6.4], 1.5, '#e2e8f0');
-    line(ctx, [10.5, -2, 14, -6.4], 1.5, '#e2e8f0');
-  } else {
-    // Bags under the eyes: permanently unbothered
-    line(ctx, [-4, 2.4, 1, 4.6, 6, 2.2], 1.1, skinDark);
-    line(ctx, [9.6, 2.4, 13.6, 4.4, 17.6, 2], 1.1, skinDark);
-    const eye: EyeOpts = { lid: 0.36, look: look2, blink, lidColor: mixHex(skin, skinDark, 0.35), mood: rig.mood, pupil: 0.74 };
-    drawEye(ctx, 1, -2.4, 5.6, 4.5, eye);
-    drawEye(ctx, 13.4, -2.4, 4.7, 4.3, eye);
-  }
-
-  // Heavy brows that react to the mood
-  const raise = rig.mood === 'happy' || rig.mood === 'hurt' ? -2 : rig.mood === 'effort' ? 1.6 : Math.sin(t * 0.8) * 0.5;
-  const pinch = rig.mood === 'effort' ? 2.4 : rig.mood === 'hurt' ? -2 : 0;
-  line(ctx, [-6, -8 + raise, 0, -11.4 + raise, 6, -8 + raise + pinch], 2.7);
-  line(ctx, [9.4, -8 + raise + pinch, 14, -11.2 + raise, 18.4, -7.8 + raise], 2.6);
-
-  // Nose
-  line(ctx, [6.4, -3, 7.4, 1.5, 5.8, 4.4], 1.1, skinDark);
-  ctx.fillStyle = INK;
-  ctx.beginPath();
-  ctx.ellipse(7, 5.1, 1.25, 0.95, 0.35, 0, TAU);
-  ctx.ellipse(10.9, 5.1, 1.2, 0.9, -0.35, 0, TAU);
-  ctx.fill();
-
-  // Big two-tone lips
-  if (rig.mood === 'chill') {
-    const lip = shape((p) => {
-      p.moveTo(-4, 10.6);
-      p.bezierCurveTo(1, 7.2, 7, 8.4, 9, 8.8);
-      p.bezierCurveTo(12, 7.6, 17, 7.4, 20, 9.2);
-      p.bezierCurveTo(20, 14.6, 13, 15.6, 8, 15.2);
-      p.bezierCurveTo(1, 15, -3.4, 13.6, -4, 10.6);
-    });
-    solid(ctx, lip, mixHex(skin, '#5b6f9c', 0.38), { color: darken(skin, 0.42), dx: 0.8, dy: -1.2 }, 1.1);
-    line(ctx, [-3.6, 10.6, 8, 13.4, 19.8, 9.4], 1.6);
-    line(ctx, [4, 14, 10, 14.4], 0.9, 'rgba(255,255,255,0.4)');
-  } else {
-    drawMouth(ctx, 8, 10.4, 7.4, rig.mood, t);
-  }
-
-  // Fringe falls over the forehead
-  const fringe = shape((p) => {
-    p.moveTo(-11, -8);
-    const tips = [-8, -4.4, -0.8, 3, 7, 11, 15, 18.4];
-    tips.forEach((x, i) => {
-      const s = rig.sway * 1.6;
-      p.lineTo(x + s, -10.4 - Math.sin((i / 7) * Math.PI) * 3.4 + (i % 2) * 1.8);
-      p.lineTo(x + 1.9, -14.4 - Math.sin((i / 7) * Math.PI) * 2.4);
-    });
-    p.lineTo(17, -18);
-    p.lineTo(-9, -18);
-  });
-  ctx.fillStyle = tint(fur);
-  ctx.fill(fringe);
-  ctx.save();
-  ctx.clip(face);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 1.5;
-  ctx.stroke(fringe);
-  ctx.restore();
 
   if (look.variant === 'neon') {
     ctx.strokeStyle = INK;
     ctx.lineWidth = 7;
     ctx.beginPath();
-    ctx.arc(-1, -2, 23, Math.PI * 1.04, Math.PI * 1.74);
+    ctx.arc(-1, -4, 23, Math.PI * 1.04, Math.PI * 1.74);
     ctx.stroke();
     ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 3.4;
     ctx.stroke();
-    solid(ctx, ellipsePath(-13, 0, 6, 8.6), '#38bdf8', { color: '#0369a1', dx: 2, dy: -1 });
-    solid(ctx, ellipsePath(-13, 0, 2.6, 4), '#e0f2fe', undefined, 0.8);
+    solid(ctx, ellipsePath(-17, -5, 6, 8.6), '#38bdf8', { color: '#0369a1', dx: 2, dy: -1 });
+    solid(ctx, ellipsePath(-17, -5, 2.6, 4), '#e0f2fe', undefined, 0.8);
   }
   if (look.variant === 'ronin') {
     ctx.save();
-    ctx.translate(0, -21);
+    ctx.translate(1, -27);
     drawHeadband(ctx, rig, '#fb7185');
     ctx.restore();
   }
@@ -1106,13 +1253,173 @@ function drawYetiHead(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
     if (p < 1) {
       ctx.fillStyle = `rgba(224, 242, 254, ${0.42 * (1 - p)})`;
       ctx.beginPath();
-      ctx.arc(24 + p * 13, 9 - p * 5, 2 + p * 4, 0, TAU);
-      ctx.arc(28 + p * 17, 7 - p * 8, 1.4 + p * 3, 0, TAU);
+      ctx.arc(28 + p * 13, 6 - p * 5, 2 + p * 4, 0, TAU);
+      ctx.arc(32 + p * 17, 4 - p * 8, 1.4 + p * 3, 0, TAU);
       ctx.fill();
     }
   }
-  drawHat(ctx, rig, look, -19, 20);
+  ctx.translate(3, 0);
+  drawHat(ctx, rig, look, -20, 21);
   ctx.restore();
+}
+
+/* ------------------------------------------------------------------ */
+/* Mystic yetis: every power-up is one of them                         */
+/* ------------------------------------------------------------------ */
+
+export type MysticKind = 'shield' | 'rage' | 'magnet' | 'heal' | 'slow_mo' | 'mega_shot' | 'frost_blade' | 'triple_shot';
+
+interface MysticLook {
+  sky: [string, string];
+  ring: string;
+  fur: string;
+  furShadow: string;
+  skin: string;
+  jaw: string;
+  eyes?: MysticEyes;
+  glow?: string;
+  teeth?: boolean;
+}
+
+export const MYSTIC_LOOKS: Record<MysticKind, MysticLook> = {
+  shield: { sky: ['#e0f7ff', '#4aa9e8'], ring: '#7dd3fc', fur: '#d6f3ff', furShadow: '#86c9f2', skin: '#3f8fd6', jaw: '#aadcf7', eyes: 'glow', glow: '#7dd3fc' },
+  rage: { sky: ['#5a1405', '#150a08'], ring: '#fb923c', fur: '#ffb52e', furShadow: '#f0641a', skin: '#ff8420', jaw: '#ffd75a', eyes: 'glow', glow: '#fff3b0', teeth: true },
+  magnet: { sky: ['#7c3aed', '#2e1065'], ring: '#fcd34d', fur: '#ffdb57', furShadow: '#d48f13', skin: '#a8620f', jaw: '#ffe9a3', eyes: 'coins' },
+  heal: { sky: ['#fbcfe8', '#6ee7b7'], ring: '#4ade80', fur: '#eafff0', furShadow: '#9fdcb4', skin: '#48ad72', jaw: '#c9efd4', eyes: 'closed' },
+  slow_mo: { sky: ['#312e81', '#0b0a2a'], ring: '#a78bfa', fur: '#b49cff', furShadow: '#6a49d6', skin: '#4338ca', jaw: '#9d8cf0', eyes: 'sleepy' },
+  mega_shot: { sky: ['#334155', '#0b1120'], ring: '#fde047', fur: '#5b6b8c', furShadow: '#2c3852', skin: '#f2c21a', jaw: '#93a1ba', eyes: 'glow', glow: '#fde047', teeth: true },
+  frost_blade: { sky: ['#c4ec6a', '#6fae32'], ring: '#d9f99d', fur: '#ffffff', furShadow: '#c3c9d8', skin: '#b79be0', jaw: '#e4d9f2', eyes: 'closed', teeth: true },
+  triple_shot: { sky: ['#93d2ff', '#2f7df0'], ring: '#38bdf8', fur: '#4fb0ff', furShadow: '#1f73e6', skin: '#2563d8', jaw: '#8bdcff', eyes: 'drops' },
+};
+
+/** Scenery behind (`back`) or gear in front of a mystic yeti's head. */
+function mysticExtras(ctx: Ctx, kind: MysticKind, back: boolean): void {
+  const flame = (x: number, y: number, s: number, c: string) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.moveTo(x, y - s * 2);
+    ctx.quadraticCurveTo(x + s * 1.3, y - s * 0.3, x + s * 0.7, y + s * 0.6);
+    ctx.quadraticCurveTo(x, y + s * 1.2, x - s * 0.7, y + s * 0.6);
+    ctx.quadraticCurveTo(x - s * 1.1, y - s * 0.4, x, y - s * 2);
+    ctx.fill();
+  };
+  const bolt = (x: number, y: number, s: number) =>
+    solid(ctx, shape((p) => [[2, -8], [-4, 1], [0, 1], [-2, 8], [5, -2], [1, -2], [4, -8]].forEach(([a, b]) => p.lineTo(x + a * s, y + b * s))), '#fde047', undefined, 1);
+  if (back) {
+    if (kind === 'rage') for (let i = 0; i < 9; i++) flame(-32 + i * 8, 12 - noise(i, 3) * 42, 3 + noise(i, 8) * 5, i % 2 ? '#f97316' : '#fbbf24');
+    if (kind === 'slow_mo') {
+      ctx.fillStyle = '#fef9c3';
+      for (let i = 0; i < 16; i++) ctx.fillRect(-34 + noise(i, 1) * 68, -34 + noise(i, 2) * 60, 1.6, 1.6);
+      ctx.beginPath();
+      ctx.arc(-21, -23, 7, 0, TAU);
+      ctx.fill();
+    }
+    if (kind === 'mega_shot') {
+      bolt(-25, -20, 1.3);
+      bolt(31, -14, 1);
+    }
+    if (kind === 'frost_blade') {
+      line(ctx, [-30, -30, 26, 30], 5.4);
+      line(ctx, [-30, -30, 26, 30], 2.6, '#e2e8f0');
+    }
+    if (kind === 'triple_shot') {
+      for (let i = 0; i < 9; i++) suiDrop(ctx, -32 + noise(i, 4) * 64, -32 + noise(i, 6) * 48, 1.6 + noise(i, 2) * 2.6, '#e0f2fe');
+    }
+    if (kind === 'heal') {
+      for (let i = 0; i < 8; i++) {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(-32 + noise(i, 4) * 64, -30 + noise(i, 5) * 56, 3.2, 1.8, i, 0, TAU);
+        ctx.fill();
+      }
+    }
+    return;
+  }
+  if (kind === 'shield') {
+    for (const [x, h, a] of [[-10, 11, -0.4], [-2, 15, -0.15], [8, 17, 0], [17, 12, 0.25]] as const) {
+      ctx.save();
+      ctx.translate(x, -19);
+      ctx.rotate(a);
+      solid(ctx, shape((p) => { p.moveTo(-3.6, 2); p.lineTo(-2.6, -h * 0.6); p.lineTo(0, -h); p.lineTo(3, -h * 0.55); p.lineTo(3.6, 2); }), '#f0fbff', { color: '#7cc7f0', dx: 2.4, dy: 0 }, 1.4);
+      ctx.restore();
+    }
+  } else if (kind === 'rage') {
+    for (const [x, s] of [[-9, 5], [-1, 7], [8, 8.4], [16, 6.4]] as const) {
+      flame(x, -20, s, '#f0641a');
+      flame(x, -19, s * 0.6, '#ffe27a');
+    }
+  } else if (kind === 'heal') {
+    for (let i = 0; i < 5; i++) solid(ctx, ellipsePath(-8 + Math.cos((i / 5) * TAU) * 5, -20 + Math.sin((i / 5) * TAU) * 5, 4, 4), '#f9a8d4', undefined, 1);
+    solid(ctx, ellipsePath(-8, -20, 2.8, 2.8), '#fde047', undefined, 0.8);
+  } else if (kind === 'slow_mo') {
+    ctx.fillStyle = '#fef9c3';
+    ctx.font = '800 11px Oxanium, sans-serif';
+    ctx.fillText('z', 24, -18);
+    ctx.font = '800 8px Oxanium, sans-serif';
+    ctx.fillText('z', 31, -26);
+  } else if (kind === 'frost_blade') {
+    // Wide straw hat with a scar under the brim
+    line(ctx, [-3, -14, 1, -3], 1.6, '#e11d48');
+    const hat = shape((p) => {
+      p.moveTo(-28, -10);
+      p.quadraticCurveTo(-8, -20, 5, -35);
+      p.quadraticCurveTo(20, -20, 37, -11);
+      p.quadraticCurveTo(6, -4, -28, -10);
+    });
+    solid(ctx, hat, '#b8694a', { color: '#8a4630', dx: 5, dy: -2 }, 1.8);
+    for (const x of [-15, -5, 5, 15, 25]) line(ctx, [5, -33, x, -9], 1, '#6d3423');
+  } else if (kind === 'magnet') {
+    ctx.save();
+    ctx.translate(4, 24);
+    solid(ctx, ellipsePath(0, 0, 6.4, 6.4), '#fde047', { color: '#d97706', dx: 1.6, dy: -1.6 }, 1.6);
+    suiDrop(ctx, 0, 0, 3.4, '#92400e');
+    ctx.restore();
+  } else if (kind === 'mega_shot') {
+    bolt(-15, 17, 0.9);
+  }
+}
+
+const mysticSprites = new Map<string, HTMLCanvasElement>();
+
+/** A framed mystic yeti, drawn once per size and then reused. */
+export function mysticSprite(kind: MysticKind, px = 144): HTMLCanvasElement {
+  const key = `${kind}:${px}`;
+  const hit = mysticSprites.get(key);
+  if (hit) return hit;
+  const canvas = document.createElement('canvas');
+  canvas.width = px;
+  canvas.height = px;
+  const ctx = canvas.getContext('2d')!;
+  const m = MYSTIC_LOOKS[kind];
+  ctx.scale(px / 88, px / 88);
+  ctx.translate(44, 46);
+  const disc = ellipsePath(0, 0, 36, 36);
+  const g = ctx.createLinearGradient(0, -36, 0, 36);
+  g.addColorStop(0, m.sky[0]);
+  g.addColorStop(1, m.sky[1]);
+  ink(ctx, disc, 4.6);
+  ink(ctx, disc, 2.8, m.ring);
+  ctx.fillStyle = g;
+  ctx.fill(disc);
+  ctx.save();
+  // Hair and hats may break out of the top of the frame
+  ctx.beginPath();
+  ctx.rect(-44, -46, 88, 50);
+  ctx.arc(0, 0, 36, 0, Math.PI);
+  ctx.clip();
+  ctx.save();
+  ctx.clip(disc);
+  mysticExtras(ctx, kind, true);
+  ctx.translate(-2, 40);
+  solid(ctx, furBlob(27, 19, 20, 4, 5, 0), m.fur, { color: m.furShadow, dx: 6, dy: -4 }, 1.8);
+  ctx.restore();
+  ctx.translate(-1, 3);
+  ctx.scale(1.02, 1.02);
+  paintYetiHead(ctx, { ...m, t: 0, sway: 0, mood: 'chill', look: { x: 0.2, y: 0 }, blink: 0 });
+  mysticExtras(ctx, kind, false);
+  ctx.restore();
+  mysticSprites.set(key, canvas);
+  return canvas;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1223,47 +1530,70 @@ function drawWalrusHead(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   }
   if (rig.mood !== 'chill') drawMouth(ctx, 9, 15, 4, rig.mood, t);
 
-  // Shades: they hop when he takes a hit
+  // Wide dive goggles: they hop when he takes a hit
   ctx.save();
   if (rig.mood === 'hurt' || rig.mood === 'ko') {
     const eye: EyeOpts = { look: { x: 0, y: 0 }, blink: 0, lidColor: hide, mood: rig.mood };
     drawEye(ctx, 2, -6, 4, 4, eye);
     drawEye(ctx, 14, -6, 3.6, 4, eye);
-    ctx.translate(0, -8);
+    ctx.translate(0, -9);
     ctx.rotate(-0.18);
   }
-  line(ctx, [-17, -8.5, 18, -8.5], 3.4);
-  const shades = shape((p) => {
-    p.roundRect(-5, -11, 13, 8.6, 2.4);
-    p.roundRect(10.4, -11, 10.6, 8.6, 2.4);
+  line(ctx, [-19, -9, -8, -9], 8);
+  line(ctx, [-18.4, -9, -8, -9], 4.6, tint('#334155'));
+  const frame = shape((p) => {
+    p.moveTo(-9, -13);
+    p.quadraticCurveTo(7, -18.5, 21, -13.6);
+    p.quadraticCurveTo(25, -9, 22, -2.6);
+    p.quadraticCurveTo(17, 0.6, 12.4, -2.4);
+    p.quadraticCurveTo(9.4, -4.6, 6.6, -2.2);
+    p.quadraticCurveTo(0, 1.4, -8, -1.8);
+    p.quadraticCurveTo(-11.6, -7, -9, -13);
   });
-  const g = ctx.createLinearGradient(0, -11, 4, -2);
-  g.addColorStop(0, '#080c18');
-  g.addColorStop(1, '#34406b');
-  ink(ctx, shades, 2.1);
-  ctx.strokeStyle = '#c4b5fd';
-  ctx.lineWidth = 2.2;
-  ctx.stroke(shades);
+  const g = ctx.createLinearGradient(-6, -15, 18, 0);
+  g.addColorStop(0, '#0f2f4a');
+  g.addColorStop(0.55, '#1c7f9c');
+  g.addColorStop(1, '#7ff0e0');
+  ink(ctx, frame, 2.8);
+  ctx.strokeStyle = tint('#f1f5f9');
+  ctx.lineWidth = 3.2;
+  ctx.stroke(frame);
   ctx.fillStyle = g;
-  ctx.fill(shades);
+  ctx.fill(frame);
   ctx.save();
-  ctx.clip(shades);
+  ctx.clip(frame);
+  const eyeLook = gaze(rig);
+  const shut = blinkAmount(t, 0.8);
+  for (const x of [1, 15]) {
+    ctx.fillStyle = 'rgba(236,254,255,0.92)';
+    ctx.beginPath();
+    ctx.ellipse(x + eyeLook.x * 0.8, -7.6, 3.3, 3.5 * (1 - shut * 0.9), 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#071521';
+    ctx.beginPath();
+    ctx.ellipse(x + eyeLook.x * 1.7, -7.4, 1.8, 2 * (1 - shut * 0.9), 0, 0, TAU);
+    ctx.fill();
+  }
   const glint = ((t * 9) % 60) - 18;
-  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
   ctx.beginPath();
-  ctx.moveTo(glint, -12);
-  ctx.lineTo(glint + 3, -12);
-  ctx.lineTo(glint - 2, 0);
-  ctx.lineTo(glint - 5, 0);
+  ctx.moveTo(glint, -18);
+  ctx.lineTo(glint + 3, -18);
+  ctx.lineTo(glint - 4, 2);
+  ctx.lineTo(glint - 7, 2);
   ctx.fill();
   ctx.restore();
   ctx.restore();
 
   if (!look.hatId || look.hatId === 'hat_none' || look.hatId === 'hat_goggles') {
-    ctx.save();
-    ctx.translate(1, -21 + rig.lift * 2);
-    drawBeanie(ctx, '#1f2937', false);
-    ctx.restore();
+    // Three stubborn tufts on a bald dome
+    for (const [x, a, h] of [[-3, -0.5, 9], [1, -0.05, 12], [5, 0.45, 8.5]] as const) {
+      ctx.save();
+      ctx.translate(x, -20);
+      ctx.rotate(a + rig.sway * 0.25 + Math.sin(t * 2.4 + x) * 0.05);
+      solid(ctx, shape((p) => { p.moveTo(-3, 2); p.quadraticCurveTo(-4, -h * 0.6, 1, -h); p.quadraticCurveTo(3.6, -h * 0.4, 3, 2); }), hide, { color: dark, dx: 1.6, dy: 0 }, 1.6);
+      ctx.restore();
+    }
   } else {
     drawHat(ctx, rig, look, -20, 19);
   }
@@ -1368,11 +1698,23 @@ function drawSquid(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   }
   ctx.restore();
   // White arch from the crew emblem frames the face
-  line(ctx, [-9, 7, -10, -1, -5, -8, 4, -11.4, 13, -8.4, 17.4, -1, 16.4, 6], 3, tint('#fff1f2'));
+  const arch = new Path2D();
+  arch.moveTo(-15, 8);
+  arch.quadraticCurveTo(-8, 12, -8, 4);
+  arch.lineTo(-8, -5);
+  arch.bezierCurveTo(-7, -18, 18, -18, 18, -5);
+  arch.lineTo(18, 4);
+  arch.quadraticCurveTo(18, 11, 22, 8);
+  ctx.save();
+  ctx.clip(mantle);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = tint('#ffffff');
+  ctx.lineWidth = 4.2;
+  ctx.stroke(arch);
+  ctx.restore();
   const eye: EyeOpts = { look: gaze(rig), blink: blinkAmount(t, 1.3), lidColor: hide, mood: rig.mood, iris: accent, pupil: 0.66 };
-  drawEye(ctx, -1, 0, 5.4, 6.2, eye);
-  drawEye(ctx, 11.6, 0, 4.7, 6, eye);
-  drawMouth(ctx, 6, 9, 2.8, rig.mood, t);
+  drawEye(ctx, 5.4, -2.6, 7.6, 7.8, eye);
+  drawMouth(ctx, 5.6, 9, 3, rig.mood, t);
   drawHat(ctx, rig, look, -25, 14);
   ctx.restore();
 
@@ -1470,6 +1812,17 @@ function drawDroplet(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
 /* Scallop                                                             */
 /* ------------------------------------------------------------------ */
 
+/** Two pointed shell ears on the hinge. */
+function shellEars(ctx: Ctx, r: number, pearl: string): void {
+  for (const [x, y, a] of [[-r * 0.36, -r * 0.92, -0.5], [r * 0.46, -r * 0.9, 0.55]] as const) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(a);
+    solid(ctx, shape((p) => { p.moveTo(-r * 0.27, r * 0.3); p.quadraticCurveTo(-r * 0.2, -r * 0.24, 0, -r * 0.4); p.quadraticCurveTo(r * 0.24, -r * 0.1, r * 0.27, r * 0.3); }), lighten(pearl, 0.75), { color: pearl, dx: r * 0.12, dy: 0 }, 2);
+    ctx.restore();
+  }
+}
+
 function fan(r: number, ribs: number, squash: number): Path2D {
   return shape((p) => {
     p.moveTo(-r * 0.24, 0);
@@ -1495,8 +1848,7 @@ function drawValve(ctx: Ctx, r: number, squash: number, pearl: string, trim: str
   const g = ctx.createRadialGradient(r * 0.3, -r * 0.5, 1, 0, 0, r * 1.2);
   g.addColorStop(0, tint('#ffffff'));
   g.addColorStop(0.45, tint(pearl));
-  g.addColorStop(0.8, tint(mixHex(pearl, '#f9a8d4', 0.35)));
-  g.addColorStop(1, tint(mixHex(pearl, '#818cf8', 0.4)));
+  g.addColorStop(1, tint(mixHex(pearl, '#475075', 0.42)));
   solid(ctx, path, g);
   ctx.save();
   ctx.clip(path);
@@ -1504,7 +1856,7 @@ function drawValve(ctx: Ctx, r: number, squash: number, pearl: string, trim: str
   ctx.fillRect(-r * 1.3, -r * 1.4, r * 0.85, r * 1.6);
   for (let i = 1; i < 7; i++) {
     const a = Math.PI + (i / 7) * Math.PI;
-    line(ctx, [Math.cos(a) * r * 0.24, Math.sin(a) * r * 0.12, Math.cos(a) * r, Math.sin(a) * r * squash], 1.3, mixHex(pearl, '#5b4a8a', 0.55));
+    line(ctx, [Math.cos(a) * r * 0.24, Math.sin(a) * r * 0.12, Math.cos(a) * r, Math.sin(a) * r * squash], 1.7, '#252b45');
   }
   ctx.strokeStyle = tint(trim);
   ctx.lineWidth = 2.4;
@@ -1562,7 +1914,7 @@ function drawShellHero(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   ctx.restore();
   // Soft mantle with the eyes peeking between the valves
   const inner = ellipsePath(1, 0, 18.5, gap * 0.78);
-  solid(ctx, inner, '#0f3f4c', { color: '#082732', dx: 2, dy: 2 }, 1.8);
+  solid(ctx, inner, '#1d2750', { color: '#121836', dx: 2, dy: 2 }, 1.8);
   ctx.save();
   ctx.clip(inner);
   ctx.fillStyle = tint(skin);
@@ -1577,8 +1929,12 @@ function drawShellHero(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   ctx.save();
   ctx.translate(-1, -gap * 0.52);
   ctx.rotate(-clack * 0.55 + rig.sway * 0.08);
+  shellEars(ctx, 22, pearl);
   drawValve(ctx, 22, 1.02, pearl, accent, false);
-  solid(ctx, ellipsePath(1, -4, 3.8, 3.8), '#fffaf0', { color: '#e9d5ff', dx: 1, dy: -1 }, 1.4);
+  ctx.fillStyle = 'rgba(255,255,255,0.8)';
+  ctx.beginPath();
+  ctx.ellipse(8, -17, 6.4, 2.6, 0.35, 0, TAU);
+  ctx.fill();
   ctx.restore();
   drawHat(ctx, rig, look, -30, 14);
   ctx.restore();
@@ -1593,7 +1949,8 @@ function drawShellHero(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
 function drawWhale(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   const { fur: hide, accent } = look;
   const t = rig.time;
-  const belly = '#dbeafe';
+  const belly = mixHex(hide, '#d9fff0', 0.72);
+  const crease = mixHex(hide, '#d9fff0', 0.3);
   const dark = darken(hide, 0.4);
   const near: TubeStyle = { base: hide, shadow: dark, gloss: 0.3 };
   const far: TubeStyle = { base: darken(hide, 0.28), shadow: darken(hide, 0.5) };
@@ -1649,7 +2006,7 @@ function drawWhale(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
     ctx.beginPath();
     ctx.ellipse(14, -15, 12.5, 24, 0.08, 0, TAU);
     ctx.fill();
-    for (let i = 0; i < 5; i++) line(ctx, [4, -29 + i * 7, 13, -27 + i * 7, 24, -30 + i * 7], 1.1, '#93b4de');
+    for (let i = 0; i < 5; i++) line(ctx, [4, -29 + i * 7, 13, -27 + i * 7, 24, -30 + i * 7], 1.1, crease);
   });
   ctx.restore();
   if (look.outfitId !== 'outfit_none' && look.outfitId !== 'outfit_hoodie') drawOutfit(ctx, rig, look, widths);
@@ -1705,11 +2062,14 @@ function drawWhale(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   ctx.strokeStyle = INK;
   ctx.lineWidth = 1.9;
   ctx.stroke(jaw);
-  for (let i = 0; i < 4; i++) line(ctx, [-3 + i * 6, 11 + open, 0 + i * 6, 15, 2 + i * 5.4, 20], 1.1, '#93b4de');
-  ctx.fillStyle = 'rgba(255,255,255,0.3)';
-  ctx.beginPath();
-  ctx.ellipse(14, -14, 7.5, 2.7, 0.4, 0, TAU);
-  ctx.fill();
+  for (let i = 0; i < 4; i++) line(ctx, [-3 + i * 6, 11 + open, 0 + i * 6, 15, 2 + i * 5.4, 20], 1.1, crease);
+  // Glassy facets catch the light like the emerald original
+  for (const [x, y, rx, ry, a, o] of [[13, -15, 8, 2.4, 0.4, 0.55], [-11, -13, 6.4, 2, -0.7, 0.38], [-15, 3, 2, 6, 0.1, 0.3], [23, -6, 1.6, 4, -0.3, 0.45]]) {
+    ctx.fillStyle = `rgba(190,255,226,${o})`;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, a, 0, TAU);
+    ctx.fill();
+  }
   ctx.restore();
   const eye: EyeOpts = { lid: 0.26, look: gaze(rig), blink: blinkAmount(t, 1.9), lidColor: darken(hide, 0.14), mood: rig.mood, iris: accent, pupil: 0.55 };
   drawEye(ctx, 3, -4, 4.3, 4.3, eye);
@@ -1797,7 +2157,7 @@ function drawFish(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
     ctx.save();
     ctx.clip(torsoPath);
     inTorso(ctx, rig, () => {
-      ctx.fillStyle = tint('#fff3d6');
+      ctx.fillStyle = tint('#e6f1fb');
       ctx.beginPath();
       ctx.ellipse(12, -13, 9, 21, 0.05, 0, TAU);
       ctx.fill();
@@ -1829,6 +2189,16 @@ function drawFish(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   });
   solid(ctx, head, hide, { color: dark, dx: 5, dy: -2 });
   scales(head, -20, -9, 16, 26);
+  ctx.save();
+  ctx.clip(head);
+  ctx.fillStyle = tint('#e6f1fb');
+  ctx.beginPath();
+  ctx.moveTo(-8, 22);
+  ctx.quadraticCurveTo(-4, 7, 10, 7);
+  ctx.lineTo(28, 7);
+  ctx.lineTo(28, 22);
+  ctx.fill();
+  ctx.restore();
   line(ctx, [-6, -6, -11.5, 3, -6, 12], 2);
   const flap = Math.sin(t * 8) * 3;
   drawFin(ctx, [[-19, 3 + flap], [-21, 9 + flap], [-16, 14 + flap * 0.6]], finColor, { x: -8, y: 6 });
@@ -1836,13 +2206,25 @@ function drawFish(ctx: Ctx, rig: CharacterRig, look: HeroLook): void {
   // Rubbery lips
   if (rig.mood === 'chill' || rig.mood === 'effort') {
     const pout = Math.max(0, Math.sin(t * 2.4)) * 1.3;
-    solid(ctx, ellipsePath(19 + pout, 9.6, 6.4, 3), accent, { color: darken(accent, 0.3), dx: 0.6, dy: -1.1 }, 1.5);
-    solid(ctx, ellipsePath(20 + pout, 5.6, 6.2, 2.9), accent, { color: darken(accent, 0.22), dx: 0.6, dy: -1.1 }, 1.5);
+    const lower = shape((p) => {
+      p.moveTo(1, 7.4);
+      p.bezierCurveTo(8, 11, 18, 11, 26 + pout, 6.6);
+      p.bezierCurveTo(27 + pout, 13, 14, 15.6, 7, 13.6);
+      p.bezierCurveTo(3, 12.6, 0, 10.4, 1, 7.4);
+    });
+    solid(ctx, lower, accent, { color: darken(accent, 0.3), dx: 0.6, dy: -1.3 }, 1.5);
+    const upper = shape((p) => {
+      p.moveTo(0.4, 7.6);
+      p.bezierCurveTo(4, 3.4, 10, 5.4, 14, 5);
+      p.bezierCurveTo(18, 2.4, 26 + pout, 2.4, 27.4 + pout, 6);
+      p.bezierCurveTo(20, 9.8, 9, 10, 0.4, 7.6);
+    });
+    solid(ctx, upper, accent, { color: darken(accent, 0.22), dx: 0.6, dy: -1 }, 1.5);
   } else drawMouth(ctx, 14, 7, 5.4, rig.mood, t);
 
   // Bulging, not-quite-aligned eyes
   const lk = gaze(rig);
-  const base: EyeOpts = { lid: 0.12, look: lk, blink: blinkAmount(t, 0.4), lidColor: hide, mood: rig.mood, pupil: 0.44 };
+  const base: EyeOpts = { lid: 0.34, look: lk, blink: blinkAmount(t, 0.4), lidColor: hide, mood: rig.mood, pupil: 0.56 };
   if (rig.mood === 'chill' || rig.mood === 'effort') {
     solid(ctx, ellipsePath(3, -8, 9, 9.6), hide, { color: dark, dx: 1.5, dy: -1 }, 1.4);
     solid(ctx, ellipsePath(17, -8.6, 7.8, 8.8), hide, { color: dark, dx: 1.5, dy: -1 }, 1.4);

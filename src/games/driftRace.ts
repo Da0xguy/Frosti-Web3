@@ -1053,14 +1053,14 @@ export class DriftRace implements StageEngine {
     const me = this.me;
     soundEngine.playPickup('power');
     this.fx.ring(me.s, me.lane, me.y + 34, 80, '#7dd3fc');
-    const tell: Record<typeof kind, [string, string]> = {
-      shield: ['Shield up', '#38bdf8'],
-      magnet: ['Coin magnet', '#c084fc'],
-      heal: ['Repaired', '#4ade80'],
-      rage: ['Overdrive engine', '#fb923c'],
-      slow_mo: ['Slow-mo stored', '#22d3ee'],
-      mega_shot: ['Mega blast stored', '#facc15'],
-      triple_shot: ['Weapon boost', '#fb7185'],
+    const tell: Record<typeof kind, [string, string, string]> = {
+      shield: ['Glacier Yeti', '#38bdf8', 'Frost shield'],
+      magnet: ['Midas Yeti', '#fbbf24', 'Pulls in coins'],
+      heal: ['Blossom Yeti', '#4ade80', 'Repaired'],
+      rage: ['Ember Yeti', '#fb923c', 'Hits harder'],
+      slow_mo: ['Dream Yeti', '#c4b5fd', 'Slow-mo stored'],
+      mega_shot: ['Storm Yeti', '#facc15', 'Mega blast stored'],
+      triple_shot: ['Tide Yeti', '#7dd3fc', 'Weapon boost'],
     };
     if (kind === 'shield') me.shieldT = 9;
     else if (kind === 'magnet') me.magnetT = 9;
@@ -1070,7 +1070,7 @@ export class DriftRace implements StageEngine {
       me.tripleT = 10;
       this.ammo = this.ammoMax;
     } else this.stored = kind;
-    this.banner.show(tell[kind][0], '', tell[kind][1], 0.9);
+    this.banner.show(tell[kind][0], tell[kind][2], tell[kind][1], 1);
   }
 
   private stepShots(dt: number): void {

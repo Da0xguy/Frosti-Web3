@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://frosti-web3.onrender.com/api/:path*" },
+    { "source": "/auth/:path*", "destination": "https://frosti-web3.onrender.com/auth/:path*" },
+    { "source": "/progress", "destination": "https://frosti-web3.onrender.com/progress" },
+    { "source": "/progress/:path*", "destination": "https://frosti-web3.onrender.com/progress/:path*" }
+  ]
+}

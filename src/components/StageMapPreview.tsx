@@ -2,7 +2,9 @@ import React, { useMemo } from 'react';
 import type { GameModeId, LevelConfig } from '../types';
 import { buildQuestMap } from '../games/questMaps';
 import { bendAt, buildRaceTrack } from '../games/raceTracks';
-import { DECK_FLOORS, RAID_FLOOR_Y, RunCourse, buildRaidMap, buildStationMap } from '../lib/stageMaps';
+import { DASH_LANES, DashCourse } from '../games/dashCourse';
+import { buildOrbitMap } from '../games/orbitMaps';
+import { DECK_FLOORS, RAID_FLOOR_Y, buildRaidMap, buildStationMap } from '../lib/stageMaps';
 
 /** Miniature of the level exactly as it will be built when it starts. */
 export const StageMapPreview: React.FC<{ mode: GameModeId; level: LevelConfig }> = ({ mode, level }) => {
@@ -127,26 +129,55 @@ export const StageMapPreview: React.FC<{ mode: GameModeId; level: LevelConfig }>
         ),
       };
     }
-    const course = new RunCourse(spec, level.dailySeed ?? level.layoutSeed ?? 5000 + spec, safe);
-    const end = course.finishX;
-    // Long courses are squeezed sideways so the whole run fits
-    const k = 3600 / end;
+    if (mode === 'shooting') {
+      const map = buildOrbitMap(spec, safe);
+      const k = 3600 / (map.length + 700);
+      return {
+        box: '-40 100 3680 520',
+        art: (
+          <>
+            <rect x={-40} y={110} width={3680} height={500} rx={40} fill="#0d1f38" />
+            {map.spawns.map((s, i) => {
+              const x = (s.at + 200) * k;
+              if (s.kind === 'coin') return <circle key={i} cx={x} cy={s.y} r={7} fill="#fde047" opacity={0.7} />;
+              if (s.kind === 'rock') return <circle key={i} cx={x} cy={s.y} r={Math.min(30, s.r * 0.7)} fill="#7ba6cc" />;
+              if (s.kind === 'mine') return <circle key={i} cx={x} cy={s.y} r={12} fill="none" stroke="#fb923c" strokeWidth={7} />;
+              if (s.kind === 'well') return <circle key={i} cx={x} cy={s.y} r={34} fill="#050816" stroke="#c084fc" strokeWidth={9} />;
+              if (s.kind === 'laser') return <path key={i} d={`M${x} 120V${s.y - s.gap / 2}M${x} ${s.y + s.gap / 2}V600`} stroke="#fb923c" strokeWidth={13} />;
+              if (s.kind === 'power') return <circle key={i} cx={x} cy={s.y} r={26} fill="#fde047" stroke="#ffffff" strokeWidth={7} />;
+              if (s.kind === 'pick') return <path key={i} d={`M${x} 120V350M${x} 370V600`} stroke={accent} strokeWidth={17} />;
+              return <circle key={i} cx={x} cy={s.y} r={s.foe === 'carrier' ? 36 : s.foe === 'bomber' || s.foe === 'turret' ? 21 : 14} fill="#fb7185" />;
+            })}
+            {boss && <circle cx={3480} cy={360} r={74} fill="#f43f5e" stroke="#fde047" strokeWidth={14} />}
+            {!boss && <circle cx={3540} cy={360} r={66} fill="none" stroke="#34d399" strokeWidth={18} />}
+            <path d="M0 322L74 360L0 398Z" fill="#e0f2fe" />
+          </>
+        ),
+      };
+    }
+    // Seen from above: the lanes run left to right
+    const course = new DashCourse(spec, level.dailySeed ?? level.layoutSeed ?? 5000 + spec, safe);
+    course.extendTo(course.finishS);
+    const k = 3600 / course.finishS;
+    const at = (lane: number) => 300 + lane * 118;
+    const color = { hurdle: '#fbbf24', crate: '#d9a066', beam: '#fbbf24', wall: '#a5d8f8', boulder: '#fb7185', wolf: '#fb7185', express: '#f43f5e' } as Record<string, string>;
     return {
-      box: '0 230 3600 420',
+      box: '-40 220 3680 400',
       art: (
         <>
-          {course.segments.filter((s) => s.x < end).map((s, i) => (
-            <g key={i}>
-              <rect
-                x={s.x * k} y={s.y} width={Math.max(6, s.w * k)} height={s.moving ? 34 : 660 - s.y} rx={6}
-                fill={s.crumbling ? '#fbbf24' : s.moving ? '#22d3ee' : '#35527a'}
-              />
-              <rect x={s.x * k} y={s.y} width={Math.max(6, s.w * k)} height={12} rx={5} fill={accent} />
-              {s.hazards.map((h, j) => <circle key={j} cx={h.x * k} cy={s.y - 22} r={15} fill="#fb7185" />)}
-            </g>
-          ))}
-          <circle cx={24} cy={440} r={24} fill="#e0f2fe" />
-          <path d="M3560 420V270L3596 292L3560 314" fill="#34d399" stroke="#34d399" strokeWidth={8} />
+          {Array.from({ length: DASH_LANES }, (_, i) => <rect key={i} x={-40} y={at(i) - 55} width={3680} height={110} fill="#2b4568" />)}
+          {course.items.map((i, n) => {
+            const x = i.s * k;
+            const y = at(i.lane);
+            if (i.kind === 'coin') return n % 3 ? null : <circle key={n} cx={x} cy={y} r={8} fill="#fde047" opacity={0.75} />;
+            if (i.kind === 'power') return <circle key={n} cx={x} cy={y} r={26} fill="#fde047" stroke="#ffffff" strokeWidth={7} />;
+            if (i.kind === 'pit') return <rect key={n} x={x} y={y - 50} width={Math.max(14, i.len * k)} height={100} fill="#050c18" />;
+            if (i.kind === 'sled') return <rect key={n} x={x} y={y - 42} width={Math.max(14, i.len * k)} height={84} rx={8} fill={accent} />;
+            return <rect key={n} x={x - 8} y={y - 40} width={i.kind === 'express' ? 34 : 17} height={80} rx={7} fill={color[i.kind]} />;
+          })}
+          {boss && <circle cx={3600 * 0.45} cy={418} r={70} fill="#f43f5e" stroke="#fde047" strokeWidth={14} />}
+          <circle cx={6} cy={at(1)} r={36} fill="#e0f2fe" />
+          <path d="M3590 245V595" stroke="#34d399" strokeWidth={22} />
         </>
       ),
     };

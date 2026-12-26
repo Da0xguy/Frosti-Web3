@@ -23,6 +23,8 @@ import { countStageCoins } from '../lib/stageMaps';
 import { readJourney } from './journey';
 import { buildRaceTrack, getRaceSpec } from '../games/raceTracks';
 import { buildQuestMap, getQuestSpec } from '../games/questMaps';
+import { buildOrbitMap, getOrbitSpec } from '../games/orbitMaps';
+import { DashCourse, PER_M } from '../games/dashCourse';
 
 export const PROGRESSION_GAME_KEYS: ProgressionGameKey[] = [
   'frostwell3d',
@@ -60,12 +62,12 @@ export const KEY_TO_GAME_MODE: Record<ProgressionGameKey, GameModeId> = {
 };
 
 export const GAME_KEY_LABELS: Record<ProgressionGameKey, string> = {
-  frostwell3d: 'Frostwell Quest',
-  buggy3d: 'Snow Drifter',
-  shooter3d: 'Shooter 3D',
-  beanRaid2d: 'Bean Raid 2D',
-  roomEscape2d: 'Room Escape 2D',
-  glacierRun2d: 'Glacier Run 2D',
+  frostwell3d: 'Frosti Quest',
+  buggy3d: 'Frosti Drift',
+  shooter3d: 'Frosti Orbit',
+  beanRaid2d: 'Frosti Strike',
+  roomEscape2d: 'Frosti Station',
+  glacierRun2d: 'Frosti Dash',
 };
 
 /** Safe migration for legacy 'survival' / 'survival3d' save keys. */
@@ -220,19 +222,19 @@ const BOSS_SPECS: Record<ProgressionGameKey, { mid: BossConfig; final: BossConfi
     mid: {
       id: 'cryo_interceptor',
       name: 'Cryo Interceptor',
-      title: 'Orbital Defense Boss',
-      maxHp: 460,
+      title: 'First Ship of the Fleet',
+      maxHp: 1400,
       phases: 2,
-      attackPatterns: ['Twin Laser Sweep', 'Drone Split'],
+      attackPatterns: ['Fan Volley', 'Ring Burst'],
       accentHex: '#22d3ee',
     },
     final: {
       id: 'orbital_sentinel',
       name: 'Orbital Sentinel',
-      title: 'Mini-Boss · Sky Core',
-      maxHp: 850,
+      title: 'Eye of the Fleet',
+      maxHp: 2200,
       phases: 3,
-      attackPatterns: ['Spiral Frost Barrage', 'Shield Pulse', 'Rail Lock'],
+      attackPatterns: ['Fan Volley', 'Ring Burst', 'Spiral Storm'],
       accentHex: '#f43f5e',
     },
   },
@@ -283,7 +285,7 @@ const BOSS_SPECS: Record<ProgressionGameKey, { mid: BossConfig; final: BossConfi
       title: 'Ridge Crusher',
       maxHp: 620,
       phases: 2,
-      attackPatterns: ['Icicle Rain', 'Cliff Stomp'],
+      attackPatterns: ['Boulder Throw', 'Double Throw'],
       accentHex: '#38bdf8',
     },
     final: {
@@ -292,7 +294,7 @@ const BOSS_SPECS: Record<ProgressionGameKey, { mid: BossConfig; final: BossConfi
       title: 'Summit Boss',
       maxHp: 1400,
       phases: 3,
-      attackPatterns: ['Gale Push', 'Crystal Volley', 'Glacier Slam'],
+      attackPatterns: ['Boulder Throw', 'Double Throw', 'Fast Throw'],
       accentHex: '#f59e0b',
     },
   },
@@ -326,16 +328,17 @@ const LEVEL_TITLES: Record<ProgressionGameKey, string[]> = {
     ...titlesBeyondTen('buggy3d'),
   ],
   shooter3d: [
-    'Drone Calibration',
-    'Target Range',
-    'Turret Perimeter',
-    'Crossfire Deck',
-    'Interceptor Core',
-    'Pulse Sector',
-    'Sniper Overlook',
-    'Blizzard Swarm',
-    'Nova Conduit',
-    'Sentinel Vault',
+    'First Flight',
+    'Weaver Waves',
+    'Ice Belt',
+    'Gun Rocks',
+    'The Interceptor',
+    'Laser Row',
+    'Pincer Sky',
+    'Red Line',
+    'Dark Pull',
+    'The Sentinel',
+    ...titlesBeyondTen('shooter3d'),
   ],
   beanRaid2d: [
     'Loading Dock',
@@ -395,7 +398,18 @@ function buildHandPlacedPowerUps(
     const length = game === 'frostwell3d' ? buildQuestMap(levelNum).length : buildRaceTrack(levelNum).length;
     return spots.map((p, i) => ({ id: `pu_${game}_${i}`, kind: p.kind, nx: p.x / length, ny: 0.5, zoneLabel: 'On the route' }));
   }
-  const is2D = game === 'beanRaid2d' || game === 'roomEscape2d' || game === 'glacierRun2d';
+  if (game === 'shooter3d' || game === 'glacierRun2d') {
+    const found = new Set<PowerUpPlacement['kind']>();
+    if (game === 'shooter3d') buildOrbitMap(levelNum, kind === 'bonus').spawns.forEach((s) => s.kind === 'power' && found.add(s.power));
+    else {
+      const seed = GAME_LEVEL_BLUEPRINTS.glacierRun2d[levelNum - 1].layoutSeed;
+      const course = new DashCourse(levelNum, kind === 'bonus' ? undefined : seed, kind === 'bonus');
+      course.extendTo(course.finishS);
+      course.items.forEach((i) => i.power && found.add(i.power));
+    }
+    return [...found].map((k, i) => ({ id: `pu_${game}_${i}`, kind: k, nx: 0.5, ny: 0.5, zoneLabel: 'On the route' }));
+  }
+  const is2D = true;
 
   if (kind === 'bonus') {
     return [
@@ -482,7 +496,7 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
   const boss = isBoss
     ? num === 5
       ? BOSS_SPECS[game].mid
-      : num === 10 || game === 'shooter3d'
+      : num === 10
       ? BOSS_SPECS[game].final
       : bossBeyondTen(game, num)
     : undefined;
@@ -631,9 +645,8 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
   }
 
   if (game === 'shooter3d') {
-    const waveCount = 2 + Math.floor(idx / 2) + (isBoss ? 1 : 0);
-    const enemyCount = Math.round((4 + idx * 1.4) * (isBoss ? 1.15 : 1));
-    const timeLimitSec = Math.round(135 + idx * 10 + (isBoss ? 45 : 0));
+    const spec = getOrbitSpec(num);
+    const map = buildOrbitMap(num);
     return {
       game,
       gameMode,
@@ -641,9 +654,14 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
       order: num,
       kind,
       title,
-      objective: isBoss
-        ? `Clear ${waveCount} waves & defeat ${boss!.name}`
-        : `Survive ${waveCount} waves · ${enemyCount} enemies (${bp.mechanicLabel})`,
+      objective:
+        spec.goal === 'boss'
+          ? `Fly to ${boss!.name} and bring it down`
+          : spec.goal === 'hunt'
+          ? `Shoot down ${spec.huntGoal} foes, then reach the star gate`
+          : spec.goal === 'coins'
+          ? `Collect ${spec.coinGoal} coins, then reach the star gate`
+          : 'Fly to the star gate in one piece',
       objectiveType: bp.objectiveType,
       signatureMechanic: bp.mechanic,
       mechanicLabel: bp.mechanicLabel,
@@ -654,23 +672,23 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
       theme,
       landmarks: bp.landmarks,
       hazards: bp.hazards,
-      windStrength: bp.windStrength,
-      iceCoverage: bp.iceCoverage,
       isNightLevel: Boolean(theme.isNight),
       themeTintHex,
       themeTintLabel,
-      enemyCount,
-      enemyHpMult: Number((0.85 + t * 1.35 * bossBump).toFixed(2)),
-      enemySpeedMult: Number((0.85 + t * 0.55).toFixed(2)),
-      enemyDamageMult: Number((0.75 + t * 0.95 * bossBump).toFixed(2)),
-      spawnRateMult: Number((0.9 + t * 0.85).toFixed(2)),
-      waveCount,
+      enemyCount: map.foeCount,
+      enemyHpMult: Number(spec.foeHp.toFixed(2)),
+      enemySpeedMult: Number((spec.shotSpeed / 250).toFixed(2)),
+      enemyDamageMult: Number((spec.foeDamage / 10).toFixed(2)),
+      spawnRateMult: 1,
+      waveCount: 1,
       unlockedEnemyTypes: getUnlockedEnemies(game, num),
-      timeLimitSec,
-      parTimeSec: Math.round(52 + idx * 9 + (isBoss ? 30 : 0)),
-      targetCollectibles: 6 + idx,
-      minClearTimeSec: 8,
-      maxPlausibleScore: 5500 + num * 1200 + (isBoss ? 3500 : 0),
+      specLevel: num,
+      mechanicIntroduced: spec.twist,
+      timeLimitSec: spec.timeLimitSec,
+      parTimeSec: spec.parTimeSec,
+      targetCollectibles: spec.coinGoal,
+      minClearTimeSec: 12,
+      maxPlausibleScore: 45000 + num * 5000,
       powerUps,
       boss,
       unlockRequirement: num === 1 ? undefined : { type: 'level_complete', level: num - 1 },
@@ -685,6 +703,8 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
   const spec = game === 'beanRaid2d' ? raid : game === 'roomEscape2d' ? station : run;
   const enemyCount = game === 'beanRaid2d' ? raid.enemyCount : game === 'roomEscape2d' ? station.imposterCount : 0;
   const clueSteps = game === 'roomEscape2d' ? station.clueSteps : undefined;
+  // The course sets the running speed, so a clean run always takes about this long
+  const runTime = Math.round((run.stageDistanceM * PER_M * 2) / (run.baseSpeed + run.maxSpeed) + 4 + (isBoss ? 25 : 0));
 
   return {
     game,
@@ -694,12 +714,12 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     kind,
     title,
     objective: isBoss
-      ? `Clear stage & defeat ${boss!.name}`
+      ? game === 'glacierRun2d' ? `Catch ${boss!.name}, beat it, then reach the flag` : `Clear the stage and defeat ${boss!.name}`
       : game === 'roomEscape2d'
-      ? `Solve ${clueSteps} clues & escape airlock`
+      ? `Solve ${clueSteps} clues and escape through the airlock`
       : game === 'glacierRun2d'
-      ? `Sprint ${run.stageDistanceM}m to the summit`
-      : `Clear ${enemyCount} enemies & extract`,
+      ? `Outrun the avalanche for ${run.stageDistanceM} m`
+      : `Clear ${enemyCount} guards and reach the exit`,
     objectiveType: bp.objectiveType,
     signatureMechanic: bp.mechanic,
     mechanicLabel: bp.mechanicLabel,
@@ -724,13 +744,13 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     unlockedEnemyTypes: getUnlockedEnemies(game, num),
     specLevel: num,
     mechanicIntroduced: spec.newMechanic,
-    practiceSection: Boolean(spec.newMechanic && spec.practiceNote),
+    practiceSection: game !== 'glacierRun2d' && Boolean(spec.newMechanic && spec.practiceNote),
     clueSteps,
-    timeLimitSec: spec.timeLimitSec,
-    parTimeSec: spec.parTimeSec,
-    targetCollectibles: coinGoal(game, num, 0.8, bp.layoutSeed),
+    timeLimitSec: game === 'glacierRun2d' ? Math.round(runTime * 1.6 + 40) : spec.timeLimitSec,
+    parTimeSec: game === 'glacierRun2d' ? runTime : spec.parTimeSec,
+    targetCollectibles: coinGoal(game, num, game === 'glacierRun2d' ? (isBoss ? 0.4 : 0.55) : 0.8, bp.layoutSeed),
     minClearTimeSec: 6,
-    maxPlausibleScore: 9000 + num * 1600 + (isBoss ? 4000 : 0),
+    maxPlausibleScore: (game === 'glacierRun2d' ? 30000 + num * 3000 : 9000 + num * 1600) + (isBoss ? 4000 : 0),
     powerUps,
     powerUps2D,
     boss,
@@ -747,13 +767,12 @@ function coinGoal(game: ProgressionGameKey, level: number, share: number, seed?:
     const extra = map.blocks.reduce((n, b) => n + Math.max(0, Math.ceil((b.w - 140) / 130)), 0);
     return Math.round((map.coins.length + (bonus ? extra : 0)) * Math.min(share, 0.75));
   }
-  if (game !== 'beanRaid2d' && game !== 'roomEscape2d' && game !== 'glacierRun2d') return 14;
+  if (game === 'shooter3d') return Math.round(buildOrbitMap(level, bonus).coinCount * share);
   return Math.max(1, Math.round(countStageCoins(game, level, seed, bonus) * share));
 }
 
 function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
   const gameMode = KEY_TO_GAME_MODE[game];
-  const is2D = game !== 'shooter3d';
   const bonusDefs: { id: SpecialLevelId; reqLevel: number; title: string; rewardCoins: number; badge: string }[] = [
     { id: 'bonus_1', reqLevel: 3, title: 'Coin Vault I', rewardCoins: 180, badge: 'treasure_scout' },
     { id: 'bonus_2', reqLevel: 6, title: 'Coin Vault II', rewardCoins: 260, badge: 'treasure_hunter' },
@@ -768,8 +787,8 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
     kind: 'bonus',
     title: b.title,
     objective: 'No-penalty bonus! Collect every coin & drop',
-    themeTintHex: is2D ? ['#22d3ee', '#34d399', '#fbbf24'][i] : '#fbbf24',
-    themeTintLabel: is2D ? ['Aurora Mint', 'Glacier Emerald', 'Golden Rush'][i] : 'Golden Rush',
+    themeTintHex: ['#22d3ee', '#34d399', '#fbbf24'][i],
+    themeTintLabel: ['Aurora Mint', 'Glacier Emerald', 'Golden Rush'][i],
     enemyCount: 0,
     enemyHpMult: 0.5,
     enemySpeedMult: 0.5,
@@ -791,7 +810,7 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
     reward: {
       coins: b.rewardCoins,
       badge: b.badge,
-      cosmeticId: is2D ? ['scarf_aurora', 'hat_crown', 'outfit_cyber'][i] : undefined,
+      cosmeticId: ['scarf_aurora', 'hat_crown', 'outfit_cyber'][i],
       colorwayId: i === 2 ? 'golden_frost' : undefined,
       label: `${b.title} +${b.rewardCoins} Coins`,
     },
@@ -816,7 +835,7 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
     unlockedEnemyTypes: getUnlockedEnemies(game, 10),
     laps: game === 'buggy3d' ? 99 : undefined,
     checkpoints: game === 'buggy3d' ? 6 : undefined,
-    specLevel: game === 'frostwell3d' ? 10 : 5,
+    specLevel: game === 'frostwell3d' ? 10 : game === 'shooter3d' ? 8 : 5,
     clueSteps: game === 'roomEscape2d' ? 4 : undefined,
     timeLimitSec: 900,
     parTimeSec: 120,
@@ -839,7 +858,7 @@ function buildSpecialLevels(game: ProgressionGameKey): LevelConfig[] {
 const STATIC_CONFIGS: Record<ProgressionGameKey, LevelConfig[]> = {
   frostwell3d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('frostwell3d', i + 1)), ...buildSpecialLevels('frostwell3d')],
   buggy3d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('buggy3d', i + 1)), ...buildSpecialLevels('buggy3d')],
-  shooter3d: [...Array.from({ length: 10 }, (_, i) => buildRegularLevel('shooter3d', i + 1)), ...buildSpecialLevels('shooter3d')],
+  shooter3d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('shooter3d', i + 1)), ...buildSpecialLevels('shooter3d')],
   beanRaid2d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('beanRaid2d', i + 1)), ...buildSpecialLevels('beanRaid2d')],
   roomEscape2d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('roomEscape2d', i + 1)), ...buildSpecialLevels('roomEscape2d')],
   glacierRun2d: [...Array.from({ length: REGULAR_LEVELS }, (_, i) => buildRegularLevel('glacierRun2d', i + 1)), ...buildSpecialLevels('glacierRun2d')],
@@ -930,8 +949,8 @@ export function getNextRegularLevelId(levelId: LevelId): LevelId | null {
 
 const STAR_HEALTH_PCT = 60;
 
-/** Time that also earns the third star; none where the hero runs without help. */
-const starTime = (config: LevelConfig): number | null => (config.game === 'glacierRun2d' ? null : config.parTimeSec);
+/** Time that also earns the third star; none where the course sets the speed. */
+const starTime = (config: LevelConfig): number | null => (config.game === 'glacierRun2d' || config.game === 'shooter3d' ? null : config.parTimeSec);
 
 export const thirdStarGoal = (config: LevelConfig): string =>
   starTime(config) === null ? `${STAR_HEALTH_PCT}% health` : `${STAR_HEALTH_PCT}% health or ${config.parTimeSec}s`;
@@ -1085,17 +1104,15 @@ export function getTotalProgressStats(doc: PlayerProgressDoc | null | undefined)
       stars,
       highestLevel: gp?.highestLevel || 1,
     };
-    // The retired shooter keeps its record but is not part of the total
-    if (key === 'shooter3d') continue;
     levelsCompleted += completed;
     totalStars += stars;
   }
 
   return {
     levelsCompleted,
-    totalRegularLevels: (PROGRESSION_GAME_KEYS.length - 1) * REGULAR_LEVELS,
+    totalRegularLevels: PROGRESSION_GAME_KEYS.length * REGULAR_LEVELS,
     totalStars,
-    maxStars: (PROGRESSION_GAME_KEYS.length - 1) * REGULAR_LEVELS * 3,
+    maxStars: PROGRESSION_GAME_KEYS.length * REGULAR_LEVELS * 3,
     perGame,
   };
 }

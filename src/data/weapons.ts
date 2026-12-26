@@ -102,7 +102,9 @@ export function getControls(mode: GameModeId, id?: CharacterId | string): [key: 
     case 'frostwell_quest':
       return [['A/D', 'Move'], ['W', 'Jump'], weapon, ['SPC', 'Dash'], move, ['E', 'Use']];
     case 'stickman_run':
-      return [['W', 'Jump'], ['S', 'Slide'], weapon, move];
+      return [['A/D', 'Change lane'], ['W', 'Jump, twice to flip'], ['S', 'Slide'], weapon, move];
+    case 'shooting':
+      return [['WASD', 'Fly'], ['SPC', 'Roll through fire'], move];
     case 'stickman_brawl':
       return [['A/D', 'Move'], ['W/S', 'Jump / climb'], ['E', 'Scan clue'], ['R', 'Radar'], weapon, ['SPC', 'Dash'], move];
     default:

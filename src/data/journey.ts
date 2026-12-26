@@ -153,7 +153,7 @@ export function readJourney(raw: unknown): JourneyState {
   for (const kind of ['power', 'health', 'income'] as const) j.gear[kind] = whole(r.gear?.[kind], GEAR_MAX);
   j.runs = whole(r.runs, 1_000_000);
   for (const [id, points] of Object.entries(r.heroes ?? {}).slice(0, 20)) j.heroes[id as RosterCharacterId] = whole(points, 100_000);
-  for (const [key, score] of Object.entries(r.best ?? {}).slice(0, 120)) j.best[key.slice(0, 40)] = whole(score, 1_000_000);
+  for (const [key, score] of Object.entries(r.best ?? {}).slice(0, 260)) j.best[key.slice(0, 40)] = whole(score, 1_000_000);
   return j;
 }
 

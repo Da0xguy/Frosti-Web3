@@ -7,7 +7,9 @@ import { COSMETICS_CATALOG } from '../data/moveContracts';
 import {
   drawFoeArt,
   drawHeroArt,
+  MYSTIC_LOOKS,
   mixHex,
+  mysticSprite,
   type CharacterRig,
   type HeroLook,
   type HeroSpecies,
@@ -149,198 +151,27 @@ export function drawPowerUpIcon(
     return;
   }
 
-  // Soft outer aura ring for Power-Up Orbs
-  const auraColor =
-    kind === 'medkit'
-      ? 'rgba(34, 197, 94, 0.32)'
-      : kind === 'shield'
-      ? 'rgba(56, 189, 248, 0.34)'
-      : kind === 'rage'
-      ? 'rgba(251, 146, 60, 0.36)'
-      : kind === 'slow_mo'
-      ? 'rgba(34, 211, 238, 0.36)'
-      : kind === 'mega_shot'
-      ? 'rgba(250, 204, 21, 0.38)'
-      : kind === 'frost_blade'
-      ? 'rgba(125, 211, 252, 0.4)'
-      : kind === 'triple_shot'
-      ? 'rgba(251, 113, 133, 0.38)'
-      : 'rgba(192, 132, 252, 0.34)';
-
-  const pulse = 22 + Math.sin(animTime * 6) * 2.5;
-  ctx.fillStyle = auraColor;
+  // Every power-up is a mystic yeti in a glowing frame
+  const mystic = kind === 'medkit' ? 'heal' : kind;
+  const { ring } = MYSTIC_LOOKS[mystic];
+  const pulse = 30 + Math.sin(animTime * 6) * 3;
+  const aura = ctx.createRadialGradient(0, 0, 12, 0, 0, pulse + 8);
+  aura.addColorStop(0, ring);
+  aura.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.globalAlpha *= 0.55;
+  ctx.fillStyle = aura;
   ctx.beginPath();
-  ctx.arc(0, 0, pulse, 0, Math.PI * 2);
+  ctx.arc(0, 0, pulse + 8, 0, Math.PI * 2);
   ctx.fill();
-
-  ctx.fillStyle = 'rgba(7, 19, 36, 0.9)';
-  ctx.strokeStyle =
-    kind === 'medkit'
-      ? '#4ade80'
-      : kind === 'shield'
-      ? '#38bdf8'
-      : kind === 'rage'
-      ? '#fb923c'
-      : kind === 'slow_mo'
-      ? '#22d3ee'
-      : kind === 'mega_shot'
-      ? '#facc15'
-      : kind === 'frost_blade'
-      ? '#7dd3fc'
-      : kind === 'triple_shot'
-      ? '#fb7185'
-      : '#c084fc';
-  ctx.lineWidth = 2.4;
+  ctx.globalAlpha /= 0.55;
+  const size = 58 + Math.sin(animTime * 3) * 1.5;
+  ctx.drawImage(mysticSprite(mystic), -size / 2, -size / 2 - 1, size, size);
+  // A glint circles the frame so it reads from across the stage
+  const g = animTime * 2.4 + x * 0.01;
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
   ctx.beginPath();
-  ctx.arc(0, 0, 18, 0, Math.PI * 2);
+  ctx.arc(Math.cos(g) * 25, Math.sin(g) * 25, 2.4, 0, Math.PI * 2);
   ctx.fill();
-  ctx.stroke();
-
-  if (kind === 'medkit') {
-    // Crisp White First-Aid Box + Handle + Red/Green Medical Cross
-    ctx.strokeStyle = '#cbd5e1';
-    ctx.lineWidth = 2.2;
-    ctx.strokeRect(-5, -11, 10, 4);
-    ctx.fillStyle = '#f8fafc';
-    ctx.strokeStyle = '#0f172a';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.roundRect(-11, -7, 22, 16, 3);
-    ctx.fill();
-    ctx.stroke();
-    // Red/Emerald Cross graphic
-    ctx.fillStyle = '#16a34a';
-    ctx.fillRect(-2.4, -4, 4.8, 10);
-    ctx.fillRect(-5, -1.4, 10, 4.8);
-  } else if (kind === 'shield') {
-    // Crisp Blue Heraldic Shield Sprite
-    const grad = ctx.createLinearGradient(-10, -11, 10, 12);
-    grad.addColorStop(0, '#bae6fd');
-    grad.addColorStop(0.5, '#38bdf8');
-    grad.addColorStop(1, '#0284c7');
-    ctx.fillStyle = grad;
-    ctx.strokeStyle = '#f0f9ff';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(0, -12);
-    ctx.lineTo(10, -8);
-    ctx.quadraticCurveTo(10, 5, 0, 12);
-    ctx.quadraticCurveTo(-10, 5, -10, -8);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Inner shield bevel shine
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.beginPath();
-    ctx.moveTo(0, -9);
-    ctx.lineTo(0, 9);
-    ctx.quadraticCurveTo(-7, 3, -7, -6);
-    ctx.closePath();
-    ctx.fill();
-  } else if (kind === 'rage') {
-    // Crisp Blazing Flame / Power Lightning Sprite
-    ctx.fillStyle = '#f97316';
-    ctx.strokeStyle = '#fed7aa';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(1, -13);
-    ctx.quadraticCurveTo(11, -4, 9, 5);
-    ctx.quadraticCurveTo(7, 12, 0, 12);
-    ctx.quadraticCurveTo(-9, 12, -9, 3);
-    ctx.quadraticCurveTo(-9, -4, -3, -8);
-    ctx.quadraticCurveTo(-2, -3, 1, -13);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = '#fde047';
-    ctx.beginPath();
-    ctx.moveTo(0, -4);
-    ctx.quadraticCurveTo(5, 2, 4, 7);
-    ctx.quadraticCurveTo(0, 10, -4, 6);
-    ctx.quadraticCurveTo(-4, 1, 0, -4);
-    ctx.fill();
-  } else if (kind === 'magnet') {
-    // Crisp Classic U-Shaped Horseshoe Magnet with Silver Poles & Energy Arcs
-    ctx.lineCap = 'butt';
-    ctx.strokeStyle = '#ef4444';
-    ctx.lineWidth = 5.5;
-    ctx.beginPath();
-    ctx.arc(0, 2, 8.5, 0, Math.PI, false);
-    ctx.moveTo(-8.5, 2);
-    ctx.lineTo(-8.5, -5);
-    ctx.moveTo(8.5, 2);
-    ctx.lineTo(8.5, -5);
-    ctx.stroke();
-
-    // Silver metallic tips
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillRect(-11.4, -9, 5.8, 4.5);
-    ctx.fillRect(5.6, -9, 5.8, 4.5);
-
-    // Attraction spark arc
-    ctx.strokeStyle = '#e9d5ff';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.arc(0, -10, 5, Math.PI + 0.4, -0.4);
-    ctx.stroke();
-  } else if (kind === 'slow_mo') {
-    ctx.strokeStyle = '#cffafe';
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.arc(0, 0, 9, -Math.PI * 0.8, Math.PI * 0.8);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-2, -8);
-    ctx.lineTo(-2, 1);
-    ctx.lineTo(5, 5);
-    ctx.stroke();
-  } else if (kind === 'mega_shot') {
-    ctx.fillStyle = '#facc15';
-    ctx.strokeStyle = '#fef3c7';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(0, -12);
-    ctx.lineTo(4, -3);
-    ctx.lineTo(11, 0);
-    ctx.lineTo(4, 3);
-    ctx.lineTo(0, 12);
-    ctx.lineTo(-4, 3);
-    ctx.lineTo(-11, 0);
-    ctx.lineTo(-4, -3);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (kind === 'frost_blade') {
-    ctx.rotate(0.7);
-    ctx.translate(0, 9);
-    ctx.scale(0.42, 0.42);
-    drawBlade(ctx, '#38bdf8');
-  } else if (kind === 'triple_shot') {
-    for (const a of [-0.55, 0, 0.55]) {
-      ctx.save();
-      ctx.translate(-8, 0);
-      ctx.rotate(a);
-      ctx.fillStyle = '#fbbf24';
-      ctx.beginPath();
-      ctx.roundRect(5, -2.4, 9, 4.8, 1);
-      ctx.fill();
-      ctx.fillStyle = '#fef3c7';
-      ctx.beginPath();
-      ctx.arc(14, 0, 2.4, -Math.PI / 2, Math.PI / 2);
-      ctx.fill();
-      ctx.restore();
-    }
-  }
-
-  // A glint circles each orb so it reads from across the stage
-  if (kind !== 'magnet') {
-    const g = animTime * 2.4 + x * 0.01;
-    ctx.fillStyle = 'rgba(255,255,255,0.9)';
-    ctx.beginPath();
-    ctx.arc(Math.cos(g) * 18, Math.sin(g) * 18, 2, 0, Math.PI * 2);
-    ctx.fill();
-  }
 
   ctx.restore();
 }
@@ -494,8 +325,8 @@ function resolveHeroLook(
   if (species === 'yeti') {
     const crew = signature ? CREW_FUR[id] : undefined;
     fur = customColors?.furHex || crew?.[0] || palette.furHex;
-    furShadow = customColors?.furHex || !crew ? mixHex(fur, '#4b6386', 0.36) : crew[1];
-    skin = customColors?.skinHex || crew?.[2] || (signature ? '#6da3d8' : palette.skinHex);
+    furShadow = customColors?.furHex || !crew ? mixHex(fur, '#7f97cc', 0.42) : crew[1];
+    skin = customColors?.skinHex || crew?.[2] || (signature ? '#5f97d3' : palette.skinHex);
   } else if (species === 'robot') {
     fur = signature ? roster.colors.primaryHex : mixHex(palette.skinHex, '#1e293b', 0.6);
     secondary = customColors?.furHex || (signature ? secondary : mixHex(palette.skinHex, '#e2e8f0', 0.35));

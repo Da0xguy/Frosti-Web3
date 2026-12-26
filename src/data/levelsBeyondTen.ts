@@ -3,7 +3,7 @@ import type { LevelVarietyBlueprint } from './levelThemesAndVariety';
 
 /** Levels 11 to 30 of every game: where they happen, what is special, and who waits at the end. */
 
-type GameKey = Exclude<ProgressionGameKey, 'shooter3d'>;
+type GameKey = ProgressionGameKey;
 type ThemeId = LevelVarietyBlueprint['themeId'];
 type Row = [
   title: string, theme: ThemeId, objective: LevelObjectiveType, mechanic: SignatureMechanicId,
@@ -75,7 +75,7 @@ const ROWS: Record<GameKey, Row[]> = {
     ['Aurora Lockdown', 'aurora_ridge', 'collect', 'moving_obstacles', 'Full Lockdown', 'Lasers and mines share a lane now. Take ledges when you can.', 'Lockdown Hall', 'Laser Mazes'],
     ['Deep Freeze', 'frozen_lake', 'extraction', 'thin_ice', 'Deep Freeze', 'Dash cancels a slide. Use it at the mine rows.', 'Deep Dock', 'Mine Rows'],
     ['Midnight Syndicate', 'neon_arcade', 'time_attack', 'moving_obstacles', 'Syndicate HQ', 'The whole crew is here. Weapon boost first, fight second.', 'Syndicate HQ', 'Everyone'],
-    ['The Last Bean', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Final Boss · Shadow Tsar', 'Three phases, no mercy. Keep Slow-mo for the red rings.', 'Tsar’s Hall', 'Final Boss'],
+    ['The Last Stand', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Final Boss · Shadow Tsar', 'Three phases, no mercy. Keep Slow-mo for the red rings.', 'Tsar’s Hall', 'Final Boss'],
   ],
   roomEscape2d: [
     ['Second Shift', 'dawn_village', 'escape', 'none', 'Six Clues Again', 'Plan a loop. Backtracking costs more than fighting.', 'Shift Board', 'More Imposters'],
@@ -100,31 +100,53 @@ const ROWS: Record<GameKey, Row[]> = {
     ['Abandon Ship', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Final Boss · Station Mind', 'Every trap, every clue, then the Mind. Go steady.', 'Mind Core', 'Final Boss'],
   ],
   glacierRun2d: [
-    ['Second Wind', 'dawn_village', 'time_attack', 'none', 'Full Speed', 'It starts at top speed. Look two platforms ahead.', 'Fast Pines', 'Pure Speed'],
-    ['Thunder Shelf', 'storm_canyon', 'survival', 'wind_gusts', 'Storm Winds', 'A headwind shortens your jump. Save the double.', 'Thunder Shelf', 'Strong Gusts', 0.8],
-    ['Ember Steps', 'volcanic_vents', 'time_attack', 'steam_vents', 'Rockfall', 'Boulders land on their shadow. Jump late.', 'Ember Steps', 'Falling Rocks'],
-    ['Lantern Drift', 'blizzard_night', 'collect', 'night_visibility', 'Night Sprint', 'Coins mark the safe line in the dark.', 'Lantern Drift', 'Darkness'],
-    ['Sky Serpent', 'orbital_space', 'boss_battle', 'low_gravity_jumps', 'Boss · Sky Serpent', 'You hang longer than its shots do. Jump late.', 'Serpent Coil', 'Floating Boss'],
-    ['Glass Stairs', 'ice_cave_tunnel', 'time_attack', 'thin_ice', 'Glass Stairs', 'Short steps, all uphill. Tap jump, do not hold.', 'Glass Stairs', 'Short Ledges'],
-    ['Neon Freefall', 'neon_arcade', 'collect', 'shortcut_gate', 'Long Drop', 'Going down is faster than it looks. Slide early.', 'Neon Drop', 'Fast Descent'],
-    ['Ribbon Bridge', 'aurora_ridge', 'survival', 'moving_obstacles', 'Icicle Bridge', 'Slide, jump, slide. The icicles keep a beat.', 'Ribbon Bridge', 'Icicle Rows'],
-    ['Shatter Bay', 'frozen_lake', 'time_attack', 'crumbling_ice', 'Shatter Ice', 'Every ledge is falling. Do not wait for coins.', 'Shatter Bay', 'Crumbling Ice'],
-    ['Frost Colossus', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Boss · Frost Colossus', 'Three phases, faster each time. Slide under the volleys.', 'Colossus Gate', '3-Phase Boss'],
-    ['Wolf Mile', 'dawn_village', 'survival', 'none', 'Endless Mile', 'A long one. Heal late, not early.', 'Wolf Mile', 'Long Distance'],
-    ['Comet Trail', 'orbital_space', 'collect', 'low_gravity_jumps', 'Comet Hops', 'One jump clears most canyons here. Keep the second for the rest.', 'Comet Trail', 'Wide Canyons'],
-    ['Cinder Slide', 'volcanic_vents', 'time_attack', 'steam_vents', 'Cinder Slide', 'Boulders on a downhill. Watch the sky, not your feet.', 'Cinder Slide', 'Rocks at Speed'],
-    ['Howl at Midnight', 'blizzard_night', 'survival', 'night_visibility', 'Black Canyon', 'You will hear boulders before you see them.', 'Black Canyon', 'Dark Canyons'],
-    ['Storm Drake', 'storm_canyon', 'boss_battle', 'wind_gusts', 'Boss · Storm Drake', 'Fight the Drake between gusts.', 'Drake’s Perch', 'Gusts and Volleys', 0.7],
-    ['Mirror Maze', 'ice_cave_tunnel', 'collect', 'thin_ice', 'Mirror Lifts', 'Lifts and ice together. Land in the middle.', 'Mirror Maze', 'Moving Ledges'],
-    ['Skyline Panic', 'neon_arcade', 'time_attack', 'moving_obstacles', 'Skyline Panic', 'No flat ground for half the run. Keep a rhythm.', 'Panic Skyline', 'Islands Only'],
-    ['Broken Aurora', 'aurora_ridge', 'survival', 'crumbling_ice', 'Falling Ridge', 'Crumbling ledges on a climb. Never look back.', 'Broken Ridge', 'Crumbling Climb'],
-    ['The Long Thaw', 'frozen_lake', 'time_attack', 'crumbling_ice', 'The Long Thaw', 'The longest run in the game. Breathe on the bridges.', 'Thaw Line', 'Everything Falls'],
-    ['Top of the World', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Final Boss · World Serpent', 'The last climb and the last boss. Arrive with health.', 'World’s Peak', 'Final Boss'],
+    ['Second Wind', 'dawn_village', 'time_attack', 'none', 'Fast Start', 'It starts at full speed. Look two rows ahead.', 'Fast Pines', 'Express Sleds'],
+    ['Thunder Shelf', 'storm_canyon', 'survival', 'none', 'Walls and Gates', 'Walls close two lanes and a gate waits in the third.', 'Thunder Shelf', 'Ice Walls'],
+    ['Ember Steps', 'volcanic_vents', 'time_attack', 'steam_vents', 'Rolling Rocks', 'Boulders come at you. Jump late, or strike them.', 'Ember Steps', 'Boulders'],
+    ['Lantern Drift', 'blizzard_night', 'collect', 'night_visibility', 'Night Yard', 'Coins mark the safe lane in the dark.', 'Lantern Yard', 'Darkness'],
+    ['Sky Serpent', 'orbital_space', 'boss_battle', 'low_gravity_jumps', 'Boss · Sky Serpent', 'You float over its boulders. Strike while you are in the air.', 'Serpent Coil', 'Floating Boss'],
+    ['Glass Road', 'ice_cave_tunnel', 'time_attack', 'thin_ice', 'Slick Yard', 'Start each lane change one row early.', 'Glass Road', 'Sleds on Ice'],
+    ['Neon Limbo', 'neon_arcade', 'collect', 'none', 'Duck and Jump', 'Gate, barrier, gate. Keep the beat.', 'Neon Limbo', 'Gate Rows'],
+    ['Wolf Ribbon', 'aurora_ridge', 'survival', 'none', 'Wolf Packs', 'Wolves break with one strike. Save your jump.', 'Ribbon Road', 'Wolves'],
+    ['Shatter Bay', 'frozen_lake', 'time_attack', 'crumbling_ice', 'Broken Lake', 'Holes and fast sleds share the ice. Read the lights first.', 'Shatter Bay', 'Holes and Sleds'],
+    ['Frost Colossus', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Boss · Frost Colossus', 'It covers two lanes each throw. Move to the free one, then strike.', 'Colossus Gate', '3-Phase Boss'],
+    ['Wolf Mile', 'dawn_village', 'survival', 'none', 'Wolf Mile', 'Hold your weapon button when a pack fills the road.', 'Wolf Mile', 'Wolves and Sleds'],
+    ['Comet Trail', 'orbital_space', 'collect', 'low_gravity_jumps', 'Comet Hops', 'One jump clears any hole here. Keep the second one.', 'Comet Trail', 'Holes Everywhere'],
+    ['Cinder Slide', 'volcanic_vents', 'time_attack', 'steam_vents', 'Boulder Rush', 'Nothing but boulders. Jump on the last beat.', 'Cinder Slide', 'Boulder Rows'],
+    ['Howl at Midnight', 'blizzard_night', 'survival', 'night_visibility', 'Dark Walls', 'Walls appear late. Stay in the middle lane when unsure.', 'Black Canyon', 'Darkness'],
+    ['Storm Drake', 'storm_canyon', 'boss_battle', 'boss_chase', 'Boss · Storm Drake', 'Fight between the holes. Do not follow it into one.', 'Drake’s Road', 'Boss and Holes'],
+    ['Mirror Maze', 'ice_cave_tunnel', 'collect', 'thin_ice', 'Mirror Maze', 'Walls on ice. Find the open lane before you slide into it.', 'Mirror Maze', 'Walls on Ice'],
+    ['Skyline Panic', 'neon_arcade', 'time_attack', 'none', 'Rush Hour', 'Roofs are safer than the road. Take every ramp.', 'Panic Skyline', 'Sled Traffic'],
+    ['Broken Aurora', 'aurora_ridge', 'survival', 'none', 'Low and High', 'Slide, then jump at once. A slide ends when you leap.', 'Broken Ridge', 'Gates and Boulders'],
+    ['The Long Thaw', 'frozen_lake', 'time_attack', 'crumbling_ice', 'The Longest Run', 'Every lane has a fast sled sooner or later. Never settle.', 'Thaw Line', 'Express Rows'],
+    ['Top of the World', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Final Boss · World Serpent', 'The last run and the last boss. Arrive with health.', 'World’s Peak', 'Final Boss'],
+  ],
+  shooter3d: [
+    ['Ram Alley', 'dawn_village', 'extraction', 'none', 'Rams', 'A ram aims, waits, then charges. Move as it starts.', 'Ram Alley', 'Charging Rams'],
+    ['Bomber Run', 'volcanic_vents', 'survival', 'none', 'Bombers', 'Bombers fire a full ring. Slip out between two shots.', 'Bomber Lane', 'Shot Rings'],
+    ['Mine Garden', 'frozen_lake', 'collect', 'moving_obstacles', 'Mines', 'Shoot mines from range. The blast hits foes too.', 'Mine Garden', 'Drifting Mines'],
+    ['Needle Gaps', 'neon_arcade', 'extraction', 'shortcut_gate', 'Tight Lasers', 'The gaps are small now. Keep your roll for a bad one.', 'Needle Gate', 'Tight Lasers'],
+    ['The Comet King', 'orbital_space', 'boss_battle', 'boss_chase', 'Boss · Comet King', 'It calls rams in the last phase. Clear them first.', 'Comet Trail', 'Boss and Rams'],
+    ['Carrier Down', 'storm_canyon', 'survival', 'none', 'Carriers', 'Carriers keep launching drones. Aim at the carrier.', 'Carrier Lane', 'Drone Swarms'],
+    ['Event Horizon', 'ice_cave_tunnel', 'extraction', 'none', 'Black Hole Field', 'Fly the edges. The middle pulls from both sides.', 'Event Horizon', 'Black Holes'],
+    ['Guarded Gold', 'aurora_ridge', 'collect', 'none', 'Armed Coins', 'Clear the guns before you follow the coins.', 'Gold Belt', 'Turrets and Snipers'],
+    ['Lights Off', 'blizzard_night', 'extraction', 'night_visibility', 'Night Flight', 'You see what your lamp hits. Listen for the rest.', 'Dark Mile', 'Darkness'],
+    ['The Dreadnought', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Boss · Dreadnought', 'Arrive with a full crew. It takes a lot of hits.', 'Iron Gate', '3-Phase Boss'],
+    ['Full Squadron', 'dawn_village', 'survival', 'none', 'Squadrons', 'Every foe you know, in one sky. Keep the chain alive.', 'Morning Front', 'Mixed Squadrons'],
+    ['Rock Storm', 'volcanic_vents', 'extraction', 'moving_obstacles', 'Rock Storm', 'Shoot a tunnel through the rocks and stay in it.', 'Ember Storm', 'Rocks Everywhere'],
+    ['Bodyguards', 'neon_arcade', 'collect', 'none', 'Guarded Coins', 'The coins are bait. Watch the red lines.', 'Neon Vault', 'Snipers and Bombers'],
+    ['Sliding Gaps', 'storm_canyon', 'extraction', 'shortcut_gate', 'Moving Lasers', 'Follow the gap as it moves. Do not wait for it.', 'Sliding Gate', 'Moving Lasers'],
+    ['The Star Hydra', 'aurora_ridge', 'boss_battle', 'boss_chase', 'Boss · Star Hydra', 'Its spiral turns slowly. Turn with it.', 'Hydra Nebula', '3-Phase Boss'],
+    ['No Quiet Sky', 'frozen_lake', 'survival', 'none', 'Endless Waves', 'Do not chase. Let them fly into your fire.', 'Loud Sky', 'Nonstop Waves'],
+    ['Bent Light', 'ice_cave_tunnel', 'extraction', 'shortcut_gate', 'Pull and Beam', 'Black holes drag you off the gap. Line up early.', 'Bent Light', 'Holes and Lasers'],
+    ['The Richest Sky', 'orbital_space', 'collect', 'none', 'Big Money', 'The magnet yeti is worth a detour here.', 'Rich Belt', 'Carriers and Guns'],
+    ['The Long Way Home', 'blizzard_night', 'extraction', 'night_visibility', 'The Longest Flight', 'A long, dark flight. Save the heal for the second half.', 'Long Dark', 'Everything'],
+    ['The Void Yeti', 'monarch_citadel', 'boss_battle', 'boss_chase', 'Final Boss · Void Yeti', 'Everything you learned, one last time. Keep your crew alive.', 'The Void', 'Final Boss'],
   ],
 };
 
 const LAYOUT_PREFIX: Record<GameKey, [string, number]> = {
-  frostwell3d: ['quest', 1100], buggy3d: ['race', 6100], beanRaid2d: ['raid', 3100], roomEscape2d: ['esc', 4100], glacierRun2d: ['run', 5100],
+  frostwell3d: ['quest', 1100], buggy3d: ['race', 6100], beanRaid2d: ['raid', 3100], roomEscape2d: ['esc', 4100], glacierRun2d: ['run', 5100], shooter3d: ['orbit', 7100],
 };
 
 export const titlesBeyondTen = (game: GameKey): string[] => ROWS[game].map((r) => r[0]);
@@ -169,10 +191,16 @@ const BOSSES: Record<GameKey, BossRow[]> = {
     ['Station Mind', 'The Voice on Every Speaker', 980, ['System Purge', 'Red Alert', 'Total Shutdown'], '#22d3ee'],
   ],
   glacierRun2d: [
-    ['Sky Serpent', 'Coiled Around the Stars', 1550, ['Star Volley', 'Coil Rush', 'Comet Rain'], '#a78bfa'],
-    ['Frost Colossus', 'The Mountain Stood Up', 1700, ['Icicle Rain', 'Colossus Stomp', 'Avalanche'], '#f43f5e'],
-    ['Storm Drake', 'Thunder With Wings', 1850, ['Gale Push', 'Thunder Volley', 'Drake Dive'], '#fbbf24'],
-    ['World Serpent', 'Older Than the Ice', 2100, ['World Quake', 'Crystal Volley', 'Last Breath'], '#7dd3fc'],
+    ['Sky Serpent', 'Coiled Around the Stars', 1550, ['Star Throw', 'Double Throw', 'Comet Rain'], '#a78bfa'],
+    ['Frost Colossus', 'The Mountain Stood Up', 1700, ['Icicle Throw', 'Double Throw', 'Avalanche'], '#f43f5e'],
+    ['Storm Drake', 'Thunder With Wings', 1850, ['Thunder Throw', 'Double Throw', 'Storm Rush'], '#fbbf24'],
+    ['World Serpent', 'Older Than the Ice', 2100, ['Quake Throw', 'Double Throw', 'Last Breath'], '#7dd3fc'],
+  ],
+  shooter3d: [
+    ['Comet King', 'Rider of the Long Tail', 2800, ['Comet Fan', 'Ring Burst', 'Ram Call'], '#fb923c'],
+    ['Dreadnought', 'A Fortress With Engines', 3300, ['Broadside', 'Ring Burst', 'Spiral Storm'], '#f43f5e'],
+    ['Star Hydra', 'Three Heads, One Hunger', 3900, ['Hydra Fan', 'Star Rings', 'Triple Spiral'], '#a3e635'],
+    ['Void Yeti', 'The Other Side of the Sky', 4800, ['Void Fan', 'Dark Rings', 'Last Light'], '#c084fc'],
   ],
 };
 

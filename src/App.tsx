@@ -948,7 +948,7 @@ export default function App() {
                 <div className="grid min-h-[50svh] flex-1 place-items-center" role="status" aria-label="Loading your progress">
                   <Loader2 className="h-10 w-10 animate-spin text-sky-400" />
                 </div>
-              ) : selectedGameMode === 'car_racing' || selectedGameMode === 'frostwell_quest' ? (
+              ) : selectedGameMode !== 'stickman_wrestling' && selectedGameMode !== 'stickman_brawl' ? (
                 <Arcade2DStage
                   key={selectedGameMode}
                   mode={selectedGameMode}

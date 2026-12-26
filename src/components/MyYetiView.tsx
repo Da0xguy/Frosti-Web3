@@ -732,7 +732,7 @@ export const MyYetiView: React.FC<MyYetiViewProps> = ({
                 <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} />
               </div>
               <p className="text-xs text-slate-200">
-                Clear levels across all five games to earn stars, coins, special badges, and unlock Endless &amp; Bonus stages.
+                Clear levels across all six games to earn stars, coins, special badges, and unlock Endless &amp; Bonus stages.
               </p>
             </div>
 

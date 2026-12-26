@@ -2,7 +2,6 @@ import React, { useRef } from 'react';
 import type { CharacterId, GameModeId, YetiColorId } from '../types';
 import {
   drawArcticOutpostParallax,
-  drawPowerUpIcon,
   drawRaidParallaxBuildings,
   drawStickmanCharacter,
 } from '../lib/stickmanRenderer';
@@ -11,6 +10,9 @@ import { RoadView } from '../games/roadView';
 import { buildRaceTrack, roadAt } from '../games/raceTracks';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
 import { getYetiColorway } from '../data/gameCatalog';
+import { drawDashThing, drawRunner, drawSled } from '../games/dashArt';
+import type { DashItem } from '../games/dashCourse';
+import { drawCrewGate, drawOrbitFoe, drawShip, drawSpace, drawSpaceCoin, drawWingman } from '../games/starPilotArt';
 import { drawWolf } from '../games/frostwellQuest';
 import { StrikeFx } from '../lib/strikeFx';
 import { useCanvasLoop } from './useCanvasLoop';
@@ -135,40 +137,100 @@ export const GameScene: React.FC<GameSceneProps> = ({ mode, characterId, colorwa
       });
       fxNow.draw(ctx);
     } else if (mode === 'stickman_run') {
-      const scroll = t * 230;
-      drawArcticOutpostParallax(ctx, scroll, W, floor - 30, '#38bdf8', t);
-      ctx.fillStyle = '#e6f4fd';
-      ctx.fillRect(0, floor, W, H);
-      ctx.fillStyle = '#8fc1e2';
-      ctx.fillRect(0, floor + 13, W, H);
-      ctx.fillStyle = '#5d95bf';
-      for (let x = -(scroll % 74); x < W; x += 74) ctx.fillRect(x, floor + 21, 40, 4);
-      const p = t % 2.6;
-      const u = (p - 0.9) / 0.9;
-      const air = u > 0 && u < 1 ? 4 * u * (1 - u) : 0;
+      // The real three-lane camera with a runner who knows the course
+      const track = buildRaceTrack(6, true);
+      road.current ??= new RoadView(track, LEVEL_THEMES.dawn_village, { lanes: 3, laneW: 118 });
+      const s = 1400 + t * 430;
+      const row = 760;
+      const n = Math.floor((s + 330) / row);
+      const laneOf = (k: number) => [0, 1, 2, 1][((k % 4) + 4) % 4];
+      const u = Math.min(1, Math.max(0, ((s + 330) / row - n) * 3));
+      const from = laneOf(n - 1);
+      const lane = from + (laneOf(n) - from) * u;
+      const height = (at: number) => roadAt(track, at % track.length).h;
+      const near = s / row - Math.round(s / row);
+      const z = Math.round(s / row) % 2 ? Math.max(0, 1 - (near * row / 230) ** 2) * 92 : 0;
+      road.current.follow({ s, lane, y: height(s), steer: 0, boost: false, speed: 430 }, dt);
+      const view = road.current;
+      const things: DashItem[] = [];
+      for (let k = Math.floor(s / row); k < s / row + 4; k++) {
+        const safe = laneOf(k);
+        const base = { s: k * row, len: 20, z: 0 };
+        if (k % 2) things.push({ ...base, kind: 'hurdle', lane: safe });
+        things.push({ ...base, kind: k % 3 ? 'wall' : 'boulder', lane: (safe + 1) % 3 });
+        things.push({ ...base, kind: 'sled', lane: (safe + 2) % 3, len: 360 });
+        for (let c = 0; c < 4; c++) things.push({ kind: 'coin', s: k * row + 230 + c * 62, lane: laneOf(k + 1), len: 0, z: 26 });
+      }
+      ctx.save();
+      const zoom = Math.max(H / 675, W / 1200);
+      ctx.translate(W / 2 - 600 * zoom, H - 675 * zoom);
+      ctx.scale(zoom, zoom);
+      view.render(ctx, t, 0, [
+        ...things.filter((i) => i.s + i.len > s - 100 && !(i.kind === 'coin' && i.s < s)).map((i) => ({
+          s: Math.max(i.s, s - 120), lane: i.lane, up: height(i.s) + i.z,
+          draw: (g: CanvasRenderingContext2D, p: { x: number; y: number; k: number }) => {
+            if (i.kind === 'sled') {
+              const a = view.onLane(Math.max(i.s, s - 120), i.lane, height(i.s));
+              const b = view.onLane(i.s + i.len, i.lane, height(i.s + i.len));
+              if (a && b) drawSled(g, a, b, 118, false, null, t, LEVEL_THEMES.dawn_village, i.s > s - 120);
+              return;
+            }
+            g.save();
+            g.translate(p.x, p.y);
+            g.scale(p.k, p.k);
+            drawDashThing(g, i, t, LEVEL_THEMES.dawn_village);
+            g.restore();
+          },
+        })),
+        {
+          s, lane, up: height(s) + z,
+          draw: (g: CanvasRenderingContext2D, p: { x: number; y: number; k: number }) => {
+            const way = getYetiColorway(colorwayId);
+            g.save();
+            g.translate(p.x, p.y);
+            g.scale(p.k * 0.95, p.k * 0.95);
+            drawRunner(g, {
+              characterId, customColors: characterId === 'lofi_yeti' ? { furHex: way.furHex, accentHex: way.accentHex } : undefined,
+              t, stride: t * 9.5, pose: z > 6 ? 'jump' : 'run', lean: (laneOf(n) - from) * (u > 0 && u < 1 ? 0.8 : 0), act: -1, swing: 0, flip: 0,
+            });
+            g.restore();
+          },
+        },
+      ]);
+      ctx.restore();
+    } else if (mode === 'shooting') {
+      const zoom = Math.max(H / 675, W / 1200);
+      ctx.save();
+      ctx.translate(W / 2 - 600 * zoom, H / 2 - 350 * zoom);
+      ctx.scale(zoom, zoom);
+      drawSpace(ctx, LEVEL_THEMES.orbital_space, t * 260, t, 0.2);
+      const x = 380;
+      const y = 360 + Math.sin(t * 1.1) * 95;
+      const gate = 1500 - ((t * 260) % 1900);
+      drawCrewGate(ctx, gate, [{ op: 'mul', value: 2 }, { op: 'add', value: 3 }], t, 60, 640);
+      for (let i = 0; i < 4; i++) drawSpaceCoin(ctx, 1250 - ((t * 260 + i * 60) % 1500), 200 + Math.sin(i * 0.8) * 26, t);
       for (let i = 0; i < 3; i++) {
-        const gx = W * 0.35 + (((1.35 - p) * 230 + (i - 1) * 40) % 700);
-        if (p < 1.35 + (i - 1) * 0.17) drawPowerUpIcon(ctx, 'drop', gx, 92 + Math.abs(i - 1) * 12, t);
+        const fx = 930 + Math.sin(t * 0.7 + i * 2) * 60;
+        const fy = 190 + i * 165 + Math.sin(t * 1.3 + i) * 34;
+        drawOrbitFoe(ctx, (['weaver', 'bomber', 'drone'] as const)[i], fx, fy, t + i, '#f43f5e', Math.abs(fy - y) < 50 && Math.sin(t * 40) > 0.4, 0);
       }
-      const hx = W * 0.35;
-      drawStickmanCharacter(ctx, {
-        ...hero,
-        x: hx,
-        y: floor + 2 - air * 62,
-        facing: 1,
-        pose: air ? (u < 0.42 ? 'jump' : u < 0.6 ? 'apex' : 'fall') : 'run',
-        animTime: t,
-        scale: 1.12,
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 7;
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) {
+        const bx = x + 90 + ((t * 900 + i * 150) % 600);
+        ctx.beginPath();
+        ctx.moveTo(bx, y + 14);
+        ctx.lineTo(bx + 34, y + 14);
+        ctx.stroke();
+      }
+      for (const [i, wy] of [[0, -92], [1, 92]] as const) drawWingman(ctx, x - 80, y + wy + Math.sin(t * 3 + i) * 6, t + i, '#7dd3fc');
+      ctx.translate(x, y);
+      ctx.scale(1.25, 1.25);
+      drawShip(ctx, { name: '', characterId, colorwayId, hatId: 'hat_none', scarfId: 'scarf_lofi', outfitId: 'outfit_hoodie' }, {
+        x: 0, y: 0, tilt: Math.cos(t * 1.1) * 0.4, roll: 0, t, color: '#38bdf8', boost: true, flash: false, hurt: false,
       });
-      if (!air) {
-        for (let i = 0; i < 6; i++) {
-          const q = (t * 2.6 + i / 6) % 1;
-          ctx.fillStyle = `rgba(255,255,255,${0.75 * (1 - q)})`;
-          ctx.beginPath();
-          ctx.arc(hx - 14 - q * 46, floor - q * 15 * ((i % 3) * 0.6 + 0.4), 2 + q * 5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
+      ctx.restore();
     } else if (mode === 'stickman_wrestling') {
       drawRaidParallaxBuildings(ctx, 120 + Math.sin(t * 0.3) * 30, W, floor, '#fb7185', t);
       ctx.fillStyle = '#181a30';

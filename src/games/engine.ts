@@ -9,6 +9,8 @@ export type RaceView = 'inside' | 'sky' | 'behind';
 
 export type StageButton = 'jump' | 'attack' | 'dash' | 'special' | 'powerup' | 'interact';
 
+export type SwipeDir = 'left' | 'right' | 'up' | 'down';
+
 export interface HeldInput {
   left: boolean;
   right: boolean;
@@ -83,6 +85,8 @@ export interface StageEngine {
   press(button: StageButton): void;
   release(button: StageButton): void;
   draw(ctx: CanvasRenderingContext2D, t: number): void;
+  /** Lane games: one flick of a thumb. */
+  swipe?(dir: SwipeDir): void;
   /** Racing only. */
   setView?(view: RaceView): void;
   hud(): StageHud;

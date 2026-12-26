@@ -28,7 +28,7 @@ export const BEAN_RAID_2D_CONFIG = {
   powerUpDurations: { shield: 10, rage: 7, magnet: 8, slowMo: 5, megaShotDamage: 100 },
   tutorials: {
     1: 'Move with A/D, jump with W, and use J to fire.',
-    2: 'Use K for a close-range kick and Space to dash through danger.',
+    2: 'Press Space to dive in slow motion and pass through gunfire.',
   } as Record<number, string>,
   powerUpsByLevel: {
     1: [

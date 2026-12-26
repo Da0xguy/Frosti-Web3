@@ -1,5 +1,7 @@
 import { buildQuestMap } from '../games/questMaps';
 import { buildRaceTrack } from '../games/raceTracks';
+import { countDashCoins } from '../games/dashCourse';
+import { buildOrbitMap } from '../games/orbitMaps';
 import { lateGame } from '../data/levelCount';
 import type { GameModeId, LevelConfig } from '../types';
 import {
@@ -585,11 +587,19 @@ export function describeStage(mode: GameModeId, level: LevelConfig): { label: st
       { label: 'Traps', value: String(level.kind === 'bonus' ? 0 : s.hazardCount) },
     ];
   }
+  if (mode === 'shooting') {
+    const { spec, foeCount } = buildOrbitMap(n, level.kind === 'bonus');
+    return [
+      { label: 'Foes', value: level.kind === 'endless' ? 'Endless' : String(foeCount) },
+      { label: 'Foe strength', value: `×${spec.foeHp.toFixed(1)}` },
+      { label: 'Flight', value: level.kind === 'endless' ? 'Endless' : `${spec.parTimeSec}s` },
+    ];
+  }
   const s = getGlacierRunLevelSpec(n);
   return [
-    { label: 'Distance', value: `${s.stageDistanceM} m` },
+    { label: 'Distance', value: level.kind === 'endless' ? 'Endless' : `${level.kind === 'bonus' ? 620 : s.stageDistanceM} m` },
+    { label: 'Start speed', value: `${Math.round(s.baseSpeed / 16)} m/s` },
     { label: 'Top speed', value: `${Math.round(s.maxSpeed / 16)} m/s` },
-    { label: 'Widest gap', value: `${(s.gapMax / 16).toFixed(0)} m` },
   ];
 }
 
@@ -597,7 +607,5 @@ export function describeStage(mode: GameModeId, level: LevelConfig): { label: st
 export function countStageCoins(game: 'beanRaid2d' | 'roomEscape2d' | 'glacierRun2d', specLevel: number, seed = 5000 + specLevel, bonus = false): number {
   if (game === 'beanRaid2d') return buildRaidMap(specLevel, false).coins.length + (bonus ? 24 : 0);
   if (game === 'roomEscape2d') return buildStationMap(specLevel).coins.length + (bonus ? 30 : 0);
-  const course = new RunCourse(specLevel, seed, bonus);
-  course.extendTo(course.finishX);
-  return course.segments.reduce((n, s) => n + s.coins.filter((c) => c.x < course.finishX).length, 0);
+  return countDashCoins(specLevel, seed, bonus);
 }
