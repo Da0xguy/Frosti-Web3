@@ -1,5 +1,5 @@
 import type { JourneyState } from './data/journey';
-export type NavTab = 'home' | 'arena' | 'yeti' | 'leaderboard' | 'docs';
+export type NavTab = 'home' | 'arena' | 'yeti' | 'docs';
 
 export type YetiStage = 'Frost Cub' | 'Glacier Runner' | 'Blizzard Guardian' | 'Apex Lofi';
 

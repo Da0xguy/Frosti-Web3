@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Frosti: Project Documentation</title>
+<style>
+@font-face { font-family: Pixel; src: url(../public/fonts/PixelForge.woff); }
+@page { size: A4; margin: 20mm 18mm 20mm; @bottom-left { content: "Frosti documentation"; font: 9pt "Segoe UI", sans-serif; color: #51657d; } @bottom-right { content: counter(page); font: 9pt "Segoe UI", sans-serif; color: #51657d; } }
+@page cover { margin: 0; @bottom-left { content: none; } @bottom-right { content: none; } }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; font: 10.5pt/1.55 "Segoe UI", Arial, sans-serif; color: #14233a; }
+h1, h2 { font-family: Pixel, "Segoe UI", sans-serif; font-weight: 400; line-height: 1.1; }
+h2 { font-size: 25pt; color: #071226; margin: 0 0 10pt; break-after: avoid; }
+h3 { font-size: 13pt; margin: 18pt 0 5pt; color: #0b5c96; break-after: avoid; }
+p { margin: 0 0 8pt; orphans: 3; widows: 3; }
+section { margin-top: 28pt; }
+section.fresh { break-before: page; margin-top: 0; }
+ol, ul { break-inside: avoid; }
+a { color: #0b5c96; }
+ul, ol { margin: 0 0 9pt; padding-left: 16pt; } li { margin-bottom: 4pt; }
+table { width: 100%; border-collapse: collapse; margin: 7pt 0 12pt; font-size: 9.5pt; line-height: 1.42; }
+th { text-align: left; background: #0d2140; color: #fff; padding: 5pt 7pt; font-weight: 600; }
+td { padding: 5pt 7pt; border-bottom: 1px solid #cfdbe8; vertical-align: top; }
+tr { break-inside: avoid; } thead { display: table-header-group; }
+code { font: 9pt Consolas, monospace; background: #e8f1f9; padding: 0 3pt; border-radius: 2pt; overflow-wrap: anywhere; }
+pre { font: 8.8pt/1.5 Consolas, monospace; background: #0b1a30; color: #e2effb; padding: 9pt 11pt; border-radius: 5pt; white-space: pre-wrap; overflow-wrap: anywhere; break-inside: avoid; margin: 6pt 0 11pt; }
+figure { margin: 8pt 0 12pt; break-inside: avoid; } img { width: 100%; display: block; border-radius: 5pt; }
+figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10pt; } .pair figure { margin: 0 0 8pt; }
+.cover { page: cover; height: 297mm; overflow: hidden; background: #071226; color: #fff; display: flex; flex-direction: column; }
+.cover img { border-radius: 0; height: 68mm; width: 104%; max-width: none; margin-left: -2%; object-fit: cover; object-position: 50% 100%; }
+.cover div { padding: 16mm 18mm; flex: 1; display: flex; flex-direction: column; }
+.cover h1 { font-size: 92pt; margin: 0 0 8pt; color: #bfe6ff; }
+.cover p { font-size: 18pt; line-height: 1.4; max-width: 145mm; }
+.cover .meta { margin-top: auto; font-size: 10.5pt; color: #b9cce0; margin-bottom: 0; }
+.toc { list-style: none; padding: 0; font-size: 12pt; columns: 2; column-gap: 20pt; } .toc a { text-decoration: none; } .toc li { margin-bottom: 7pt; }
+.keys td:first-child { width: 32%; font-weight: 600; }
+.arch { display: grid; grid-template-columns: 1fr 26pt 1fr 26pt 1fr; align-items: stretch; margin: 10pt 0 14pt; break-inside: avoid; font-size: 9.3pt; line-height: 1.4; }
+.arch > div { border-radius: 6pt; padding: 9pt 10pt; } .arch strong { display: block; font-size: 11.5pt; margin-bottom: 3pt; }
+.arch .a { background: #0d2140; color: #fff; } .arch .b { background: #cdeafd; } .arch .c { background: #ffe3a3; }
+.arch .to { padding: 0; align-self: center; text-align: center; font-size: 17pt; color: #0b5c96; }
+.arch .stack { display: grid; gap: 7pt; padding: 0; } .arch .stack > div { border-radius: 6pt; padding: 7pt 9pt; }
+</style>
+</head>
+<body>
+
+<div class="cover">
+  <img src="images/home.jpg" alt="The Frosti landing page with the full crew standing in the snow">
+  <div>
+    <h1>Frosti</h1>
+    <p>Five fast 2D arcade games in your browser, with heroes you can own on Sui.</p>
+    <p class="meta">Project documentation, December 2026<br>Play online: web3-frosti.vercel.app<br>Code: github.com/Da0xguy/Frosti-Web3<br>Network: Sui Devnet</p>
+  </div>
+</div>
+
+<section class="fresh">
+  <h2>Contents</h2>
+  <ol class="toc">
+    <li><a href="#overview">1. Overview</a></li><li><a href="#games">2. The games</a></li><li><a href="#heroes">3. Heroes and weapons</a></li><li><a href="#rewards">4. Progress and rewards</a></li><li><a href="#system">5. How the system fits together</a></li><li><a href="#contract">6. Smart contract</a></li><li><a href="#saving">7. Sign-in and saving</a></li><li><a href="#api">8. Backend API</a></li><li><a href="#security">9. Security and known limits</a></li><li><a href="#run">10. Run, publish and host</a></li><li><a href="#testing">11. Testing</a></li><li><a href="#next">12. Coming soon</a></li><li><a href="#credits">13. Credits</a></li>
+  </ol>
+
+  <h2 id="overview" style="margin-top:26pt">1. Overview</h2>
+  <p>Frosti is a browser arcade starring Lofi the Yeti and seven friends. A player presses <b>Play now</b> and is in a game within seconds. There is nothing to install, no account to create and no wallet to connect.</p>
+  <h3>The problem</h3>
+  <p>Many blockchain games ask for a wallet, a signature and tokens before the first minute of play. Most people leave at that point, before they know whether the game is any good.</p>
+  <h3>The idea</h3>
+  <p>Put the game first and make Sui a reward for staying. Everyone plays for free with their progress saved online. A player who likes it can then connect a wallet to use that save on any device, bring in new heroes and own their hero as an object on Sui.</p>
+  <table class="keys">
+    <thead><tr><th>At a glance</th><th></th></tr></thead>
+    <tr><td>Games</td><td>Five, with 30 levels and 6 bosses each: 150 levels and 30 boss fights</td></tr>
+    <tr><td>Heroes</td><td>Eight, each with their own weapon and special move</td></tr>
+    <tr><td>Plays on</td><td>Computers and phones, in the browser</td></tr>
+    <tr><td>Uses from Sui</td><td>Move contract, owned objects, wallet sign-in, Walrus storage</td></tr>
+    <tr><td>Contract</td><td>Published on Sui Devnet (<a href="#contract">section 6</a>)</td></tr>
+    <tr><td>Play online</td><td><a href="https://web3-frosti.vercel.app">web3-frosti.vercel.app</a></td></tr>
+    <tr><td>Code</td><td><a href="https://github.com/Da0xguy/Frosti-Web3">github.com/Da0xguy/Frosti-Web3</a></td></tr>
+    <tr><td>Status</td><td>The games are playable online. The online version doesn't have the backend yet, so progress there stays in the browser, and wallet sign-in and hero saving need the full version from the repository.</td></tr>
+  </table>
+</section>
+
+<section id="games" class="fresh">
+  <h2>2. The games</h2>
+  <p>All five games share the same heroes, coins and upgrades. Finishing a level opens the next one, and each level gives up to three stars. Levels get harder from 1 to 30, and every fifth level is a boss.</p>
+  <h3>Snow Drifter Racing</h3>
+  <p>Race snow buggies over ramps and crevasses. Players switch between the driver's seat, a view from the sky and a view from behind. Number gates on the road add, remove or double the coins being carried.</p>
+  <div class="pair">
+    <figure><img src="images/racing-driver.jpg" alt="Racing from the driver's seat with steering wheel and dashboard"><figcaption>Driver's seat</figcaption></figure>
+    <figure><img src="images/racing-sky.jpg" alt="Racing seen from the sky"><figcaption>From the sky</figcaption></figure>
+  </div>
+  <h3>Frostwell Quest</h3>
+  <p>A side-scrolling adventure. Players fight wolves, help villagers and light the beacon across 30 quests, up to the final boss, the Heart of Winter.</p>
+  <h3>Shadow Bean: Level Raid</h3>
+  <p>Break into guarded compounds, dive in slow motion past gunfire and reach the exit gate.</p>
+  <div class="pair">
+    <figure><img src="images/frostwell.jpg" alt="Frostwell Quest gameplay"><figcaption>Frostwell Quest</figcaption></figure>
+    <figure><img src="images/shadow-bean.jpg" alt="Shadow Bean gameplay"><figcaption>Shadow Bean</figcaption></figure>
+  </div>
+  <h3>Frost Station Escape</h3>
+  <p>Search the rooms of a station for clues, unlock the doors and reach the airlock before the imposters catch up.</p>
+  <h3>Stickman Glacier Run</h3>
+  <p>A running game across breaking ice, with double jumps, slides and wide gaps.</p>
+  <div class="pair">
+    <figure><img src="images/frost-station.jpg" alt="Frost Station Escape gameplay"><figcaption>Frost Station Escape</figcaption></figure>
+    <figure><img src="images/glacier-run.jpg" alt="Glacier Run gameplay"><figcaption>Stickman Glacier Run</figcaption></figure>
+  </div>
+  <h3>Final bosses</h3>
+  <table>
+    <thead><tr><th>Game</th><th>Level 30</th><th>Boss</th></tr></thead>
+    <tr><td>Snow Drifter Racing</td><td>The Winter Crown</td><td>Frost Emperor</td></tr>
+    <tr><td>Frostwell Quest</td><td>Heart of Winter</td><td>Heart of Winter</td></tr>
+    <tr><td>Shadow Bean</td><td>The Last Bean</td><td>Shadow Tsar</td></tr>
+    <tr><td>Frost Station Escape</td><td>Abandon Ship</td><td>Station Mind</td></tr>
+    <tr><td>Stickman Glacier Run</td><td>Top of the World</td><td>World Serpent</td></tr>
+  </table>
+  <h3>Controls</h3>
+  <p>In every game, <code>J</code> uses the hero's weapon and <code>L</code> their special move. Each game shows only the controls it needs. On phones they become on-screen buttons, with a choice of joystick or arrows.</p>
+  <table>
+    <thead><tr><th>Game</th><th>Other keys</th></tr></thead>
+    <tr><td>Snow Drifter Racing</td><td><code>A</code>/<code>D</code> steer, <code>W</code>/<code>S</code> gas and brake, <code>Space</code> nitro, <code>K</code> hop and flip, <code>C</code> change view</td></tr>
+    <tr><td>Frostwell Quest</td><td><code>A</code>/<code>D</code> move, <code>W</code> jump, <code>Space</code> dash, <code>E</code> use</td></tr>
+    <tr><td>Shadow Bean</td><td><code>A</code>/<code>D</code> move, <code>W</code> jump, <code>Space</code> slow-motion dive</td></tr>
+    <tr><td>Frost Station Escape</td><td><code>A</code>/<code>D</code> move, <code>W</code>/<code>S</code> jump and climb, <code>E</code> scan clue, <code>R</code> radar, <code>Space</code> dash</td></tr>
+    <tr><td>Stickman Glacier Run</td><td><code>W</code> jump, <code>S</code> slide</td></tr>
+  </table>
+  <figure style="width:62%"><img src="images/phone.jpg" alt="Frostwell Quest on a phone-sized screen with touch controls"><figcaption>Touch controls on a phone-sized screen</figcaption></figure>
+</section>
+
+<section id="heroes">
+  <h2>3. Heroes and weapons</h2>
+  <p>Lofi is free for everyone. The other seven need a connected wallet, and are then earned by reaching a level or spending coins from playing. No real money is involved.</p>
+  <table>
+    <thead><tr><th>Hero</th><th>Role</th><th>Weapon</th><th>Special move</th><th>How to unlock</th></tr></thead>
+    <tr><td><b>Lofi the Yeti</b></td><td>Balanced</td><td>Frost Sword</td><td>Flurry Rush: a dash that freezes foes</td><td>Free</td></tr>
+    <tr><td><b>Walrus</b></td><td>Tank</td><td>Vault Anchor</td><td>Tusk Slam: a shockwave that stuns</td><td>Shadow Bean level 4, or 350 coins</td></tr>
+    <tr><td><b>Ika</b></td><td>Agile</td><td>Ink Daggers</td><td>Split Signature: two decoy clones</td><td>Frost Station level 3, or 350 coins</td></tr>
+    <tr><td><b>Sui Droplet</b></td><td>Support</td><td>Tide Blaster</td><td>Tidal Wave: pushes foes back and heals</td><td>Level 3 in any game, or 200 coins</td></tr>
+    <tr><td><b>Scallop</b></td><td>Defensive</td><td>Pearl Trident</td><td>Shell Guard: blocks and reflects damage</td><td>Frost Station level 5, or 400 coins</td></tr>
+    <tr><td><b>Cetus</b></td><td>Heavy hitter</td><td>Hydro Cannon</td><td>Liquidity Burst: pulls foes in, then explodes</td><td>Shadow Bean level 5, or 500 coins</td></tr>
+    <tr><td><b>Blub</b></td><td>Speedster</td><td>Bubble Popper</td><td>Bubble Barrage: a ten-bubble fan</td><td>Glacier Run level 5, or 300 coins</td></tr>
+    <tr><td><b>NODE-X</b></td><td>Striker</td><td>Rail Rifle</td><td>Consensus Overload: chain lightning</td><td>Level 10 in any game, or 900 coins</td></tr>
+  </table>
+  <figure style="width:80%"><img src="images/heroes.jpg" alt="The heroes page"><figcaption>The heroes page</figcaption></figure>
+</section>
+
+<section id="rewards">
+  <h2>4. Progress and rewards</h2>
+  <table class="keys">
+    <thead><tr><th>Feature</th><th>How it works</th></tr></thead>
+    <tr><td>Stars</td><td>Up to three a level. Regular levels reward finishing, reaching the coin goal and finishing strong.</td></tr>
+    <tr><td>Daily streak</td><td>The first run each day pays 20 coins, rising to 150 on day seven. One missed day does not break it.</td></tr>
+    <tr><td>Daily missions</td><td>Three a day, the same for every player, with 150 bonus coins for finishing all of them.</td></tr>
+    <tr><td>Upgrades</td><td>Power, Health and Coins, up to level 10. Each Power or Health level adds 5%.</td></tr>
+    <tr><td>Prize chest</td><td>Opens every third run with 40 to 300 coins.</td></tr>
+    <tr><td>Hero mastery</td><td>Ten levels per hero. Higher levels start each run with more special-move charge.</td></tr>
+    <tr><td>Challenge links</td><td>A link that carries a score and opens the same level for a friend.</td></tr>
+  </table>
+  <figure style="width:80%"><img src="images/levels.jpg" alt="The level screen with levels, stars and bosses"><figcaption>The level screen</figcaption></figure>
+</section>
+
+<section id="system">
+  <h2>5. How the system fits together</h2>
+  <p>Games run in the browser. The backend checks who a player is, stores progress and reads Sui. The player's own wallet signs every change to Sui, so the backend never holds a player's keys.</p>
+  <div class="arch">
+    <div class="a"><strong>Browser</strong>Game engines, drawing, sound and touch controls. Connects to the wallet, and keeps finished levels while offline.</div>
+    <div class="to">&#8596;</div>
+    <div class="b"><strong>Backend</strong>Express server. Checks signatures, runs sessions, validates results and reads hero profiles from Sui.</div>
+    <div class="to">&#8596;</div>
+    <div class="stack"><div class="c"><strong>Database</strong>SQLite file with players, scores and heroes.</div><div class="c"><strong>Sui Devnet</strong>PlayerProfile objects.</div></div>
+  </div>
+  <p>Two things go straight from the browser: transactions, which the wallet signs and sends to Sui, and the hero backup, which is uploaded to Walrus.</p>
+  <h3>Built with</h3>
+  <table class="keys">
+    <thead><tr><th>Part</th><th>Technology</th></tr></thead>
+    <tr><td>Website</td><td>React 19, TypeScript, Vite 8, Tailwind CSS 4</td></tr>
+    <tr><td>Games</td><td>HTML canvas with engines and characters drawn in code; Web Audio for sound</td></tr>
+    <tr><td>Wallet and chain</td><td>Mysten dApp Kit and Sui TypeScript SDK over gRPC</td></tr>
+    <tr><td>Contract</td><td>Move, 2024 edition</td></tr>
+    <tr><td>Backend</td><td>Node.js 22.13 or newer, Express</td></tr>
+    <tr><td>Storage</td><td>SQLite (built into Node.js) and Walrus testnet</td></tr>
+  </table>
+  <h3>Where the code is</h3>
+  <table class="keys">
+    <thead><tr><th>Path</th><th>What it holds</th></tr></thead>
+    <tr><td><code>contracts/yeti_flurry_rush/</code></td><td>Move contract and its published address</td></tr>
+    <tr><td><code>server.ts</code></td><td>Web server and hero API</td></tr>
+    <tr><td><code>server/progressionStore.ts</code></td><td>Sign-in, sessions and progress</td></tr>
+    <tr><td><code>server/chainProfile.ts</code></td><td>Reads profiles from Sui and rebuilds heroes</td></tr>
+    <tr><td><code>server/db.ts</code></td><td>Database tables and queries</td></tr>
+    <tr><td><code>src/games/</code></td><td>Racing and Frostwell Quest engines, tracks and maps</td></tr>
+    <tr><td><code>src/components/StickmanArcadeCanvas.tsx</code></td><td>Shadow Bean, Frost Station and Glacier Run</td></tr>
+    <tr><td><code>src/data/</code></td><td>Levels, heroes, weapons and rewards</td></tr>
+    <tr><td><code>src/lib/blockchain.ts</code></td><td>Builds the Sui transactions</td></tr>
+    <tr><td><code>src/lib/walrus.ts</code></td><td>Uploads hero backups</td></tr>
+  </table>
+</section>
+
+<section id="contract" class="fresh">
+  <h2>6. Smart contract</h2>
+  <p>The <code>frosti::player_profile</code> module gives each player a <code>PlayerProfile</code> object. The player's wallet owns it, so different players' saves never wait on one shared object.</p>
+  <table class="keys">
+    <thead><tr><th>Published on Sui Devnet</th><th></th></tr></thead>
+    <tr><td>Package ID</td><td><a href="https://suiscan.xyz/devnet/object/0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486"><code>0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486</code></a></td></tr>
+    <tr><td>Module</td><td><code>player_profile</code></td></tr>
+    <tr><td>Version</td><td>1, built with Sui 1.84.0</td></tr>
+    <tr><td>Chain ID</td><td><code>1125f2ed</code></td></tr>
+  </table>
+  <h3>What a profile stores</h3>
+  <table class="keys">
+    <thead><tr><th>Group</th><th>Fields</th></tr></thead>
+    <tr><td>Identity</td><td><code>wallet_address</code>, <code>display_name</code>, <code>character_id</code>, <code>yeti_name</code></td></tr>
+    <tr><td>Look</td><td><code>colorway</code>, <code>custom_colors_json</code>, <code>equipped_hat</code>, <code>equipped_scarf</code>, <code>equipped_outfit</code>, <code>equipped_trail</code></td></tr>
+    <tr><td>Progress</td><td><code>level</code>, <code>xp</code>, <code>frost_gems</code>, <code>well_drops_contributed</code>, <code>high_score</code>, <code>runs_completed</code></td></tr>
+    <tr><td>Walrus copy</td><td><code>walrus_blob_id</code>, <code>walrus_url</code></td></tr>
+    <tr><td>Times</td><td><code>created_at_ms</code>, <code>updated_at_ms</code></td></tr>
+  </table>
+  <h3>Functions</h3>
+  <table class="keys">
+    <thead><tr><th>Function</th><th>What it does</th></tr></thead>
+    <tr><td><code>create_profile</code></td><td>Creates a level 1 profile with 75 frost gems, sends it to the caller and emits <code>PlayerProfileCreated</code>.</td></tr>
+    <tr><td><code>sync_game_data</code></td><td>Updates a profile and emits <code>PlayerProfileUpdated</code>. Fails with error 1 unless the caller is the wallet that created it. The high score can only go up.</td></tr>
+  </table>
+  <pre>assert!(profile.wallet_address == tx_context::sender(ctx), E_NOT_OWNER);
+...
+if (high_score > profile.high_score) {
+    profile.high_score = high_score;
+};</pre>
+  <h3>Saving a hero to Sui</h3>
+  <ol>
+    <li>The browser puts the hero's data together and calculates a SHA-256 fingerprint of it.</li>
+    <li>It uploads the data to Walrus testnet and receives a blob ID.</li>
+    <li>It builds one transaction: <code>create_profile</code> the first time, <code>sync_game_data</code> after that.</li>
+    <li>The player approves it in their wallet and pays the network fee in free Devnet SUI.</li>
+    <li>The next time that wallet connects, the backend can read the profile from Sui and rebuild the hero.</li>
+  </ol>
+</section>
+
+<section id="saving">
+  <h2>7. Sign-in and saving</h2>
+  <table>
+    <thead><tr><th>Player</th><th>Where progress goes</th><th>Who can open it</th></tr></thead>
+    <tr><td>No wallet</td><td>Database, under a random ID</td><td>That browser only</td></tr>
+    <tr><td>Wallet connected, not signed</td><td>Same as above</td><td>That browser only</td></tr>
+    <tr><td>Wallet signed in</td><td>Database, under the wallet address</td><td>Any device where that wallet signs in</td></tr>
+  </table>
+  <h3>Wallet sign-in</h3>
+  <ol>
+    <li>The browser asks for a one-time message. It expires after five minutes.</li>
+    <li>The player signs it for free in their wallet.</li>
+    <li>The server verifies the signature. Google and other social logins are checked with a Sui node.</li>
+    <li>The server starts a session and moves the browser's progress into the wallet's save.</li>
+    <li>The browser stays signed in for 30 days through a cookie that page scripts cannot read.</li>
+  </ol>
+  <p>If the server can't be reached, finished levels wait in the browser and upload later.</p>
+  <h3>Database tables</h3>
+  <table class="keys">
+    <thead><tr><th>Table</th><th>What it holds</th></tr></thead>
+    <tr><td><code>players</code></td><td>One row per player: levels, stars, coins, missions, streak, mastery and upgrades</td></tr>
+    <tr><td><code>leaderboard</code></td><td>Best scores of signed-in wallets. Recorded, but not shown in the game at the moment</td></tr>
+    <tr><td><code>game_state</code></td><td>Heroes held by the server and shared game state</td></tr>
+  </table>
+</section>
+
+<section id="api" class="fresh">
+  <h2>8. Backend API</h2>
+  <p>Requests and replies use JSON. Routes under <code>/progress</code> need the session token from sign-in, sent as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+  <table>
+    <thead><tr><th style="width:43%">Route</th><th>What it does</th></tr></thead>
+    <tr><td><code>POST /auth/nonce</code></td><td>Creates the one-time message to sign</td></tr>
+    <tr><td><code>POST /auth/verify</code></td><td>Checks the signature and starts a session</td></tr>
+    <tr><td><code>POST /auth/session</code></td><td>Signs a returning wallet back in from its cookie</td></tr>
+    <tr><td><code>POST /auth/device</code></td><td>Opens the browser's own save, without a wallet</td></tr>
+    <tr><td><code>POST /auth/logout</code></td><td>Ends the wallet session</td></tr>
+    <tr><td><code>GET /progress</code></td><td>Loads the player's save</td></tr>
+    <tr><td><code>POST /progress/level-complete</code></td><td>Saves a finished level and pays its reward</td></tr>
+    <tr><td><code>POST /progress/run</code></td><td>Updates missions, streak, mastery and the prize chest</td></tr>
+    <tr><td><code>POST /progress/upgrade</code></td><td>Buys an upgrade with coins</td></tr>
+    <tr><td><code>POST /progress/select-yeti</code></td><td>Changes the active hero</td></tr>
+    <tr><td><code>POST /progress/unlock-character</code></td><td>Unlocks a hero</td></tr>
+    <tr><td><code>POST /progress/frostwell</code></td><td>Saves a Frostwell Quest checkpoint</td></tr>
+    <tr><td><code>POST /progress/sync-guest</code></td><td>Uploads progress kept in the browser</td></tr>
+    <tr><td><code>GET /leaderboard</code></td><td>Top recorded scores by game and level</td></tr>
+    <tr><td><code>GET /api/profile/:address</code></td><td>Reads a wallet's balance, Sui profile and hero</td></tr>
+    <tr><td><code>GET /api/yeti/:address</code></td><td>Reads a hero held by the server</td></tr>
+    <tr><td><code>POST /api/yeti/mint</code></td><td>Creates a hero on the server; saving it to Sui is a separate, signed step</td></tr>
+    <tr><td><code>POST /api/yeti/evolve</code></td><td>Changes a hero's look, gear or details</td></tr>
+    <tr><td><code>POST /api/runs/record</code></td><td>Adds a finished run to a hero</td></tr>
+    <tr><td><code>GET /api/health</code></td><td>Reports whether the server is up and the contract is set</td></tr>
+  </table>
+  <p>Two older routes, <code>GET /api/state</code> and <code>POST /api/well/ritual</code>, remain but the game no longer uses them.</p>
+</section>
+
+<section id="security">
+  <h2>9. Security and known limits</h2>
+  <h3>What protects players</h3>
+  <ul>
+    <li>Private keys stay in the wallet. The game only asks for signatures.</li>
+    <li>Sign-in messages are random, work once and expire after five minutes.</li>
+    <li>Session tokens are kept in memory, and the cookies can't be read by page scripts.</li>
+    <li>The server rejects locked levels, impossible scores and finish times that are too short.</li>
+    <li>The contract only lets the wallet that created a profile update it.</li>
+    <li>Values read from Sui are limited to sensible ranges before the game uses them.</li>
+  </ul>
+  <h3>Known limits</h3>
+  <p>Frosti is a hackathon build on Devnet and hasn't had a security audit.</p>
+  <table class="keys">
+    <thead><tr><th>Limit</th><th>What it means</th></tr></thead>
+    <tr><td>Scores come from the browser</td><td>A technical player could send a fake but believable score. Scores shouldn't decide prizes until runs are checked on the server.</td></tr>
+    <tr><td>Hero routes have no owner check</td><td>The <code>/api/yeti</code> and <code>/api/runs</code> routes don't yet confirm who is calling, so someone could change another player's server copy of a hero. The hero on Sui is not affected.</td></tr>
+    <tr><td>Profile values are self-reported</td><td>The contract proves who wrote a profile, not that its level or score was earned.</td></tr>
+    <tr><td>Collection passes are placeholders</td><td>The code has a stand-in for unlocking heroes with NFTs. It doesn't check real collections.</td></tr>
+    <tr><td>Test networks are temporary</td><td>Devnet is wiped from time to time, and Walrus testnet copies expire. If Walrus is unavailable, the Sui profile is saved without a working backup link.</td></tr>
+  </table>
+</section>
+
+<section id="run">
+  <h2>10. Run, publish and host</h2>
+  <h3>Run it on a computer</h3>
+  <p>Install Node.js 22.13 or newer and pnpm, then:</p>
+  <pre>git clone https://github.com/Da0xguy/Frosti-Web3.git
+cd Frosti-Web3
+pnpm install
+pnpm dev</pre>
+  <p>Open <code>http://localhost:3000</code>. The games work without any settings. To load heroes from Sui, add this to a file named <code>.env.local</code>, restart, and set the wallet to Devnet:</p>
+  <pre>PLAYER_PROFILE_PACKAGE_ID="0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486"</pre>
+  <h3>Settings</h3>
+  <table>
+    <thead><tr><th>Name</th><th>What it is for</th><th>Default</th></tr></thead>
+    <tr><td><code>PLAYER_PROFILE_PACKAGE_ID</code></td><td>The published contract</td><td>None; on-chain profiles are off</td></tr>
+    <tr><td><code>SUI_NETWORK</code></td><td>Network the server reads</td><td><code>devnet</code></td></tr>
+    <tr><td><code>SUI_RPC_URL</code></td><td>Sui node the server reads</td><td>Sui's public Devnet node</td></tr>
+    <tr><td><code>DATA_DIR</code></td><td>Folder that holds the database</td><td><code>data</code></td></tr>
+    <tr><td><code>JWT_SECRET</code></td><td>Long random text that signs sessions</td><td>Created on first start</td></tr>
+    <tr><td><code>PORT</code></td><td>Port the server listens on</td><td><code>3000</code></td></tr>
+  </table>
+  <h3>Publish the contract</h3>
+  <pre>sui client switch --env devnet
+sui client faucet
+sui client publish contracts/yeti_flurry_rush</pre>
+  <p>Copy the PackageID from the output into <code>PLAYER_PROFILE_PACKAGE_ID</code>. After a Devnet wipe, put the new chain ID from <code>sui client chain-identifier</code> into <code>Move.toml</code> and publish again.</p>
+  <h3>Host it</h3>
+  <p>The online version on Vercel serves the website only. For the full version, the repository includes <code>render.yaml</code>, which sets up the website, backend and database on Render:</p>
+  <ol>
+    <li>Push the repository to GitHub.</li>
+    <li>In Render, choose <b>New &gt; Blueprint</b> and pick the repository.</li>
+    <li>Enter the package ID when asked.</li>
+  </ol>
+  <p>It uses a paid plan because the database needs a disk that survives restarts.</p>
+</section>
+
+<section id="testing">
+  <h2>11. Testing</h2>
+  <p>These checks were run during development:</p>
+  <table class="keys">
+    <thead><tr><th>Area</th><th>What was checked</th></tr></thead>
+    <tr><td>Levels</td><td>An automatic check of all 150 levels for goals, clues and jumps that can't be reached</td></tr>
+    <tr><td>Racing balance</td><td>Simulated races with careful and careless drivers on the later tracks</td></tr>
+    <tr><td>Saving</td><td>30 levels saved in a row, then loaded after a refresh and moved to a second device with a throwaway wallet</td></tr>
+    <tr><td>Sign-in</td><td>Real signatures accepted, forged social logins refused, and sessions kept through a server restart</td></tr>
+    <tr><td>Screens</td><td>Computer and simulated phone sizes in a real browser</td></tr>
+    <tr><td>Contract</td><td>Built and published on Devnet</td></tr>
+  </table>
+  <p>Still to be tested: a range of real phones, long play sessions by real players on levels 11 to 30, and many players at once.</p>
+</section>
+
+<section id="next">
+  <h2>12. Coming soon</h2>
+  <p>Neither of these is playable yet.</p>
+  <h3>Online multiplayer</h3>
+  <p>Race and fight friends live, each from their own phone or computer. Results would be decided on the server, which would also make scores trustworthy.</p>
+  <h3>More games</h3>
+  <p>New games for the same crew. The heroes, coins and upgrades players have already earned will work in them too.</p>
+</section>
+
+<section id="credits">
+  <h2>13. Credits</h2>
+  <p>Built by <a href="https://github.com/Da0xguy">Da0xguy</a>.</p>
+  <p>Frosti is a fan-made project. Its heroes are original drawings inspired by characters from the Sui community. It is not affiliated with Sui or with the projects that inspired them.</p>
+</section>
+</body>
+</html>

@@ -32,9 +32,9 @@ export const GAME_MODES: GameModeSpec[] = [
     dimension: '2D',
     name: 'Frostwell Quest',
     shortLabel: 'Frostwell',
-    subtitle: 'Side-scrolling adventure · 10 quests · 2 bosses',
+    subtitle: 'Side-scrolling adventure · 30 quests · 6 bosses',
     description:
-      'Help the villagers of Frostwell across ten side-scrolling quests. Light hearths, mend the bridge, bring Pip home and climb the watchtower, with your hero’s own weapon and move.',
+      'Help the villagers of Frostwell across thirty side-scrolling quests. Light hearths, mend the bridge, bring Pip home and climb the watchtower, with your hero’s own weapon and move.',
     supportsTunnel: false,
   },
   {
@@ -42,9 +42,9 @@ export const GAME_MODES: GameModeSpec[] = [
     dimension: '2D',
     name: 'Snow Drifter Racing',
     shortLabel: 'Snow Drifter',
-    subtitle: '10 circuits · Ramps, flips and crevasses · 2 boss rivals',
+    subtitle: '30 circuits · Ramps, flips and crevasses · 6 boss rivals',
     description:
-      'Race the crew in snow buggies over ten side-view circuits. Switch lanes, launch off ramps, flip for boost, and knock rivals aside with your hero’s weapon.',
+      'Race the crew in snow buggies over thirty circuits, from the driver’s seat, behind the buggy or the sky. Launch off ramps, flip for boost, and knock rivals aside with your hero’s weapon.',
     supportsTunnel: false,
   },
   {
@@ -64,7 +64,7 @@ export const GAME_MODES: GameModeSpec[] = [
     shortLabel: 'Bean Raid',
     subtitle: 'Killer Bean Action · Hero Weapons · Slow-Mo Dive · Exit Gate',
     description:
-      'Blast and gun-fu your way across 3 fortified compound stages with your hero’s own weapon! Dive in slow-motion over enemy tracers, shatter explosive barrels, and reach the Extraction Gate.',
+      'Blast and gun-fu your way across thirty fortified compounds with your hero’s own weapon! Dive in slow-motion over enemy tracers, shatter explosive barrels, and reach the Extraction Gate.',
     supportsTunnel: false,
   },
   {

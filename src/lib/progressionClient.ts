@@ -4,7 +4,6 @@ import type {
   FrostwellSaveState,
   LevelCompletionMetrics,
   LevelId,
-  LevelLeaderboardEntry,
   PlayerProgressDoc,
   ProgressionGameKey,
   RosterCharacterId,
@@ -581,25 +580,6 @@ export async function flushPendingLevelSaves(): Promise<PlayerProgressDoc | null
 
   savePendingQueue(remaining);
   return latestPlayer;
-}
-
-export async function fetchLevelLeaderboard(
-  game?: ProgressionGameKey | '',
-  level?: LevelId | '',
-  date?: string
-): Promise<LevelLeaderboardEntry[]> {
-  try {
-    const params = new URLSearchParams();
-    if (game) params.set('game', game);
-    if (level) params.set('level', level);
-    if (date) params.set('date', date);
-    const res = await fetch(`/leaderboard?${params.toString()}`);
-    if (!res.ok) return [];
-    const data = (await res.json()) as { entries?: LevelLeaderboardEntry[] };
-    return Array.isArray(data.entries) ? data.entries : [];
-  } catch {
-    return [];
-  }
 }
 
 export async function saveFrostwellProgress(

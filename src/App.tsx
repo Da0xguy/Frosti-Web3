@@ -1,20 +1,18 @@
 import { useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
 import { ConnectButton, ConnectModal } from '@mysten/dapp-kit-react/ui';
 import React, { Suspense, lazy, type ComponentRef, useEffect, useState, useCallback, useMemo, useRef } from 'react';
-import { BookOpen, Flame, Gamepad2, Home, Loader2, Trophy, User } from 'lucide-react';
+import { BookOpen, Flame, Gamepad2, Home, Loader2, User } from 'lucide-react';
 import type {
   CharacterId,
   CosmeticSlot,
   CustomCharacterColors,
   GameModeId,
-  LeaderboardEntry,
   LevelCompletionMetrics,
   LevelId,
   NavTab,
   PlayerProgressDoc,
   RunSummary,
   SaveSyncStatus,
-  WellImpactState,
   YetiColorId,
   YetiObject,
 } from './types';
@@ -59,13 +57,11 @@ const views = {
   Arcade2DStage: () => import('./components/Arcade2DStage').then((m) => ({ default: m.Arcade2DStage })),
   StickmanArcadeCanvas: () => import('./components/StickmanArcadeCanvas').then((m) => ({ default: m.StickmanArcadeCanvas })),
   MyYetiView: () => import('./components/MyYetiView').then((m) => ({ default: m.MyYetiView })),
-  LeaderboardWellView: () => import('./components/LeaderboardWellView').then((m) => ({ default: m.LeaderboardWellView })),
   DocsAndMoveView: () => import('./components/DocsAndMoveView').then((m) => ({ default: m.DocsAndMoveView })),
 };
 const Arcade2DStage = lazy(views.Arcade2DStage);
 const StickmanArcadeCanvas = lazy(views.StickmanArcadeCanvas);
 const MyYetiView = lazy(views.MyYetiView);
-const LeaderboardWellView = lazy(views.LeaderboardWellView);
 const DocsAndMoveView = lazy(views.DocsAndMoveView);
 
 const STORAGE_ADDR_KEY = 'yeti_flurry_owner_address';
@@ -133,13 +129,6 @@ export default function App() {
   const [saveStatus, setSaveStatus] = useState<SaveSyncStatus>('saving');
   const [walletSignedIn, setWalletSignedIn] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
-  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
-  const [wellImpact, setWellImpact] = useState<WellImpactState>({
-    totalDropsCollected: 2740,
-    dropsPerWellMilestone: 1000,
-    wellsFunded: 2,
-    activeContributors: 148,
-  });
   const [toast, setToast] = useState<string | null>(null);
   const bootstrappedWalletRef = useRef<string | null>(null);
   const progressDocRef = useRef(progressDoc);
@@ -483,32 +472,6 @@ export default function App() {
     };
   }, [applyHero, reconnecting, showToast, walletConnection.account?.address]);
 
-  const loadGlobalState = useCallback(async () => {
-    try {
-      const res = await fetch('/api/state');
-      if (res.ok) {
-        const data = await res.json();
-        setLeaderboard(data.leaderboard || []);
-        if (data.wellImpact) setWellImpact(data.wellImpact);
-      }
-    } catch {
-      // Keep optimistic fallback
-    }
-  }, []);
-
-  useEffect(() => {
-    loadGlobalState();
-  }, [loadGlobalState]);
-
-  useEffect(() => {
-    if (!wellImpact.blessingUntil || wellImpact.blessingUntil <= Date.now()) return;
-    const msLeft = Math.max(200, wellImpact.blessingUntil - Date.now() + 250);
-    const id = window.setTimeout(() => {
-      loadGlobalState();
-    }, msLeft);
-    return () => clearTimeout(id);
-  }, [wellImpact.blessingUntil, loadGlobalState]);
-
   const launchArena = useCallback(
     (mode: 'launcher' | 'choose_map' | 'tunnel', gameMode?: GameModeId) => {
       if (gameMode) setSelectedGameMode(gameMode);
@@ -680,7 +643,6 @@ export default function App() {
       throw new Error(data.error || 'Mint failed');
     }
     applyHero(data.yeti);
-    loadGlobalState();
     if (!walletInfo?.configured) {
       showToast(`${data.yeti.name} is ready to play`);
       void persistBlockchainSnapshot(data.yeti, false).catch(() => {});
@@ -799,8 +761,6 @@ export default function App() {
         setYeti(data.yeti);
         void persistBlockchainSnapshot(data.yeti, false).catch(() => {});
       }
-      if (data.wellImpact) setWellImpact(data.wellImpact);
-      if (data.leaderboard) setLeaderboard(data.leaderboard);
       showToast(`Settled +${summary.wellDrops} Drops & anchored run hash`);
     }
   };
@@ -849,8 +809,7 @@ export default function App() {
                 [
                   { key: 'arena', label: 'Play' },
                   { key: 'yeti', label: 'Characters & Chain' },
-                  { key: 'leaderboard', label: 'Leaderboard' },
-                  { key: 'docs', label: 'Game & Move' },
+                  { key: 'docs', label: 'Guide' },
                 ] as const
               ).map((item) => (
                 <button
@@ -1075,14 +1034,7 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'leaderboard' && (
-            <LeaderboardWellView
-              leaderboard={leaderboard}
-              wellImpact={wellImpact}
-            />
-          )}
-
-          {activeTab === 'docs' && <DocsAndMoveView />}
+          {activeTab === 'docs' && <DocsAndMoveView characterId={activeHero} />}
           </Suspense>
         </main>
       )}
@@ -1102,12 +1054,11 @@ export default function App() {
           aria-label="Mobile navigation"
           className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-sky-400/20 bg-[#071324]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"
         >
-          <div className="grid grid-cols-4 items-center">
+          <div className="grid grid-cols-3 items-center">
             {(
               [
                 { key: 'arena', label: 'Play', Icon: Gamepad2 },
                 { key: 'yeti', label: 'Heroes', Icon: User },
-                { key: 'leaderboard', label: 'Ranks', Icon: Trophy },
                 { key: 'docs', label: 'Guide', Icon: BookOpen },
               ] as const
             ).map(({ key, label, Icon }) => {

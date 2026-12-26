@@ -7,6 +7,7 @@ import { drawStickmanCharacter, type StickmanPose } from '../lib/stickmanRendere
 import { getHeroWeapon } from '../data/weapons';
 import { masteryLevel } from '../data/journey';
 import { useJourney } from '../lib/journeyContext';
+import { COMING_SOON } from '../data/comingSoon';
 import { DailyBoard } from './DailyBoard';
 import { GameScene } from './GameScene';
 import { HeroPortrait } from './HeroPortrait';
@@ -45,10 +46,10 @@ const LINEUP: { id: RosterCharacterId; x: number; depth: number }[] = [
 ];
 
 const GAME_COPY: Partial<Record<GameModeId, string>> = {
-  frostwell_quest: 'Take your hero’s weapon, help the villagers and light the beacon over ten quests.',
+  frostwell_quest: 'Take your hero’s weapon, help the villagers and light the beacon over thirty quests.',
   car_racing: 'Launch snow buggies over crevasses, flip for boost and knock rivals off the road.',
   stickman_run: 'Sprint the ice shelf, double-jump the gaps and slide under the icicles.',
-  stickman_wrestling: 'Fight and slow-mo dive through ten Syndicate compounds.',
+  stickman_wrestling: 'Fight and slow-mo dive through thirty Syndicate compounds.',
   stickman_brawl: 'Search the station for clues and reach the airlock before the imposters reach you.',
 };
 
@@ -183,6 +184,12 @@ const CrewStage: React.FC<{ lead: RosterCharacterId; colorway: YetiColorId }> = 
   );
 };
 
+/** Two heroes squaring up, and a line of strangers still in the dark. */
+const SOON_ART: Record<(typeof COMING_SOON)[number]['id'], { heroes: RosterCharacterId[]; hidden: boolean; backdrop: string }> = {
+  online: { heroes: ['ika', 'walrus'], hidden: false, backdrop: 'linear-gradient(100deg, #b91c4b 0 50%, #0f766e 50% 100%)' },
+  games: { heroes: ['scallop', 'node_x', 'blub'], hidden: true, backdrop: 'linear-gradient(180deg, #f59e0b, #fcd34d)' },
+};
+
 export const LandingHero: React.FC<LandingHeroProps> = ({
   yeti,
   selectedCharacterId,
@@ -265,6 +272,31 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
             ))}
           </div>
         </div>
+      </section>
+
+      <section className="mx-auto max-w-[1200px] px-4 pt-14 sm:px-6 sm:pt-20">
+        <h2 className="font-display text-3xl text-white sm:text-4xl">Coming soon</h2>
+        <ul className="mt-8 grid gap-5 md:grid-cols-2">
+          {COMING_SOON.map((c) => {
+            const art = SOON_ART[c.id];
+            return (
+              <li key={c.id} className="overflow-hidden rounded-2xl bg-[#0d2140]">
+                <div aria-hidden="true" className="relative flex h-52 items-end justify-center" style={{ background: art.backdrop }}>
+                  {art.heroes.map((id) => (
+                    <span key={id} className="h-44 min-w-0 flex-1">
+                      <HeroPortrait characterId={id} className={art.hidden ? 'brightness-0' : ''} />
+                    </span>
+                  ))}
+                  {!art.hidden && <span className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 font-display text-5xl text-white">VS</span>}
+                </div>
+                <div className="p-5">
+                  <h3 className="font-display text-xl text-white">{c.title}</h3>
+                  <p className="mt-2 text-base text-slate-300">{c.body}</p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
       <section className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 sm:py-20">
