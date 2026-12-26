@@ -3,12 +3,14 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {legacyCss} from './legacyCss.ts';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      legacyCss(),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -28,6 +30,8 @@ export default defineConfig(() => {
         },
       },
     ],
+    // Runs on phones from about 2020 on; legacyCss covers their styling
+    build: {target: ['es2020', 'chrome87', 'safari14', 'firefox78'], cssTarget: ['chrome111', 'safari16.4', 'firefox128']},
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

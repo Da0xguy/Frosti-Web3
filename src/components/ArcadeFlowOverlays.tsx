@@ -227,7 +227,7 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
             className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 text-xs sm:text-sm font-bold text-slate-200 hover:border-sky-400 hover:text-white whitespace-nowrap cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
-            Level Select
+            Levels
           </button>
           <button
             type="button"

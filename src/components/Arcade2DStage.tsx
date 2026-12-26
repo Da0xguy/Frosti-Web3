@@ -1,7 +1,7 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowBigDown, ArrowBigUp, Camera, Coins, Crosshair, Gauge, Heart, Home, Map as MapIcon, Maximize2, Minimize2, Pause, Play, Rocket, RotateCcw, RotateCw,
+  ArrowBigDown, ArrowBigUp, Camera, Coins, Crosshair, Gauge, Heart, LayoutGrid, Map as MapIcon, Maximize2, Minimize2, Pause, Play, Rocket, RotateCcw, RotateCw,
   SlidersHorizontal, Sword, Volume2, VolumeX, Wind, Zap,
 } from 'lucide-react';
 import type {
@@ -114,6 +114,11 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const autoFire = useRef(false);
   autoFire.current = prefs.autoFire && showTouchControls;
 
+  // A menu taller than the screen must not leave the game half scrolled away
+  const onMenu = phase === 'MENU';
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [onMenu]);
   const inGame = phase === 'COUNTDOWN' || phase === 'PLAYING' || phase === 'PAUSED';
   // On a phone everything from the briefing to the results fills the screen
   const fills = isMobileDevice && phase !== 'MENU';
@@ -479,10 +484,10 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     <div className={fills ? 'mobile-game-lock flex min-h-0 flex-1 flex-col overflow-hidden bg-[#040c18]' : 'space-y-3 sm:space-y-4'}>
       <div
         ref={frameRef}
-        className={`relative w-full select-none overflow-hidden bg-[#061224] ${
+        className={`relative w-full select-none ${phase === 'MENU' ? (immersive ? 'overflow-y-auto p-4' : '') : 'overflow-hidden bg-[#061224]'} ${
           immersive
             ? 'mobile-game-lock min-h-0 flex-1'
-            : `mx-auto rounded-2xl border border-slate-800 shadow-2xl ${phase === 'MENU' ? 'min-h-[460px] sm:min-h-0 sm:aspect-[16/9]' : 'aspect-[16/9]'}`
+            : phase === 'MENU' ? '' : 'mx-auto aspect-[16/9] rounded-2xl border border-slate-800 shadow-2xl'
         }`}
         // The whole frame stays on screen while playing
         style={!immersive && !docked && phase !== 'MENU' ? { maxWidth: 'max(640px, calc((100dvh - 170px) * 16 / 9))' } : undefined}
@@ -494,7 +499,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
           aria-label={`${gameSpec.name} game view`}
           onPointerDown={mode === 'stickman_run' ? (e) => { flick.current = { id: e.pointerId, x: e.clientX, y: e.clientY }; } : undefined}
           onPointerMove={mode === 'stickman_run' ? onFlick : undefined}
-          className="absolute inset-0 block h-full w-full touch-none object-contain"
+          className={`absolute inset-0 h-full w-full touch-none object-contain ${phase === 'MENU' ? 'hidden' : 'block'}`}
         />
 
         {hud && inGame && (
@@ -647,7 +652,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
                 <button type="button" onClick={() => prepare(level, 'COUNTDOWN')} className={pauseButton}><RotateCcw className="h-4 w-4" /> Restart</button>
                 <button type="button" onClick={toMenu} className={pauseButton}><MapIcon className="h-4 w-4" /> Levels</button>
                 <button type="button" onClick={() => setTogglesOpen(true)} className={pauseButton}><SlidersHorizontal className="h-4 w-4" /> Controls</button>
-                <button type="button" onClick={() => void goHome()} className={pauseButton}><Home className="h-4 w-4" /> Home</button>
+                <button type="button" onClick={() => void goHome()} className={pauseButton}><LayoutGrid className="h-4 w-4" /> All games</button>
               </div>
             </div>
           </div>
@@ -688,7 +693,6 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
               onRecordRun(summary).then(() => setClaim('claimed'), () => setClaim('idle'));
             }}
             onRestart={() => prepare(level, 'COUNTDOWN')}
-            onReturnToMenu={toMenu}
             onReturnHome={() => void goHome()}
             onShare={() => onShareRun(summary)}
           />
@@ -721,7 +725,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
 
       {phase === 'PLAYING' && docked && touchPad}
 
-      {!immersive && !isMobileDevice && (
+      {!immersive && !isMobileDevice && phase !== 'MENU' && (
         <div className="arcade-hud flex flex-wrap items-center justify-between gap-3 rounded-xl px-3 py-2 text-xs text-slate-300">
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5">
             {getControls(mode, heroId).map(([k, what]) => <span key={k}><span className="arcade-kbd">{k}</span> {what}</span>)}

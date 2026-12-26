@@ -362,7 +362,7 @@ export const MobileRotateOverlay: React.FC<MobileRotatePromptProps> = ({
           onClick={onReturnMenu}
           className="text-xs font-semibold text-slate-400 hover:text-white underline underline-offset-4 cursor-pointer"
         >
-          Back to Game Menu
+          Back to levels
         </button>
       </div>
     </div>

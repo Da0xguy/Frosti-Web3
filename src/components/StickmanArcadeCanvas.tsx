@@ -737,7 +737,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
   const [phase, setPhase] = useState<ArcadePhase>('MENU');
   const [countdown, setCountdown] = useState(3);
-  const [menuStep, setMenuStep] = useState<'game' | 'level'>('game');
+  // A menu taller than the screen must not leave the game half scrolled away
+  const onMenu = phase === 'MENU';
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [onMenu]);
   const [selectedLevelId, setSelectedLevelId] = useState<LevelId>(() => (progressDoc ? nextLevelFor(progressDoc, selectedGameMode) : '1'));
   const progressDocRef = useRef(progressDoc);
   progressDocRef.current = progressDoc;
@@ -1378,7 +1382,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
   useEffect(() => {
     if (!autoLaunchMode) return;
-    setMenuStep(autoLaunchMode === 'choose_map' ? 'level' : 'game');
     setPhase('MENU');
     if (stateRef.current) stateRef.current.phase = 'MENU';
     onAutoLaunchHandled();
@@ -5548,11 +5551,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       <div
         ref={containerRef}
-        className={`relative w-full overflow-hidden bg-[#061224] shadow-2xl select-none ${
+        className={`relative w-full select-none ${phase === 'MENU' ? (activeFullscreen ? 'overflow-y-auto p-4' : '') : 'overflow-hidden bg-[#061224] shadow-2xl'} ${
           activeFullscreen || isMobileInGame
             ? 'flex-1 min-h-0 rounded-none border-0 mobile-game-lock'
             : phase === 'PLAYING'
             ? 'aspect-[16/9] rounded-2xl border border-slate-800'
+            : phase === 'MENU'
+            ? ''
             : 'min-h-[460px] sm:min-h-0 sm:aspect-[16/9] rounded-2xl border border-slate-800'
         }`}
         // The whole frame stays on screen while playing
@@ -5609,7 +5614,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               releaseJumpCut();
             }
           }}
-          className="absolute inset-0 h-full w-full block object-contain touch-none"
+          className={`absolute inset-0 h-full w-full object-contain touch-none ${phase === 'MENU' ? 'hidden' : 'block'}`}
         />
 
         {/* === MOBILE IN-GAME MINIMAL CORNER HUD (single ☰ menu button + compact stats) === */}
@@ -5724,7 +5729,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 text-xs font-bold text-slate-200 cursor-pointer"
                 >
                   <Home className="h-3.5 w-3.5 text-sky-400" />
-                  Home
+                  All games
                 </button>
               </div>
 
@@ -5896,7 +5901,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   className="arcade-hud inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-bold text-slate-100 hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   <Home className="h-3.5 w-3.5 text-sky-400" />
-                  <span className="hidden sm:inline">Home</span>
+                  <span className="hidden sm:inline">All games</span>
                 </button>
                 <button
                   type="button"
@@ -5982,7 +5987,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         {phase === 'PLAYING' && isTouchUI && !dockControlsBelow && renderTouchControls(true)}
 
         {/* === GAMISH 2D LAUNCHER & LEVEL SELECT OVERLAY === */}
-        {phase === 'MENU' && menuStep === 'level' && (
+        {phase === 'MENU' && (
           <LevelSelectOverlay
             gameMode={selectedGameMode}
             progressDoc={progressDoc ?? null}
@@ -5990,165 +5995,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             saveStatus={saveStatus}
             onRetrySync={onRetrySync}
             onSelectLevel={(id) => setSelectedLevelId(id)}
-            onBack={() => setMenuStep('game')}
+            onBack={() => void handleExitToLanding()}
             onPlayLevel={(lvl) => {
               setSelectedLevelId(lvl.id);
               handleStartFromMenu(lvl.id);
             }}
           />
         )}
-        {phase === 'MENU' && menuStep === 'game' && (
-          <div
-            className={`${
-              activeFullscreen ? 'absolute' : 'relative sm:absolute'
-            } inset-0 z-20 flex items-start sm:items-center justify-center bg-[#040B16]/70 p-2.5 sm:p-5 overflow-y-auto`}
-          >
-            <div className="w-full max-w-3xl arcade-panel rounded-xl sm:rounded-2xl bg-[#081322]/92 backdrop-blur-sm p-3.5 sm:p-6 space-y-3.5 sm:space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-sky-400/15 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <h2 className="title-3d-game-sm text-xl sm:text-3xl leading-none">
-                    {gameSpec.name}
-                  </h2>
-                  <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} className="hidden sm:inline-flex" />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleExitToLanding}
-                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-xs font-bold text-slate-200 hover:border-sky-400 hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Home className="h-3.5 w-3.5 text-sky-400" />
-                    Home
-                  </button>
-                </div>
-              </div>
-
-                <div className="space-y-4">
-                  <div className="grid gap-3 grid-cols-1 sm:grid-cols-2 md:grid-cols-3">
-                    {PLAYABLE_GAME_MODES.map((gm) => {
-                      const active = gm.id === selectedGameMode;
-                      const quickTag =
-                        gm.id === 'stickman_wrestling'
-                          ? 'Slow-mo raids · Reach the exit'
-                          : gm.id === 'stickman_brawl'
-                          ? 'Rooms · Clues · Escape'
-                          : gm.id === 'car_racing'
-                          ? 'Buggies · Ramps · Rivals'
-                          : gm.id === 'frostwell_quest'
-                          ? 'Side-scrolling adventure'
-                          : gm.id === 'shooting' ? 'Ships · Crew · Bosses' : 'Three lanes · Avalanche';
-                      return (
-                        <button
-                          key={gm.id}
-                          type="button"
-                          onClick={() => {
-                            onChangeGameMode(gm.id);
-                            setMenuStep('level');
-                          }}
-                          className={`overflow-hidden text-left rounded-xl border-2 transition-all cursor-pointer min-h-[60px] ${
-                            active
-                              ? 'border-sky-400 bg-sky-500/15 shadow-[0_0_20px_rgba(56,189,248,0.2)]'
-                              : 'border-slate-700/80 bg-slate-900/90 hover:border-sky-400/60'
-                          }`}
-                        >
-                          <div className="hidden h-24 md:block">
-                            <GameScene mode={gm.id} characterId={activeCharacterId} colorwayId={selectedColorway} />
-                          </div>
-                          <div className="p-3.5 space-y-1">
-                            <h3 className="font-display text-lg text-white leading-tight">{gm.name}</h3>
-                            <span className="text-xs font-semibold text-sky-300 block">{quickTag}</span>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 pt-1 relative">
-                    {/* Mobile collapsed Color button + popover */}
-                    <div className="md:hidden relative">
-                      <button
-                        type="button"
-                        onClick={() => setColorPopoverOpen((v) => !v)}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3.5 text-xs font-bold text-slate-200 cursor-pointer"
-                      >
-                        <Palette className="h-4 w-4 text-sky-400" />
-                        <span>Color</span>
-                      </button>
-                      {colorPopoverOpen && (
-                        <div className="absolute bottom-full left-0 mb-2 z-30 w-56 rounded-xl border border-sky-400/40 bg-[#081322] p-3 shadow-2xl">
-                          <div className="grid grid-cols-5 gap-2">
-                            {YETI_COLORWAYS.map((c) => (
-                              <button
-                                key={c.id}
-                                type="button"
-                                onClick={() => {
-                                  onChangeColorway(c.id);
-                                  setColorPopoverOpen(false);
-                                }}
-                                title={c.name}
-                                aria-label={c.name}
-                                className={`h-8 w-8 rounded-md border-2 cursor-pointer ${
-                                  selectedColorway === c.id ? 'border-white scale-105' : 'border-slate-700'
-                                }`}
-                                style={{ backgroundColor: c.skinHex }}
-                              />
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Desktop inline swatches */}
-                    <div className="hidden md:flex flex-wrap items-center gap-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-slate-400">Yeti:</span>
-                      {YETI_COLORWAYS.map((c) => (
-                        <button
-                          key={c.id}
-                          type="button"
-                          onClick={() => onChangeColorway(c.id)}
-                          title={c.name}
-                          className={`h-6 w-6 rounded-md border-2 transition-transform cursor-pointer ${
-                            selectedColorway === c.id
-                              ? 'border-white scale-110'
-                              : 'border-slate-700 opacity-75 hover:opacity-100'
-                          }`}
-                          style={{ backgroundColor: c.skinHex }}
-                        />
-                      ))}
-                    </div>
-
-                    {!yeti && (
-                      <button
-                        type="button"
-                        onClick={onMintPrompt}
-                        className="min-h-[44px] md:min-h-0 text-xs font-bold text-sky-400 hover:text-sky-300 underline underline-offset-4 cursor-pointer"
-                      >
-                        Mint Lofi Yeti
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-              <div className="sticky bottom-0 -mx-3.5 px-3.5 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-3 bg-[#081322]/96 md:static md:mx-0 md:px-0 md:pb-0 md:bg-transparent flex flex-wrap items-center justify-between gap-3 border-t border-sky-400/15">
-                {!isMobileDevice && (
-                  <div className="hidden md:flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
-                    {getControls(selectedGameMode, activeCharacterId).map(([k, what]) => <span key={k}><span className="arcade-kbd">{k}</span> {what}</span>)}
-                  </div>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setMenuStep('level')}
-                  className="arcade-btn-primary inline-flex w-full md:w-auto min-h-[48px] items-center justify-center gap-2 rounded-xl px-6 py-2.5 text-sm font-bold uppercase tracking-wider whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  Open Level Map
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-
         {phase === 'BRIEFING' && activeLevelRef.current && (
           <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#040B16]/90 p-3 sm:p-5">
             <div
@@ -6167,16 +6020,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                       ? 'Bonus · No penalty'
                       : activeLevelRef.current.kind === 'daily'
                       ? 'Daily challenge'
-                      : `Level ${activeLevelRef.current.id} briefing`}
+                      : `Level ${activeLevelRef.current.id}`}
                   </span>
                   {activeLevelRef.current.theme?.name && (
                     <span className="rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-sky-200">
                       {activeLevelRef.current.theme.name}
-                    </span>
-                  )}
-                  {activeLevelRef.current.difficultyRating && (
-                    <span className="rounded border border-slate-600 bg-slate-800 px-2 py-0.5 font-mono text-amber-200">
-                      Diff {activeLevelRef.current.difficultyRating}
                     </span>
                   )}
                 </div>
@@ -6184,40 +6032,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   {activeLevelRef.current.title}
                 </h2>
                 <p className="text-sm text-slate-100">{activeLevelRef.current.objective}</p>
-                {activeLevelRef.current.mechanicLabel && (
-                  <p className="inline-flex items-center rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-200">
-                    Mechanic: {activeLevelRef.current.mechanicLabel}
-                  </p>
-                )}
                 {activeLevelRef.current.introTip && (
-                  <p className="text-xs text-slate-300">
-                    Tip: {activeLevelRef.current.introTip}
+                  <p className="text-sm text-slate-300">
+                    {activeLevelRef.current.introTip}
                   </p>
                 )}
-                {activeLevelRef.current.mechanicIntroduced && activeLevelRef.current.practiceSection && (
-                  <p className="mt-2 rounded-lg border border-emerald-400/35 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-100">
-                    Practice section: learn {activeLevelRef.current.mechanicIntroduced} before the hazards intensify.
-                  </p>
-                )}
-              </div>
-              <div className="rounded-xl border border-slate-700 bg-slate-950/75 p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-300">
-                  Power-ups on this route
-                </p>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {(activeLevelRef.current.powerUps2D ?? activeLevelRef.current.powerUps).map((powerUp) => (
-                    <span
-                      key={powerUp.id}
-                      className="rounded-full border border-sky-400/35 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-100"
-                      title={powerUp.zoneLabel}
-                    >
-                      {powerUp.kind.replace('_', ' ')}{powerUp.riskySidePath ? ' · side path' : ''}
-                    </span>
-                  ))}
-                  {(activeLevelRef.current.powerUps2D ?? activeLevelRef.current.powerUps).length === 0 && (
-                    <span className="text-xs text-slate-300">No power-ups on this route.</span>
-                  )}
-                </div>
               </div>
               {activeLevelRef.current.reward.label && (
                 <p className="text-center text-xs font-semibold text-amber-200">
@@ -6232,7 +6051,17 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 }}
                 className="arcade-btn-primary inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-5 text-sm font-bold uppercase tracking-wider cursor-pointer"
               >
-                Start · 3-2-1
+                Start
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (stateRef.current) stateRef.current.phase = 'MENU';
+                  setPhase('MENU');
+                }}
+                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-600 text-sm font-bold text-slate-100 hover:border-sky-400 cursor-pointer"
+              >
+                Levels
               </button>
             </div>
           </div>
@@ -6278,13 +6107,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   type="button"
                   onClick={() => {
                     if (stateRef.current) stateRef.current.phase = 'MENU';
-                    setMenuStep('level');
                     setPhase('MENU');
                   }}
                   className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 py-2.5 text-xs font-bold text-slate-200 hover:text-white cursor-pointer"
                 >
                   <Menu className="h-3.5 w-3.5" />
-                  Level Select
+                  Levels
                 </button>
                 <button
                   type="button"
@@ -6326,7 +6154,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             onRetry={() => initMatchState(selectedGameMode, levelCompleteData.level.id, true)}
             onLevelSelect={() => {
               if (stateRef.current) stateRef.current.phase = 'MENU';
-              setMenuStep('level');
               setPhase('MENU');
             }}
             onChallenge={() => shareChallenge(selectedGameMode, levelCompleteData.level.id, levelCompleteData.score)}
@@ -6344,16 +6171,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             onRetrySync={onRetrySync}
             onLevelSelect={() => {
               if (stateRef.current) stateRef.current.phase = 'MENU';
-              setMenuStep('level');
               setPhase('MENU');
             }}
             onClaimSummary={handleClaim}
             onRestart={() => initMatchState(selectedGameMode, selectedLevelId, true)}
-            onReturnToMenu={() => {
-              if (stateRef.current) stateRef.current.phase = 'MENU';
-              setMenuStep('game');
-              setPhase('MENU');
-            }}
             onReturnHome={handleExitToLanding}
             onShare={() => onShareRun(summary)}
           />
@@ -6400,25 +6221,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       {phase === 'PLAYING' && dockControlsBelow && renderTouchControls(false)}
 
       {/* Compact Single-Row Keycap, Touch-Pad Toggle & Power-Up Console Bar (hidden on mobile during gameplay) */}
-      {!activeFullscreen && !isMobileInGame && (
+      {!activeFullscreen && !isMobileInGame && phase !== 'MENU' && (
         <div className="flex flex-wrap items-center justify-between gap-2.5 arcade-hud rounded-xl px-3 py-2 text-xs text-slate-300">
           <div className="hidden md:flex flex-wrap items-center gap-2.5">
             {getControls(selectedGameMode, activeCharacterId).map(([k, what]) => <span key={k}><span className="arcade-kbd">{k}</span> {what}</span>)}
           </div>
 
           <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold">
-            <span className="inline-flex items-center gap-1 text-sky-300">
-              <Shield className="h-3.5 w-3.5" /> Shield
-            </span>
-            <span className="inline-flex items-center gap-1 text-orange-300">
-              <Flame className="h-3.5 w-3.5" /> Rage
-            </span>
-            <span className="inline-flex items-center gap-1 text-purple-300">
-              <Zap className="h-3.5 w-3.5" /> Magnet
-            </span>
-            <span className="inline-flex items-center gap-1 text-emerald-300">
-              <Heart className="h-3.5 w-3.5" /> Heal
-            </span>
             <button
               type="button"
               onClick={() =>

@@ -3,42 +3,29 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   ChevronLeft,
-  Crown,
-  Flame,
-  Heart,
   Infinity as InfinityIcon,
   Lock,
-  Magnet,
   Play,
-  Shield,
   Skull,
   Sparkles,
   Star,
-  Sword,
-  Target,
-  Timer,
-  Zap,
 } from 'lucide-react';
 import type {
   GameModeId,
   LevelConfig,
   LevelId,
   PlayerProgressDoc,
-  PowerUp2DKind,
   SaveSyncStatus,
 } from '../types';
 import {
   GAME_KEY_LABELS,
   getLevelsForGame,
   isLevelUnlocked,
-  toProgressionGameKey, thirdStarGoal
+  toProgressionGameKey,
 } from '../data/levelConfigs';
-import { getMapIdForTheme, getMapSpec } from '../data/gameCatalog';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
 import { drawStageBackdrop } from '../lib/stageBackdrops';
-import { describeStage } from '../lib/stageMaps';
 import { SaveStatusBadge } from './SaveStatusBadge';
-import { StageMapPreview } from './StageMapPreview';
 import { useCanvasLoop } from './useCanvasLoop';
 
 interface LevelSelectOverlayProps {
@@ -51,17 +38,6 @@ interface LevelSelectOverlayProps {
   saveStatus: SaveSyncStatus;
   onRetrySync?: () => void;
 }
-
-const PU_META: Record<PowerUp2DKind, { label: string; color: string; Icon: React.FC<{ className?: string }> }> = {
-  shield: { label: 'Shield', color: 'text-cyan-300 border-cyan-400/40 bg-cyan-500/15', Icon: Shield },
-  rage: { label: 'Rage', color: 'text-rose-300 border-rose-400/40 bg-rose-500/15', Icon: Flame },
-  magnet: { label: 'Magnet', color: 'text-purple-300 border-purple-400/40 bg-purple-500/15', Icon: Magnet },
-  heal: { label: 'Heal', color: 'text-emerald-300 border-emerald-400/40 bg-emerald-500/15', Icon: Heart },
-  slow_mo: { label: 'Slow-Mo', color: 'text-cyan-200 border-cyan-400/40 bg-cyan-500/15', Icon: Timer },
-  mega_shot: { label: 'Mega Blast', color: 'text-amber-200 border-amber-400/40 bg-amber-500/15', Icon: Zap },
-  frost_blade: { label: 'Weapon Boost', color: 'text-sky-200 border-sky-400/40 bg-sky-500/15', Icon: Sword },
-  triple_shot: { label: 'Weapon Boost', color: 'text-rose-200 border-rose-400/40 bg-rose-500/15', Icon: Target },
-};
 
 /** Trail stops, as a share of the map's width and height. */
 const TRAIL = [
@@ -106,7 +82,6 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
   const selectedUnlocked = isLevelUnlocked(progressDoc, gameKey, selectedLevel.id);
   const gameProgress = progressDoc?.progress?.[gameKey];
   const theme = selectedLevel.theme ?? LEVEL_THEMES.dawn_village;
-  const region = getMapSpec(getMapIdForTheme(theme.id));
   const specLevel = selectedLevel.specLevel ?? 1;
   const tier = Math.ceil((specLevel / REGULAR_LEVELS) * TIERS.length);
   const [chapter, setChapter] = useState(() => chapterOf(selectedLevel.id) ?? 0);
@@ -128,36 +103,33 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
 
   return (
     <div
-      className="absolute inset-0 z-30 flex items-start justify-center bg-[#040B16]/90 p-2 sm:p-4 overflow-y-auto overscroll-contain"
-      role="dialog"
-      aria-modal="true"
+      className="relative z-10 mx-auto w-full max-w-5xl"
+      role="region"
       aria-label="Level select"
     >
-      <div className="w-full max-w-5xl arcade-panel p-3 sm:p-5 space-y-3 my-auto">
+      <div className="space-y-4">
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-sky-400/20 pb-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={onBack}
               className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl border border-slate-700 bg-slate-900 px-2.5 text-xs font-bold text-slate-200 hover:border-sky-400 cursor-pointer shrink-0"
-              aria-label="Back to games"
+              aria-label="All games"
             >
               <ChevronLeft className="h-4 w-4" />
-              <span className="hidden sm:inline ml-1">Back</span>
+              <span className="ml-1 text-sm">All games</span>
             </button>
             <div className="min-w-0">
               <h2 className="title-3d-game-sm text-lg sm:text-2xl leading-none truncate">
                 {GAME_KEY_LABELS[gameKey]}
               </h2>
-              <p className="text-[11px] font-semibold text-sky-300/90 truncate mt-0.5">
-                {region.name} ·{' '}
-                <span className="text-amber-300">{totalStarsEarned}/{REGULAR_LEVELS * 3} ★</span>
-              </p>
+              <p className="mt-1 text-sm font-semibold tabular-nums text-amber-300">{totalStarsEarned} of {REGULAR_LEVELS * 3} stars</p>
             </div>
           </div>
 
-          <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} />
+          {/* Only worth a mention when something needs doing */}
+          {saveStatus !== 'saved' && saveStatus !== 'saving' && <SaveStatusBadge status={saveStatus} onRetry={onRetrySync} />}
         </div>
 
         <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Chapters">
@@ -176,10 +148,10 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
                 }`}
               >
                 <span className="w-full truncate font-display text-[13px] leading-tight text-white sm:text-base">{name}</span>
-                <span className="flex items-center gap-1.5 whitespace-nowrap text-[11px] font-semibold tabular-nums text-slate-200">
+                <span className="flex items-center gap-1.5 whitespace-nowrap text-xs font-semibold tabular-nums text-slate-200">
                   {!open && <Lock className="h-3 w-3" aria-label="Locked" />}
                   {levels[0].id}–{levels[levels.length - 1].id}
-                  <span className="text-amber-300">{levels.reduce((n, l) => n + starsOf(l), 0)}<span className="hidden sm:inline">/{levels.length * 3}</span> ★</span>
+                  
                 </span>
               </button>
             );
@@ -187,14 +159,37 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
         </div>
 
         {/* World trail: the scenery follows the selected level */}
-        <div className="overflow-x-auto no-scrollbar rounded-2xl border border-sky-400/25">
-          <div className="relative h-[200px] min-w-[680px] lg:h-[212px]">
+        <div className="grid grid-cols-5 gap-2 sm:hidden">
+          {chapterLevels.map((lvl) => {
+            const unlocked = isLevelUnlocked(progressDoc, gameKey, lvl.id);
+            const stars = starsOf(lvl);
+            const isSel = selectedLevel.id === lvl.id;
+            const tint = lvl.theme?.accentHex ?? lvl.themeTintHex;
+            return (
+              <button
+                key={lvl.id}
+                type="button"
+                onClick={() => onSelectLevel(lvl.id)}
+                aria-pressed={isSel}
+                aria-label={`Level ${lvl.id}: ${lvl.title}${lvl.kind === 'boss' ? ', boss' : ''}${unlocked ? `, ${stars} of 3 stars` : ', locked'}`}
+                className={`relative flex h-[60px] flex-col items-center justify-center gap-1 rounded-xl border-2 font-display text-xl leading-none cursor-pointer ${unlocked ? 'text-white' : 'bg-[#0f1c30] text-slate-300'}`}
+                style={{ borderColor: isSel ? '#ffffff' : unlocked ? tint : '#33445c', background: unlocked ? `linear-gradient(${tint}66, #0b1a33)` : undefined }}
+              >
+                {unlocked ? lvl.id : <Lock className="h-4 w-4" aria-hidden="true" />}
+                {unlocked && (
+                  <span className="flex gap-0.5" aria-hidden="true">
+                    {[1, 2, 3].map((n) => <Star key={n} className={`h-2.5 w-2.5 ${stars >= n ? 'fill-amber-300 text-amber-300' : 'text-slate-300'}`} />)}
+                  </span>
+                )}
+                {lvl.kind === 'boss' && <span className="absolute -right-1 -top-1.5 rounded-full bg-rose-600 p-1"><Skull className="h-3 w-3 text-white" aria-hidden="true" /></span>}
+              </button>
+            );
+          })}
+        </div>
+        <div className="hidden overflow-hidden rounded-2xl border border-sky-400/25 sm:block">
+          <div className="relative h-[clamp(200px,34svh,300px)]">
             <canvas ref={sceneRef} aria-hidden="true" className="absolute inset-0 h-full w-full" />
             <div className="absolute inset-0 bg-gradient-to-b from-[#040B16]/55 via-transparent to-[#040B16]/45" />
-            <div className="absolute left-3.5 top-3 rounded-lg bg-[#040B16]/65 px-2.5 py-1.5">
-              <p className="font-display text-base leading-none text-white">{theme.name}</p>
-              <p className="mt-1 text-[11px] font-semibold text-slate-200">{theme.weatherLabel}</p>
-            </div>
             <svg viewBox="0 0 100 100" preserveAspectRatio="none" className="absolute inset-0 h-full w-full" aria-hidden="true">
               <path d={trailPath(10)} fill="none" stroke="#040b16" strokeOpacity={0.65} strokeWidth={9} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
               <path d={trailPath(10)} fill="none" stroke="#ffffff" strokeOpacity={0.5} strokeWidth={3} strokeDasharray="2 9" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
@@ -244,9 +239,9 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
           </div>
         </div>
 
-        {/* Special Levels Strip (Bonus 1-3, Endless, Daily) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
-          {specialLevels.map((lvl) => {
+        {/* Extra levels appear once they can be played */}
+        <div className="flex flex-wrap items-center gap-2">
+          {specialLevels.filter((lvl) => isLevelUnlocked(progressDoc, gameKey, lvl.id)).map((lvl) => {
             const unlocked = isLevelUnlocked(progressDoc, gameKey, lvl.id);
             const rec = gameProgress?.levels?.[lvl.id];
             const isSel = selectedLevel.id === lvl.id;
@@ -258,14 +253,14 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
                 : Calendar;
             const label =
               lvl.id === 'bonus_1'
-                ? 'Bonus I (L3)'
+                ? 'Bonus 1'
                 : lvl.id === 'bonus_2'
-                ? 'Bonus II (L6)'
+                ? 'Bonus 2'
                 : lvl.id === 'bonus_3'
-                ? 'Bonus III (L9)'
+                ? 'Bonus 3'
                 : lvl.id === 'endless'
-                ? 'Endless (L10)'
-                : 'Daily Run';
+                ? 'Endless'
+                : 'Daily run';
 
             return (
               <button
@@ -297,98 +292,35 @@ export const LevelSelectOverlay: React.FC<LevelSelectOverlayProps> = ({
           })}
         </div>
 
-        {/* Selected level: its real layout, how tough it is, and Play */}
-        <div className="grid gap-3 md:grid-cols-[1.15fr_1fr]">
-          <div className="flex h-[150px] items-center rounded-xl bg-[#050d1a] p-2 md:h-full">
-            <StageMapPreview mode={gameMode} level={selectedLevel} />
-          </div>
-          <div className="flex min-w-0 flex-col gap-2">
-            <div>
-              <h3 className="font-display text-xl leading-tight text-white sm:text-2xl">{selectedLevel.title}</h3>
-              <p className="mt-0.5 text-xs font-medium text-slate-200">{selectedLevel.objective}</p>
-            </div>
-            <div>
-              <div className="flex items-center gap-2" role="img" aria-label={`Difficulty ${tier} of ${TIERS.length}`}>
-                <span className="w-14 text-xs font-bold text-white">{TIERS[tier - 1]}</span>
-                <span className="flex flex-1 gap-1">
-                  {Array.from({ length: 10 }, (_, i) => (
-                    <span
-                      key={i}
-                      className="h-2 flex-1 rounded-sm"
-                      style={{ background: i < tier ? `hsl(${150 - i * 16} 78% 56%)` : '#1e2f48' }}
-                    />
-                  ))}
-                </span>
-              </div>
-              <dl className="mt-2 grid grid-cols-4 gap-2 text-white">
-                {[
-                  ...describeStage(gameMode, selectedLevel),
-                  { label: 'Time', value: `${Math.floor(selectedLevel.timeLimitSec / 60)}:${String(selectedLevel.timeLimitSec % 60).padStart(2, '0')}` },
-                ].map((s) => (
-                  <div key={s.label}>
-                    <dt className="text-[11px] text-slate-300">{s.label}</dt>
-                    <dd className="font-display text-base leading-tight tabular-nums">{s.value}</dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-            <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-semibold text-slate-200 tabular-nums">
-              {(selectedLevel.kind === 'bonus'
-                ? ['Finish', `${Math.ceil(selectedLevel.targetCollectibles * 0.5)} coins`, `${Math.ceil(selectedLevel.targetCollectibles * 0.85)} coins`]
-                : ['Finish', `${selectedLevel.targetCollectibles} coins`, thirdStarGoal(selectedLevel)]
-              ).map((goal) => (
-                <span key={goal} className="inline-flex items-center gap-1"><Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />{goal}</span>
-              ))}
+        <div className="flex flex-col gap-3 rounded-2xl border border-slate-600 bg-[#0d2140] p-4 sm:flex-row sm:items-center sm:gap-6 sm:p-5">
+          <div className="min-w-0 flex-1">
+            <h3 className="font-display text-xl leading-tight text-white sm:text-2xl">{selectedLevel.title}</h3>
+            <p className="mt-1 text-sm text-slate-200 sm:text-base">{selectedLevel.objective}</p>
+            <p className="mt-1.5 flex flex-wrap gap-x-4 text-sm font-bold">
+              <span style={{ color: `hsl(${150 - (tier - 1) * 16} 85% 72%)` }}>{TIERS[tier - 1]}</span>
+              <span className="tabular-nums text-amber-300">{selectedLevel.reward.coins} coins to win</span>
             </p>
-            {selectedLevel.introTip && <p className="text-xs text-slate-300">{selectedLevel.introTip}</p>}
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(selectedLevel.powerUps2D ?? selectedLevel.powerUps).map((pu) => {
-                const meta = PU_META[pu.kind];
-                const PuIcon = meta.Icon;
-                return (
-                  <span
-                    key={pu.id}
-                    className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-bold ${meta.color}`}
-                    title={pu.zoneLabel}
-                  >
-                    <PuIcon className="h-2.5 w-2.5" />
-                    {meta.label}
-                    {pu.riskySidePath ? ' (high path)' : ''}
-                  </span>
-                );
-              })}
-              <span className="text-[10px] font-mono text-amber-300">
-                +{selectedLevel.reward.coins} Coins
-              </span>
-              {selectedLevel.reward.label && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300">
-                  <Crown className="h-3 w-3" />
-                  {selectedLevel.reward.label}
-                </span>
-              )}
-            </div>
-
+          </div>
           <button
             type="button"
             disabled={!selectedUnlocked}
             onClick={() => onPlayLevel(selectedLevel)}
-            className="arcade-btn-primary sticky bottom-0 mt-auto inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl px-6 text-sm uppercase tracking-wider disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
+            className="arcade-btn-primary inline-flex min-h-[52px] w-full items-center justify-center gap-2 rounded-xl px-8 text-base font-bold sm:w-auto disabled:opacity-45 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {selectedUnlocked ? (
               <>
                 <Play className="h-4 w-4 fill-current" />
                 {selectedLevel.kind === 'regular' || selectedLevel.kind === 'boss'
-                  ? `Play Level ${selectedLevel.id}`
+                  ? `Play level ${selectedLevel.id}`
                   : `Play ${selectedLevel.kind === 'daily' ? 'Daily' : selectedLevel.kind === 'endless' ? 'Endless' : 'Bonus'}`}
               </>
             ) : (
               <>
                 <Lock className="h-4 w-4" />
-                Clear Level {selectedLevel.unlockRequirement?.level || 1} First
+                Beat level {selectedLevel.unlockRequirement?.level || 1} first
               </>
             )}
           </button>
-          </div>
         </div>
       </div>
     </div>

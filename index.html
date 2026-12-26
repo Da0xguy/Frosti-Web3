@@ -16,7 +16,31 @@
     <link rel="preload" href="/fonts/PixelForge3D.woff" as="font" type="font/woff" crossorigin />
   </head>
   <body class="bg-[#081322] text-slate-100 antialiased selection:bg-sky-400/30 selection:text-sky-100">
-    <div id="root"></div>
+    <div id="root">
+      <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;text-align:center;color:#e0f2fe;background:#081322;font:600 18px/1.5 system-ui,sans-serif">
+        <div>
+          <p id="boot-text" role="status" style="margin:0 auto;max-width:24em">Loading Frosti…</p>
+          <button id="boot-reload" onclick="location.reload()" style="display:none;margin:20px auto 0;min-height:48px;padding:0 24px;border:0;border-radius:12px;background:#38bdf8;color:#071226;font:inherit">Try again</button>
+        </div>
+      </div>
+    </div>
+    <noscript>Frosti needs JavaScript. Turn it on in your browser settings, then reload.</noscript>
+    <script>
+      // Never leave a player on an empty screen. This text is gone as soon as the game starts.
+      (function () {
+        function say(text) {
+          var p = document.getElementById('boot-text'), b = document.getElementById('boot-reload');
+          if (p && b) { p.textContent = text; b.style.display = 'block'; }
+        }
+        window.frostiBoot = say;
+        window.addEventListener('error', function (e) {
+          if (e.target && e.target.tagName === 'SCRIPT') say('Frosti didn’t finish loading. Check your connection and try again.');
+          else if (e.message) say('Frosti couldn’t start in this browser. Update it, or open this page in the latest Chrome or Safari.');
+        }, true);
+        setTimeout(function () { say('Still loading. Your connection may be slow.'); }, 20000);
+      })();
+    </script>
+    <script nomodule>window.frostiBoot('This browser is too old for Frosti. Update it, or open this page in the latest Chrome or Safari.');</script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

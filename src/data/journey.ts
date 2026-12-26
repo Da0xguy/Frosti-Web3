@@ -1,3 +1,4 @@
+import { TITLES, readProfile, type PlayerProfile, type ProfileDraft } from './profile';
 import { TAPE_SHELF, readShelf, readTape } from './tapes';
 import type { LevelId, PlayerProgressDoc, ProgressionGameKey, RosterCharacterId } from '../types';
 
@@ -32,6 +33,8 @@ export interface JourneyState {
   best: Record<string, number>;
   /** Songs kept from past runs, newest first. */
   tapes: string[];
+  /** Name, picture and the rest of the player card, once made. */
+  profile?: PlayerProfile;
 }
 
 type Metric = 'runs' | 'coins' | 'knockouts' | 'smashed' | 'wins' | 'stars' | 'games' | 'healthy' | 'perfect';
@@ -156,6 +159,8 @@ export function readJourney(raw: unknown): JourneyState {
   for (const kind of ['power', 'health', 'income'] as const) j.gear[kind] = whole(r.gear?.[kind], GEAR_MAX);
   j.runs = whole(r.runs, 1_000_000);
   j.tapes = readShelf(r.tapes);
+  const profile = readProfile(r.profile);
+  if (profile) j.profile = profile;
   for (const [id, points] of Object.entries(r.heroes ?? {}).slice(0, 20)) j.heroes[id as RosterCharacterId] = whole(points, 100_000);
   for (const [key, score] of Object.entries(r.best ?? {}).slice(0, 260)) j.best[key.slice(0, 40)] = whole(score, 1_000_000);
   return j;
@@ -185,6 +190,14 @@ export function buyGear(doc: PlayerProgressDoc, kind: GearKind): PlayerProgressD
   if (j.gear[kind] >= GEAR_MAX || doc.coins < cost) return null;
   j.gear[kind] += 1;
   return { ...doc, coins: doc.coins - cost, journey: j };
+}
+
+/** Saves the player card; null when the name is not usable. A title that is not earned falls back to the first. */
+export function saveProfile(doc: PlayerProgressDoc, draft: ProfileDraft): PlayerProgressDoc | null {
+  const profile = readProfile({ ...draft, at: Date.now() });
+  if (!profile) return null;
+  if (!TITLES.find((t) => t.id === profile.title)?.earned(doc)) profile.title = TITLES[0].id;
+  return { ...doc, journey: { ...readJourney(doc.journey), profile } };
 }
 
 /** Puts a song on the player's shelf or takes it off; null when it is not a real tape. */

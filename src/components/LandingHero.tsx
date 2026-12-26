@@ -11,6 +11,7 @@ import { DailyBoard } from './DailyBoard';
 import { GameScene } from './GameScene';
 import { TapeShelf } from './FrostTape';
 import { HeroPortrait } from './HeroPortrait';
+import { ProfileSection } from './PlayerProfile';
 import { FlightScene } from './landing/FlightScene';
 import { HeroStage } from './landing/HeroStage';
 import { Curtain, Reveal, useScrollProgress } from './landing/motion';
@@ -20,13 +21,16 @@ interface LandingHeroProps {
   selectedCharacterId: CharacterId;
   selectedColorway: YetiColorId;
   hasWallet: boolean;
-  /** Straight into the level the player is up to. */
+  /** To the list of games. */
   onPlayNow: () => void;
+  /** Straight into the level the player is up to. */
+  onResume: () => void;
   onAcceptChallenge: () => void;
   upNext: { mode: GameModeId; level: LevelId };
   onLaunchMode: (gameMode: GameModeId) => void;
   onOpenHeroes: () => void;
   onConnectWallet: () => void;
+  onEditProfile: () => void;
 }
 
 const WALLET_REASONS = [
@@ -79,11 +83,13 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
   selectedColorway,
   hasWallet,
   onPlayNow,
+  onResume,
   onAcceptChallenge,
   upNext,
   onLaunchMode,
   onOpenHeroes,
   onConnectWallet,
+  onEditProfile,
 }) => {
   const { doc, challenge } = useJourney();
   const lead = toRosterCharacterId(selectedCharacterId);
@@ -104,7 +110,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
             <p className="max-w-[34rem] text-balance text-base font-bold text-[#071226] sm:text-lg">
               {challenge
                 ? `${challenge.name} scored ${challenge.score.toLocaleString()} in ${getGameModeSpec(challenge.mode).name}${/^\d+$/.test(challenge.level) ? `, level ${challenge.level}` : ''}. Can you beat it?`
-                : `${yeti ? `${yeti.name} is ready. ` : ''}Six fast arcade games. Every run becomes a song.`}
+                : `${doc.journey?.profile ? `Hey, ${doc.journey.profile.name}! ` : yeti ? `${yeti.name} is ready. ` : ''}Six fast arcade games. Every run becomes a song.`}
             </p>
             <div className="pointer-events-auto mt-4 flex flex-wrap justify-center gap-3">
               <button
@@ -211,9 +217,11 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
         </div>
       </section>
 
+      <ProfileSection doc={doc} hero={lead} onEdit={onEditProfile} />
+
       <TapeShelf onPlay={onPlayNow} />
 
-      <DailyBoard mode={upNext.mode} level={upNext.level} onPlay={onPlayNow} />
+      <DailyBoard mode={upNext.mode} level={upNext.level} onPlay={onResume} />
 
       <section className="mx-auto max-w-[1200px] px-4 py-14 sm:px-6 sm:py-20">
         <Reveal><h2 className="font-display text-3xl text-white sm:text-4xl">Coming soon</h2></Reveal>

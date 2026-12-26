@@ -1,5 +1,6 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
-import { applyRunToJourney, buyGear, keepTape, type GearKind, type RunReport, type RunStats } from '../data/journey';
+import type { ProfileDraft } from '../data/profile';
+import { applyRunToJourney, buyGear, saveProfile, keepTape, type GearKind, type RunReport, type RunStats } from '../data/journey';
 import type {
   FrostwellSaveState,
   LevelCompletionMetrics,
@@ -457,6 +458,21 @@ export async function buyUpgrade(currentDoc: PlayerProgressDoc, kind: GearKind):
   }
   try {
     const res = await authedFetch('/progress/upgrade', { kind });
+    return res.ok ? ((await res.json()) as { player: PlayerProgressDoc }).player : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Saves the player card. Null when it could not be saved. */
+export async function saveProfileCloud(currentDoc: PlayerProgressDoc, profile: ProfileDraft): Promise<PlayerProgressDoc | null> {
+  if (!inMemorySessionToken) {
+    const next = saveProfile(currentDoc, profile);
+    if (next) saveGuestProgress(next);
+    return next;
+  }
+  try {
+    const res = await authedFetch('/progress/profile', { profile });
     return res.ok ? ((await res.json()) as { player: PlayerProgressDoc }).player : null;
   } catch {
     return null;

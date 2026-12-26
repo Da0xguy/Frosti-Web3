@@ -51,6 +51,7 @@ Every run in every game becomes a **Frost Tape**: a lofi track made from what ha
 - **Phone and computer:** on-screen joystick or arrows on a phone, keyboard on a computer.
 - **Wallet optional:** all six games are free to play without one.
 - **Challenge links:** send a friend your score and dare them to beat it.
+- **Player card:** pick a name, picture, colour and favourite game, and earn titles by playing.
 - **One save on every device:** sign once with the same wallet on a phone and a computer, and both share the same progress.
 
 ## How it uses Sui

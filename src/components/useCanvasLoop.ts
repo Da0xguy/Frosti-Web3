@@ -29,6 +29,7 @@ export function useCanvasLoop(draw: CanvasDraw): RefObject<HTMLCanvasElement | n
     let time = 1;
 
     const paint = (dt: number) => {
+      if (!visible) return;
       const w = canvas.clientWidth;
       const h = canvas.clientHeight;
       if (!w || !h) return;
@@ -51,8 +52,10 @@ export function useCanvasLoop(draw: CanvasDraw): RefObject<HTMLCanvasElement | n
     const sync = () => {
       cancelAnimationFrame(raf);
       last = 0;
-      if (reduced.matches) paint(0);
-      else if (visible) raf = requestAnimationFrame(tick);
+      // Off-screen pictures give their memory back, which older phones run out of
+      if (!visible) canvas.width = canvas.height = 0;
+      else if (reduced.matches) paint(0);
+      else raf = requestAnimationFrame(tick);
     };
     repaintRef.current = () => {
       if (reduced.matches) paint(0);
@@ -61,7 +64,7 @@ export function useCanvasLoop(draw: CanvasDraw): RefObject<HTMLCanvasElement | n
     const io = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
       sync();
-    });
+    }, { rootMargin: '120px' });
     io.observe(canvas);
     const ro = new ResizeObserver(() => paint(0));
     ro.observe(canvas);

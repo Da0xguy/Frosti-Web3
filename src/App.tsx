@@ -32,6 +32,7 @@ import {
   fetchCloudProgress,
   hasPendingSaves,
   saveTapeCloud,
+  saveProfileCloud,
   createDefaultPlayerProgress,
   flushPendingLevelSaves,
   getSessionToken,
@@ -49,6 +50,10 @@ import {
 import type { GearKind } from './data/journey';
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from './data/gameCatalog';
 import { getTodayUtcDateString, isLevelUnlocked, migrateGameModeId, toProgressionGameKey } from './data/levelConfigs';
+import { GamesHub } from './components/GamesHub';
+import { ProfilePanel } from './components/PlayerProfile';
+import { HeroPortrait } from './components/HeroPortrait';
+import { profileColor, type ProfileDraft } from './data/profile';
 import { currentStreak, readJourney, type RunReport, type RunStats } from './data/journey';
 import { toRosterCharacterId } from './data/characterRoster';
 import {
@@ -99,11 +104,15 @@ function writeReminder(change: Partial<{ at: number; runs: number }>): void {
   }
 }
 
+/** Each page has its own address, so Back moves through the site instead of leaving it. */
+const PAGES: Record<NavTab, string> = { home: '', games: '#games', arena: '#play', yeti: '#heroes', docs: '#guide' };
+const tabFromAddress = (): NavTab => (Object.keys(PAGES) as NavTab[]).find((tab) => PAGES[tab] === window.location.hash) ?? 'home';
+
 export default function App() {
   const dAppKit = useDAppKit();
   const walletConnection = useWalletConnection();
   const { isMobileDevice } = useMobileViewportPrefs();
-  const [activeTab, setActiveTab] = useState<NavTab>('home');
+  const [activeTab, setActiveTab] = useState<NavTab>(tabFromAddress);
   const [isGamePlaying, setIsGamePlaying] = useState(false);
   const [autoLaunchMode, setAutoLaunchMode] = useState<'launcher' | 'choose_map' | 'tunnel' | null>(null);
   const [selectedGameMode, setSelectedGameMode] = useState<GameModeId>(() => {
@@ -222,6 +231,9 @@ export default function App() {
     }
   }, [showToast, walletConnection.account?.address]);
 
+  const profile = progressDoc.journey?.profile;
+  const playerName = profile?.name || yeti?.name || 'Lofi Cub';
+
   const handleLevelComplete = useCallback(
     async (metrics: LevelCompletionMetrics): Promise<{ coinsEarned: number; unlockedNext: string | null }> => {
       // A friend's challenge can open a level ahead of the player's own progress
@@ -229,7 +241,7 @@ export default function App() {
       setSaveStatus(getSessionToken() ? 'saving' : 'guest');
       const result = await submitLevelComplete(progressDocRef.current, {
         ...metrics,
-        playerName: yeti?.name || 'Lofi Cub',
+        playerName,
       });
       progressDocRef.current = result.player;
       setProgressDoc(result.player);
@@ -245,8 +257,26 @@ export default function App() {
       }
       return { coinsEarned: result.coinsEarned, unlockedNext: result.unlockedNext };
     },
-    [showToast, yeti?.name]
+    [playerName, showToast]
   );
+
+  const [profileOpen, setProfileOpen] = useState(false);
+  const closeProfile = useCallback(() => setProfileOpen(false), []);
+  const editProfile = useCallback(() => {
+    setProfileOpen(true);
+    setActiveTab('yeti');
+  }, []);
+  useEffect(() => {
+    if (activeTab !== 'yeti') setProfileOpen(false);
+  }, [activeTab]);
+  const handleSaveProfile = useCallback(async (draft: ProfileDraft): Promise<boolean> => {
+    const next = await saveProfileCloud(progressDocRef.current, draft);
+    if (!next) return false;
+    progressDocRef.current = next;
+    setProgressDoc(next);
+    showToast(`Profile saved. Hey, ${next.journey?.profile?.name ?? draft.name}!`);
+    return true;
+  }, [showToast]);
 
   const heroRef = useRef(activeHero);
   heroRef.current = activeHero;
@@ -411,7 +441,7 @@ export default function App() {
 
   // The link has been read; a refresh should not bring the challenge back
   useEffect(() => {
-    if (/[?&](beat|tape)=/.test(window.location.search)) window.history.replaceState(null, '', window.location.pathname);
+    if (/[?&](beat|tape)=/.test(window.location.search)) window.history.replaceState(null, '', window.location.pathname + window.location.hash);
   }, []);
 
   const shareLink = useCallback(async (text: string, url: string, copied: string) => {
@@ -427,14 +457,13 @@ export default function App() {
   }, [isMobileDevice, showToast]);
 
   const shareChallenge = useCallback(async (mode: GameModeId, level: LevelId, score: number) => {
-    const name = yeti?.name || 'Lofi Cub';
-    const url = challengeUrl({ mode, level, score, name });
+    const url = challengeUrl({ mode, level, score, name: playerName });
     await shareLink(`I scored ${score.toLocaleString()} in ${getGameModeSpec(mode).name}. Beat me!`, url, 'Challenge link copied. Send it to a friend.');
-  }, [shareLink, yeti?.name]);
+  }, [playerName, shareLink]);
 
   const shareTape = useCallback((code: string) => {
-    void shareLink('I made this song by playing Frosti. Listen:', tapeUrl(code, yeti?.name || 'Lofi Cub'), 'Song link copied. Send it to a friend.');
-  }, [shareLink, yeti?.name]);
+    void shareLink('I made this song by playing Frosti. Listen:', tapeUrl(code, playerName), 'Song link copied. Send it to a friend.');
+  }, [playerName, shareLink]);
 
   const journeyApi = useMemo<JourneyApi>(
     () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, upgrade, quickStartHandled, shareChallenge, tape, saveTape, shareTape, connectWallet: resultReminder && !hasWallet ? openWallets : null }),
@@ -552,7 +581,16 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo(0, 0);
+    if (tabFromAddress() !== activeTab) window.history.pushState(null, '', window.location.pathname + PAGES[activeTab]);
   }, [activeTab]);
+
+  useEffect(() => {
+    const onBack = () => setActiveTab(tabFromAddress());
+    window.addEventListener('popstate', onBack);
+    return () => window.removeEventListener('popstate', onBack);
+  }, []);
+
+  const openGames = useCallback(() => setActiveTab('games'), []);
 
   useEffect(() => {
     if (activeTab !== 'arena') {
@@ -810,7 +848,7 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         ownerAddress: yeti?.ownerAddress,
-        playerName: yeti ? yeti.name : 'Arctic Guest',
+        playerName,
         characterId: yeti?.characterId || selectedCharacterId,
         score: summary.score,
         wellDrops: summary.wellDrops,
@@ -835,9 +873,8 @@ export default function App() {
   };
 
   const handleShareRun = async (summary: RunSummary) => {
-    const name = yeti?.name || 'Lofi Cub';
     const modeLabel = getGameModeSpec(summary.gameMode).name;
-    const text = `Scored ${summary.score} pts and gathered ${summary.wellDrops} Glacial Drops in ${modeLabel} on Frosti! (${name})`;
+    const text = `Scored ${summary.score} pts and gathered ${summary.wellDrops} Glacial Drops in ${modeLabel} on Frosti! (${playerName})`;
     try {
       await navigator.clipboard.writeText(text);
       showToast('Share card text copied to clipboard');
@@ -876,8 +913,8 @@ export default function App() {
             <nav className="hidden md:flex items-center gap-4 lg:gap-7 text-sm font-semibold tracking-wide">
               {(
                 [
-                  { key: 'arena', label: 'Play' },
-                  { key: 'yeti', label: 'Characters & Chain' },
+                  { key: 'games', label: 'Games' },
+                  { key: 'yeti', label: 'Heroes' },
                   { key: 'docs', label: 'Guide' },
                 ] as const
               ).map((item) => (
@@ -886,7 +923,7 @@ export default function App() {
                   type="button"
                   onClick={() => setActiveTab(item.key)}
                   className={`whitespace-nowrap shrink-0 py-1 border-b-2 transition-colors cursor-pointer ${
-                    activeTab === item.key
+                    activeTab === item.key || (item.key === 'games' && activeTab === 'arena')
                       ? 'border-sky-400 text-white'
                       : activeTab === 'home'
                       ? 'border-transparent text-slate-200/90 hover:text-white hover:border-sky-400/60'
@@ -906,6 +943,18 @@ export default function App() {
                   {streak}
                 </span>
               )}
+              <button
+                type="button"
+                onClick={() => (profile ? setActiveTab('yeti') : editProfile())}
+                aria-label={profile ? `Your profile, ${profile.name}` : 'Make your profile'}
+                title={profile?.name ?? 'Make your profile'}
+                className="hidden min-h-[44px] items-center gap-2 rounded-xl border border-sky-300/50 bg-[#0d2140] py-1 pl-1 pr-1 text-sm font-bold text-white transition-colors hover:border-white md:inline-flex xl:pr-3 cursor-pointer"
+              >
+                <span className="block h-9 w-9 overflow-hidden rounded-lg" style={{ background: profileColor(profile?.color ?? 'sky') }}>
+                  <HeroPortrait characterId={profile?.picture ?? toRosterCharacterId(activeHero)} />
+                </span>
+                <span className="hidden max-w-[9rem] truncate xl:block">{profile?.name ?? 'Add your name'}</span>
+              </button>
               <div>
                 {walletAccount ? (
                   <WalletMenu
@@ -927,19 +976,15 @@ export default function App() {
                   </button>
                 )}
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  activeTab === 'home' ? launchArena('launcher') : setActiveTab('yeti')
-                }
-                className="hidden lg:inline-flex rounded-lg bg-sky-500 px-4 py-2 text-xs font-bold tracking-wide text-slate-950 shadow-[0_0_20px_rgba(56,189,248,0.28)] hover:bg-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                {activeTab === 'home'
-                  ? 'Launch Game'
-                  : yeti
-                  ? `${yeti.name} · Lv ${yeti.level}`
-                  : 'Create Hero'}
-              </button>
+              {activeTab !== 'games' && activeTab !== 'arena' && (
+                <button
+                  type="button"
+                  onClick={openGames}
+                  className="hidden min-h-[44px] items-center whitespace-nowrap rounded-xl bg-sky-400 px-5 text-sm font-bold text-slate-950 transition-colors hover:bg-white lg:inline-flex cursor-pointer"
+                >
+                  Launch game
+                </button>
+              )}
             </div>
           </div>
         </header>
@@ -964,12 +1009,14 @@ export default function App() {
             selectedCharacterId={activeHero}
             selectedColorway={selectedColorway}
             hasWallet={hasWallet}
-            onPlayNow={() => playLevel(upNext.mode, null)}
+            onPlayNow={openGames}
+            onResume={() => playLevel(upNext.mode, null)}
             onAcceptChallenge={() => challenge && playLevel(challenge.mode, challenge.level)}
             upNext={upNext}
             onLaunchMode={(gm) => launchArena('choose_map', gm)}
             onOpenHeroes={() => setActiveTab('yeti')}
             onConnectWallet={openWallets}
+            onEditProfile={editProfile}
           />
         </main>
       ) : (
@@ -988,44 +1035,19 @@ export default function App() {
               </div>
             }
           >
+          {activeTab === 'games' && (
+            <GamesHub
+              doc={progressDoc}
+              characterId={activeHero}
+              colorwayId={selectedColorway}
+              lastPlayed={selectedGameMode}
+              onOpen={(mode) => launchArena('choose_map', mode)}
+              onContinue={playLevel}
+            />
+          )}
+
           {activeTab === 'arena' && (
             <div className={hideMobileChrome ? 'flex-1 min-h-0 flex flex-col' : 'space-y-2.5 sm:space-y-3'}>
-              {/* Game Picker: Snap-scroll strip on mobile, full ribbon on desktop; hidden during mobile gameplay */}
-              {!hideMobileChrome && !isGamePlaying && (
-                <div className="flex items-center gap-1.5 rounded-xl arcade-hud px-2 py-1.5 overflow-x-auto no-scrollbar snap-x snap-mandatory">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('home')}
-                    aria-label="Back to Home"
-                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 text-xs font-semibold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 snap-start cursor-pointer"
-                  >
-                    <Home className="h-4 w-4 text-sky-400" />
-                    <span className="hidden md:inline">Home</span>
-                  </button>
-
-                  {PLAYABLE_GAME_MODES.map((gm) => {
-                    const isActive = selectedGameMode === gm.id;
-                    return (
-                      <button
-                        key={gm.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedGameMode(gm.id);
-                          setAutoLaunchMode('choose_map');
-                        }}
-                        className={`min-h-[44px] rounded-lg px-3.5 py-2 text-xs font-bold tracking-wide transition-all whitespace-nowrap shrink-0 snap-start cursor-pointer ${
-                          isActive
-                            ? 'bg-sky-400 text-slate-950'
-                            : 'text-sky-100 hover:bg-sky-400/15 hover:text-white'
-                        }`}
-                      >
-                        {gm.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
               {pendingPlay ? (
                 <div className="grid min-h-[50svh] flex-1 place-items-center" role="status" aria-label="Loading your progress">
                   <Loader2 className="h-10 w-10 animate-spin text-sky-400" />
@@ -1035,7 +1057,7 @@ export default function App() {
                   key={selectedGameMode}
                   mode={selectedGameMode}
                   yeti={yeti}
-                  playerName={yeti?.name || 'Lofi Cub'}
+                  playerName={playerName}
                   selectedCharacterId={activeHero}
                   selectedColorway={selectedColorway}
                   customColors={yeti?.customColors || customColors}
@@ -1043,7 +1065,7 @@ export default function App() {
                   onAutoLaunchHandled={() => setAutoLaunchMode(null)}
                   onRecordRun={handleRecordRun}
                   onShareRun={handleShareRun}
-                  onReturnHome={() => setActiveTab('home')}
+                  onReturnHome={openGames}
                   onPlayingStateChange={setIsGamePlaying}
                   progressDoc={progressDoc}
                   saveStatus={shownSaveStatus}
@@ -1053,7 +1075,7 @@ export default function App() {
               ) : (
                 <StickmanArcadeCanvas
                   yeti={yeti}
-                  playerName={yeti?.name || 'Lofi Cub'}
+                  playerName={playerName}
                   selectedGameMode={selectedGameMode}
                   onChangeGameMode={setSelectedGameMode}
                   selectedCharacterId={activeHero}
@@ -1065,7 +1087,7 @@ export default function App() {
                   onMintPrompt={() => setActiveTab('yeti')}
                   onRecordRun={handleRecordRun}
                   onShareRun={handleShareRun}
-                  onReturnHome={() => setActiveTab('home')}
+                  onReturnHome={openGames}
                   onPlayingStateChange={setIsGamePlaying}
                   progressDoc={progressDoc}
                   saveStatus={shownSaveStatus}
@@ -1077,6 +1099,15 @@ export default function App() {
           )}
 
           {activeTab === 'yeti' && (
+            <div className="space-y-4 sm:space-y-6">
+            <ProfilePanel
+              doc={progressDoc}
+              start={{ name: yeti?.name ?? '', picture: toRosterCharacterId(activeHero) }}
+              editing={profileOpen}
+              onEdit={editProfile}
+              onSave={handleSaveProfile}
+              onClose={closeProfile}
+            />
             <MyYetiView
               yeti={yeti}
               selectedCharacterId={activeHero}
@@ -1098,7 +1129,7 @@ export default function App() {
               onCosmeticAction={handleCosmeticAction}
               onClaimQuest={handleClaimQuest}
               onSyncBlockchain={handleSyncBlockchain}
-              onGoToArena={() => launchArena('launcher')}
+              onGoToArena={openGames}
               progressDoc={progressDoc}
               saveStatus={shownSaveStatus}
               walletSignedIn={walletSignedIn}
@@ -1114,6 +1145,7 @@ export default function App() {
                 return { ok: res.ok, error: res.error };
               }}
             />
+            </div>
           )}
 
           {activeTab === 'docs' && <DocsAndMoveView characterId={activeHero} />}
@@ -1152,12 +1184,12 @@ export default function App() {
           <div className="grid grid-cols-3 items-center">
             {(
               [
-                { key: 'arena', label: 'Play', Icon: Gamepad2 },
+                { key: 'games', label: 'Games', Icon: Gamepad2 },
                 { key: 'yeti', label: 'Heroes', Icon: User },
                 { key: 'docs', label: 'Guide', Icon: BookOpen },
               ] as const
             ).map(({ key, label, Icon }) => {
-              const isActive = activeTab === key;
+              const isActive = activeTab === key || (key === 'games' && activeTab === 'arena');
               return (
                 <button
                   key={key}

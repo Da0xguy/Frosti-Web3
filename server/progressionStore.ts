@@ -29,7 +29,8 @@ import {
   validateLevelCompletionBounds,
 } from '../src/data/levelConfigs';
 import { readShelf } from '../src/data/tapes';
-import { applyRunToJourney, buyGear, keepTape, readJourney, type GearKind } from '../src/data/journey';
+import { readProfile } from '../src/data/profile';
+import { applyRunToJourney, buyGear, keepTape, readJourney, saveProfile, type GearKind } from '../src/data/journey';
 import {
   CHARACTER_ROSTER,
   ROSTER_IDS,
@@ -304,6 +305,7 @@ function mergeJourney(player: PlayerProgressDoc, from: Partial<PlayerProgressDoc
   for (const [key, score] of Object.entries(theirs.best)) mine.best[key] = Math.max(mine.best[key] ?? 0, score);
   mine.runs = Math.max(mine.runs, theirs.runs);
   mine.tapes = readShelf([...theirs.tapes, ...mine.tapes]);
+  if (theirs.profile && theirs.profile.at > (mine.profile?.at ?? -1)) mine.profile = theirs.profile;
   player.journey = mine;
 }
 
@@ -862,6 +864,15 @@ export function registerProgressionRoutes(app: express.Express): void {
     const { tape, keep } = (req.body || {}) as { tape?: unknown; keep?: unknown };
     const next = keepTape(getOrCreatePlayer(req.walletAddress!), String(tape), keep === true);
     if (!next) return res.status(400).json({ error: 'That is not a Frost Tape.' });
+    savePlayer(next);
+    return res.json({ player: next });
+  });
+
+  // 4e. POST /progress/profile — the player's name, picture, colour, title and bio
+  app.post('/progress/profile', requireWalletAuth, (req: AuthedRequest, res) => {
+    const draft = readProfile((req.body as { profile?: unknown } | undefined)?.profile);
+    const next = draft && saveProfile(getOrCreatePlayer(req.walletAddress!), draft);
+    if (!next) return res.status(400).json({ error: 'That name cannot be used.' });
     savePlayer(next);
     return res.json({ player: next });
   });

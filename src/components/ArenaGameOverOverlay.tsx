@@ -3,7 +3,7 @@ import {
   Droplets,
   Gem,
   HeartCrack,
-  Home,
+  LayoutGrid,
   RotateCcw,
   Share2,
   Sparkles,
@@ -29,7 +29,6 @@ interface ArenaGameOverOverlayProps {
   onRespawnCheckpoint?: () => void;
   onClaimSummary: () => void;
   onRestart: () => void;
-  onReturnToMenu: () => void;
   onReturnHome?: () => void;
   onShare: () => void;
 }
@@ -46,7 +45,6 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
   onRespawnCheckpoint,
   onClaimSummary,
   onRestart,
-  onReturnToMenu,
   onReturnHome,
   onShare,
 }) => {
@@ -193,17 +191,9 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
               onClick={onLevelSelect}
               className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-sky-400/50 bg-sky-500/15 px-4 py-2 text-sm font-semibold text-sky-200 hover:bg-sky-500/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Level Select
+              Levels
             </button>
           )}
-
-          <button
-            type="button"
-            onClick={onReturnToMenu}
-            className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-slate-600 bg-slate-800/90 px-4 py-2 text-sm font-semibold text-white hover:border-sky-400 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            Modes
-          </button>
 
           {onReturnHome && (
             <button
@@ -211,8 +201,8 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
               onClick={onReturnHome}
               className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-sm font-semibold text-slate-200 hover:border-sky-400 hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Home className="h-4 w-4 text-sky-400" />
-              Home
+              <LayoutGrid className="h-4 w-4 text-sky-400" />
+              All games
             </button>
           )}
 

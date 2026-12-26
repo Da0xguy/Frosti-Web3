@@ -62,7 +62,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
   </ol>
 
   <h2 id="overview" style="margin-top:26pt">1. Overview</h2>
-  <p>Frosti is a browser arcade starring Lofi the Yeti and seven friends. A player presses <b>Play now</b> and is in a game within seconds. There is nothing to install, no account to create and no wallet to connect.</p>
+  <p>Frosti is a browser arcade starring Lofi the Yeti and seven friends. A player presses <b>Play now</b>, picks one of six games and is playing within seconds. There is nothing to install, no account to create and no wallet to connect.</p>
   <h3>The problem</h3>
   <p>Many blockchain games ask for a wallet, a signature and tokens before the first minute of play. Most people leave at that point, before they know whether the game is any good.</p>
   <h3>The idea</h3>
@@ -175,6 +175,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td>Prize chest</td><td>Opens every third run with 40 to 300 coins.</td></tr>
     <tr><td>Hero mastery</td><td>Ten levels per hero. Higher levels start each run with more special-move charge.</td></tr>
     <tr><td>Challenge links</td><td>A link that carries a score and opens the same level for a friend.</td></tr>
+    <tr><td>Player card</td><td>A name, picture, colour, favourite game and short bio, plus seven titles, six of them earned by playing. Friends see the name on shared songs and challenges.</td></tr>
     <tr><td>Frost Tapes</td><td>A song from every run, won or lost. Players can keep 12.</td></tr>
   </table>
   <figure style="width:80%"><img src="images/levels.jpg" alt="The level screen with levels, stars and bosses"><figcaption>The level screen</figcaption></figure>
@@ -331,6 +332,7 @@ if (high_score > profile.high_score) {
     <tr><td><code>POST /progress/run</code></td><td>Updates missions, streak, mastery and the prize chest</td></tr>
     <tr><td><code>POST /progress/upgrade</code></td><td>Buys an upgrade with coins</td></tr>
     <tr><td><code>POST /progress/tape</code></td><td>Keeps or removes a song</td></tr>
+    <tr><td><code>POST /progress/profile</code></td><td>Saves the player card</td></tr>
     <tr><td><code>POST /progress/select-yeti</code></td><td>Changes the active hero</td></tr>
     <tr><td><code>POST /progress/unlock-character</code></td><td>Unlocks a hero</td></tr>
     <tr><td><code>POST /progress/frostwell</code></td><td>Saves a Frosti Quest checkpoint</td></tr>
@@ -418,6 +420,7 @@ sui client publish contracts/yeti_flurry_rush</pre>
     <tr><td>Racing balance</td><td>Simulated races with careful and careless drivers on the later tracks</td></tr>
     <tr><td>Saving</td><td>30 levels saved in a row, then loaded after a refresh and moved to a second device with a throwaway wallet</td></tr>
     <tr><td>Two devices</td><td>One wallet signed in on two separate browsers with real signatures: both ended on the same levels and coins</td></tr>
+    <tr><td>Older browsers</td><td>The built site with newer browser features removed and storage blocked, at computer and phone sizes. This is a simulation, not a real old phone</td></tr>
     <tr><td>Frost Tapes</td><td>Notes recorded from real play in all six games, songs made for all eight heroes, and one kept, shared and opened from its link</td></tr>
     <tr><td>Racing on older phones</td><td>11 levels in all three views, including a browser without a drawing feature that older phones lack</td></tr>
     <tr><td>Sign-in</td><td>Real signatures accepted, forged social logins refused, and sessions kept through a server restart</td></tr>
