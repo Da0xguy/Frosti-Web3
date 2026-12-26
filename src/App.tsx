@@ -1,5 +1,5 @@
 import { useDAppKit, useWalletConnection } from '@mysten/dapp-kit-react';
-import { ConnectButton, ConnectModal } from '@mysten/dapp-kit-react/ui';
+import { ConnectModal } from '@mysten/dapp-kit-react/ui';
 import React, { Suspense, lazy, type ComponentRef, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { BookOpen, Flame, Gamepad2, Home, Loader2, User } from 'lucide-react';
 import type {
@@ -17,6 +17,8 @@ import type {
   YetiObject,
 } from './types';
 import { LandingHero } from './components/LandingHero';
+import { ScreenGuard } from './components/ScreenGuard';
+import { WalletMenu } from './components/WalletMenu';
 import { WALLET_ERROR_EVENT, explainWalletError } from './dapp-kit';
 import { WalletPrompt } from './components/WalletPrompt';
 import { useMobileViewportPrefs } from './components/MobilePlayGate';
@@ -830,16 +832,24 @@ export default function App() {
             </nav>
 
             {/* Zone 3: Wallet (always visible; compact on mobile) + Desktop-only primary action */}
-            <div className="flex items-center gap-2 shrink-0 max-w-[52%] md:max-w-none">
+            <div className="flex items-center gap-2 shrink-0">
               {streak > 0 && (
                 <span className="hidden items-center gap-1 text-sm font-bold tabular-nums text-orange-300 lg:inline-flex" title={`${streak} day streak`}>
                   <Flame className="h-4 w-4 fill-current" />
                   {streak}
                 </span>
               )}
-              <div className="scale-[0.88] origin-right md:scale-100">
+              <div>
                 {walletAccount ? (
-                  <ConnectButton />
+                  <WalletMenu
+                    address={walletAccount}
+                    accounts={walletConnection.wallet?.accounts.map((a) => a.address) ?? []}
+                    onSwitch={(address) => {
+                      const account = walletConnection.wallet?.accounts.find((a) => a.address === address);
+                      if (account) dAppKit.switchAccount({ account });
+                    }}
+                    onDisconnect={() => void dAppKit.disconnectWallet().catch(() => setWalletError('Your wallet did not disconnect. Try again.'))}
+                  />
                 ) : (
                   <button type="button" onClick={openWallets} className="inline-flex min-h-[44px] items-center rounded-xl border border-sky-300/50 bg-[#0d2140] px-4 text-sm font-bold text-white transition-colors hover:bg-sky-400 hover:text-slate-950 whitespace-nowrap cursor-pointer">
                     Connect wallet
@@ -899,6 +909,7 @@ export default function App() {
               : 'mx-auto w-full max-w-[1200px] flex-1 px-2.5 sm:px-6 py-2.5 sm:py-5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-5'
           }
         >
+          <ScreenGuard key={`${activeTab}-${selectedGameMode}`}>
           <Suspense
             fallback={
               <div className="grid min-h-[50svh] flex-1 place-items-center" role="status" aria-label="Loading">
@@ -1036,6 +1047,7 @@ export default function App() {
 
           {activeTab === 'docs' && <DocsAndMoveView characterId={activeHero} />}
           </Suspense>
+          </ScreenGuard>
         </main>
       )}
 

@@ -171,7 +171,8 @@ export class RoadView {
       const a = this.at(s0, 0, roadAt(track, x0).h);
       const b = this.at(s1, 0, roadAt(track, x1 === 0 ? 0 : x1).h);
       if (!land0 || !land1 || !a || !b) continue;
-      const band = Math.floor(i / 4) % 2;
+      // The camera can sit behind the starting line, where i is below zero
+      const band = (i >> 2) & 1;
       const hole = holeAt(s0 + SEG / 2);
 
       if (hole) {
@@ -218,7 +219,7 @@ export class RoadView {
           }
         }
         if (a.y > b.y - 0.5) {
-          const kerb = Math.floor(i / 2) % 2;
+          const kerb = (i >> 1) & 1;
           quad(a, b, -this.half - 40, this.half + 40, fill(blend(this.ground[0], [255, 255, 255], 0.35), fog));
           quad(a, b, -this.half - 13, this.half + 13, fill(kerb ? this.accent : [246, 250, 255], fog));
           const x = this.lapX(s0 + SEG / 2);

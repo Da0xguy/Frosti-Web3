@@ -187,7 +187,13 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   }), [customColors, doc.journey, playerName, selectedCharacterId, selectedColorway, yeti]);
 
   // Racing starts in the driver's seat; the choice is remembered on this device
-  const [view, setView] = useState<RaceView>(() => RACE_VIEWS.find((v) => v.id === localStorage.getItem(RACE_VIEW_KEY))?.id ?? 'inside');
+  const [view, setView] = useState<RaceView>(() => {
+    try {
+      return RACE_VIEWS.find((v) => v.id === localStorage.getItem(RACE_VIEW_KEY))?.id ?? 'inside';
+    } catch {
+      return 'inside';
+    }
+  });
   const viewRef = useRef(view);
   const nextView = RACE_VIEWS[(RACE_VIEWS.findIndex((v) => v.id === view) + 1) % RACE_VIEWS.length];
   const switchView = useCallback(() => {
@@ -195,8 +201,12 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     const { id } = RACE_VIEWS[(at + 1) % RACE_VIEWS.length];
     viewRef.current = id;
     setView(id);
-    localStorage.setItem(RACE_VIEW_KEY, id);
     engineRef.current?.setView?.(id);
+    try {
+      localStorage.setItem(RACE_VIEW_KEY, id);
+    } catch {
+      // Storage is blocked, so the choice lasts for this visit
+    }
   }, []);
 
   const prepare = useCallback((lvl: LevelConfig, next: Phase) => {
@@ -351,6 +361,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx || phase === 'MENU' || !level) return;
     const scale = canvas.width / VIEW_W;
+    let failed = false;
     let raf = 0;
     let last = performance.now();
     let sync = 0;
@@ -376,7 +387,14 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
           for (let i = 0; i < steps && !engine.result; i++) engine.step(dt / steps, held());
         }
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
-        engine.draw(ctx, now / 1000);
+        try {
+          engine.draw(ctx, now / 1000);
+        } catch (error) {
+          // One bad frame must not end the run; resizing clears whatever it left set
+          canvas.width = canvas.width;
+          if (!failed) console.error('A frame could not be drawn:', error);
+          failed = true;
+        }
         sync += dt;
         if (sync > 0.09) {
           sync = 0;

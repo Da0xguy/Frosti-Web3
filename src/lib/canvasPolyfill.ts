@@ -1,5 +1,8 @@
-if (typeof CanvasRenderingContext2D !== 'undefined' && !CanvasRenderingContext2D.prototype.roundRect) {
-  CanvasRenderingContext2D.prototype.roundRect = function roundRect(
+/** Phones from before 2022 can't draw rounded boxes on a canvas or in a saved shape. */
+for (const kind of [globalThis.CanvasRenderingContext2D, globalThis.Path2D]) {
+  if (!kind || 'roundRect' in kind.prototype) continue;
+  (kind.prototype as CanvasPath).roundRect = function roundRect(
+    this: CanvasPath,
     x: number,
     y: number,
     w: number,
