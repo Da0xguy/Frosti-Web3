@@ -1,5 +1,5 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
-import { applyRunToJourney, buyGear, type GearKind, type RunReport, type RunStats } from '../data/journey';
+import { applyRunToJourney, buyGear, keepTape, type GearKind, type RunReport, type RunStats } from '../data/journey';
 import type {
   FrostwellSaveState,
   LevelCompletionMetrics,
@@ -457,6 +457,21 @@ export async function buyUpgrade(currentDoc: PlayerProgressDoc, kind: GearKind):
   }
   try {
     const res = await authedFetch('/progress/upgrade', { kind });
+    return res.ok ? ((await res.json()) as { player: PlayerProgressDoc }).player : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Keeps or removes a song. Null when it could not be saved. */
+export async function saveTapeCloud(currentDoc: PlayerProgressDoc, tape: string, keep: boolean): Promise<PlayerProgressDoc | null> {
+  if (!inMemorySessionToken) {
+    const next = keepTape(currentDoc, tape, keep);
+    if (next) saveGuestProgress(next);
+    return next;
+  }
+  try {
+    const res = await authedFetch('/progress/tape', { tape, keep });
     return res.ok ? ((await res.json()) as { player: PlayerProgressDoc }).player : null;
   } catch {
     return null;

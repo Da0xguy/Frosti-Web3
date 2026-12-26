@@ -5,6 +5,7 @@ import { getRosterCharacter } from '../data/characterRoster';
 import { toProgressionGameKey } from '../data/levelConfigs';
 import { useJourney } from '../lib/journeyContext';
 import { soundEngine } from '../lib/sound';
+import { FrostTape } from './FrostTape';
 import { HeroPortrait } from './HeroPortrait';
 import { UpgradeShop } from './UpgradeShop';
 
@@ -94,7 +95,7 @@ export const RecordLine: React.FC = () => {
 
 /** Streak, hero mastery and missions earned by the run that just ended. */
 export const RunRewards: React.FC = () => {
-  const { report, connectWallet } = useJourney();
+  const { report, tape, connectWallet } = useJourney();
   const done = report ? report.missions.filter((m) => m.justDone).length : 0;
   const levelled = Boolean(report && report.mastery.levelAfter > report.mastery.levelBefore);
   useEffect(() => {
@@ -108,8 +109,9 @@ export const RunRewards: React.FC = () => {
   const shown = coins - prize.reward;
   const top = mastery.levelAfter >= MASTERY_STEPS.length;
   return (
-    <div className="space-y-3 rounded-xl bg-[#061226] p-3 text-left tabular-nums">
+    <div className="min-w-0 space-y-3 rounded-xl bg-[#061226] p-3 text-left tabular-nums">
       <PrizeChest key={`${run.score}-${prize.filled}`} {...prize} />
+      {tape && <FrostTape code={tape} />}
       <UpgradeShop />
       <div className="flex items-center gap-3 border-t border-slate-700/70 pt-3">
         <span className="block h-14 w-14 shrink-0 overflow-hidden rounded-lg bg-sky-900/60"><HeroPortrait characterId={run.hero} /></span>

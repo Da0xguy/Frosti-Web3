@@ -1,3 +1,4 @@
+import { TAPE_SHELF, readShelf, readTape } from './tapes';
 import type { LevelId, PlayerProgressDoc, ProgressionGameKey, RosterCharacterId } from '../types';
 
 /** What one finished run contributes, whether it was won or lost. */
@@ -29,6 +30,8 @@ export interface JourneyState {
   heroes: Partial<Record<RosterCharacterId, number>>;
   /** Best score per `game:level`, losses included. */
   best: Record<string, number>;
+  /** Songs kept from past runs, newest first. */
+  tapes: string[];
 }
 
 type Metric = 'runs' | 'coins' | 'knockouts' | 'smashed' | 'wins' | 'stars' | 'games' | 'healthy' | 'perfect';
@@ -128,7 +131,7 @@ export function getDailyMissions(date: string): Mission[] {
 const dayNumber = (date: string): number => Math.floor(Date.parse(`${date}T00:00:00Z`) / 86400000);
 
 export function emptyJourney(): JourneyState {
-  return { streak: { count: 0, best: 0, last: '' }, day: { date: '', progress: [0, 0, 0], games: [], chest: false }, heroes: {}, best: {}, gear: { power: 0, health: 0, income: 0 }, runs: 0 };
+  return { streak: { count: 0, best: 0, last: '' }, day: { date: '', progress: [0, 0, 0], games: [], chest: false }, heroes: {}, best: {}, gear: { power: 0, health: 0, income: 0 }, runs: 0, tapes: [] };
 }
 
 const whole = (v: unknown, max: number): number => Math.max(0, Math.min(max, Math.floor(Number(v) || 0)));
@@ -152,6 +155,7 @@ export function readJourney(raw: unknown): JourneyState {
   }
   for (const kind of ['power', 'health', 'income'] as const) j.gear[kind] = whole(r.gear?.[kind], GEAR_MAX);
   j.runs = whole(r.runs, 1_000_000);
+  j.tapes = readShelf(r.tapes);
   for (const [id, points] of Object.entries(r.heroes ?? {}).slice(0, 20)) j.heroes[id as RosterCharacterId] = whole(points, 100_000);
   for (const [key, score] of Object.entries(r.best ?? {}).slice(0, 260)) j.best[key.slice(0, 40)] = whole(score, 1_000_000);
   return j;
@@ -181,6 +185,15 @@ export function buyGear(doc: PlayerProgressDoc, kind: GearKind): PlayerProgressD
   if (j.gear[kind] >= GEAR_MAX || doc.coins < cost) return null;
   j.gear[kind] += 1;
   return { ...doc, coins: doc.coins - cost, journey: j };
+}
+
+/** Puts a song on the player's shelf or takes it off; null when it is not a real tape. */
+export function keepTape(doc: PlayerProgressDoc, code: string, keep: boolean): PlayerProgressDoc | null {
+  if (!readTape(code)) return null;
+  const j = readJourney(doc.journey);
+  const others = j.tapes.filter((c) => c !== code);
+  j.tapes = keep ? [code, ...others].slice(0, TAPE_SHELF) : others;
+  return { ...doc, journey: j };
 }
 
 /** Adds one run to the player's journey and pays out whatever it completed. */

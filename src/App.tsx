@@ -18,6 +18,9 @@ import type {
 } from './types';
 import { LandingHero } from './components/LandingHero';
 import { ScreenGuard } from './components/ScreenGuard';
+import { composeTape, readTape, writeTape } from './data/tapes';
+import { takeCues } from './lib/tapePlayer';
+import { SharedTape } from './components/FrostTape';
 import { WalletMenu } from './components/WalletMenu';
 import { WALLET_ERROR_EVENT, explainWalletError } from './dapp-kit';
 import { WalletPrompt } from './components/WalletPrompt';
@@ -28,6 +31,7 @@ import {
   clearWalletSession,
   fetchCloudProgress,
   hasPendingSaves,
+  saveTapeCloud,
   createDefaultPlayerProgress,
   flushPendingLevelSaves,
   getSessionToken,
@@ -44,11 +48,11 @@ import {
 } from './lib/progressionClient';
 import type { GearKind } from './data/journey';
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from './data/gameCatalog';
-import { getTodayUtcDateString, isLevelUnlocked, migrateGameModeId } from './data/levelConfigs';
+import { getTodayUtcDateString, isLevelUnlocked, migrateGameModeId, toProgressionGameKey } from './data/levelConfigs';
 import { currentStreak, readJourney, type RunReport, type RunStats } from './data/journey';
 import { toRosterCharacterId } from './data/characterRoster';
 import {
-  JourneyContext, challengeUrl, nextLevelFor, readChallenge, type JourneyApi, type QuickStart,
+  JourneyContext, challengeUrl, nextLevelFor, readChallenge, readSharedTape, tapeUrl, type JourneyApi, type QuickStart,
 } from './lib/journeyContext';
 import {
   anchorGameDataOnChain,
@@ -246,7 +250,11 @@ export default function App() {
 
   const heroRef = useRef(activeHero);
   heroRef.current = activeHero;
+  const [tape, setTape] = useState<string | null>(null);
+  const [sharedTape, setSharedTape] = useState(() => readSharedTape(window.location.search));
   const finishRun = useCallback((run: Omit<RunStats, 'hero'>) => {
+    const { game, level, won, score } = run;
+    setTape(writeTape(composeTape({ game, level, won, score, hero: toRosterCharacterId(heroRef.current) }, takeCues(run.timeSec))));
     if (!hasWalletRef.current) {
       const { runs } = readReminder();
       writeReminder({ runs: runs + 1 });
@@ -258,8 +266,10 @@ export default function App() {
       setRunReport(report);
     });
   }, []);
+  const closeSharedTape = useCallback(() => setSharedTape(null), []);
   const clearReport = useCallback(() => {
     setRunReport(null);
+    setTape(null);
     setResultReminder(false);
   }, []);
   const upgrade = useCallback(async (kind: GearKind) => {
@@ -271,6 +281,16 @@ export default function App() {
     progressDocRef.current = next;
     setProgressDoc(next);
     return true;
+  }, [showToast]);
+  const saveTape = useCallback(async (code: string, keep: boolean) => {
+    const next = await saveTapeCloud(progressDocRef.current, code, keep);
+    if (!next) {
+      showToast(keep ? 'That song was not saved. Try again.' : 'That song was not removed. Try again.');
+      return;
+    }
+    progressDocRef.current = next;
+    setProgressDoc(next);
+    if (keep) showToast('Song kept. Find it on the home page.');
   }, [showToast]);
   const quickStartHandled = useCallback(() => setQuickStart(null), []);
 
@@ -391,27 +411,34 @@ export default function App() {
 
   // The link has been read; a refresh should not bring the challenge back
   useEffect(() => {
-    if (window.location.search.includes('beat=')) window.history.replaceState(null, '', window.location.pathname);
+    if (/[?&](beat|tape)=/.test(window.location.search)) window.history.replaceState(null, '', window.location.pathname);
   }, []);
 
-  const shareChallenge = useCallback(async (mode: GameModeId, level: LevelId, score: number) => {
-    const name = yeti?.name || 'Lofi Cub';
-    const url = challengeUrl({ mode, level, score, name });
-    const text = `I scored ${score.toLocaleString()} in ${getGameModeSpec(mode).name}. Beat me!`;
+  const shareLink = useCallback(async (text: string, url: string, copied: string) => {
     try {
       if (navigator.share && isMobileDevice) await navigator.share({ title: 'Frosti', text, url });
       else {
         await navigator.clipboard.writeText(`${text} ${url}`);
-        showToast('Challenge link copied. Send it to a friend.');
+        showToast(copied);
       }
     } catch (error) {
       if (!(error instanceof DOMException && error.name === 'AbortError')) showToast('Could not copy the link. Try again.');
     }
-  }, [isMobileDevice, showToast, yeti?.name]);
+  }, [isMobileDevice, showToast]);
+
+  const shareChallenge = useCallback(async (mode: GameModeId, level: LevelId, score: number) => {
+    const name = yeti?.name || 'Lofi Cub';
+    const url = challengeUrl({ mode, level, score, name });
+    await shareLink(`I scored ${score.toLocaleString()} in ${getGameModeSpec(mode).name}. Beat me!`, url, 'Challenge link copied. Send it to a friend.');
+  }, [shareLink, yeti?.name]);
+
+  const shareTape = useCallback((code: string) => {
+    void shareLink('I made this song by playing Frosti. Listen:', tapeUrl(code, yeti?.name || 'Lofi Cub'), 'Song link copied. Send it to a friend.');
+  }, [shareLink, yeti?.name]);
 
   const journeyApi = useMemo<JourneyApi>(
-    () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, upgrade, quickStartHandled, shareChallenge, connectWallet: resultReminder && !hasWallet ? openWallets : null }),
-    [challenge, clearReport, finishRun, hasWallet, openWallets, resultReminder, progressDoc, quickStart, quickStartHandled, runReport, shareChallenge, upgrade]
+    () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, upgrade, quickStartHandled, shareChallenge, tape, saveTape, shareTape, connectWallet: resultReminder && !hasWallet ? openWallets : null }),
+    [challenge, clearReport, finishRun, hasWallet, openWallets, resultReminder, progressDoc, quickStart, quickStartHandled, runReport, saveTape, shareChallenge, shareTape, tape, upgrade]
   );
   const streak = currentStreak(readJourney(progressDoc.journey), getTodayUtcDateString());
   const upNext = { mode: selectedGameMode, level: nextLevelFor(progressDoc, selectedGameMode) };
@@ -1096,6 +1123,18 @@ export default function App() {
       )}
 
       <ConnectModal ref={connectModalRef} />
+
+      {sharedTape && (
+        <SharedTape
+          {...sharedTape}
+          onClose={closeSharedTape}
+          onPlay={() => {
+            const game = readTape(sharedTape.code)?.game;
+            closeSharedTape();
+            playLevel(PLAYABLE_GAME_MODES.find((g) => toProgressionGameKey(g.id) === game)?.id ?? selectedGameMode, null);
+          }}
+        />
+      )}
 
       {/* Quiet Footer (hidden on mobile during gameplay) */}
       {!hideMobileChrome && (

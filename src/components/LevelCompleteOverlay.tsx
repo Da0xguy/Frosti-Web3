@@ -81,7 +81,7 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
     >
       <Confetti amount={14 + stars * 18} />
       <div
-        className="relative m-auto grid w-full max-w-3xl items-center gap-4 arcade-panel rounded-2xl p-4 text-center sm:grid-cols-[1.15fr_1fr] sm:p-5"
+        className="relative m-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] items-center gap-4 arcade-panel rounded-2xl p-4 text-center sm:grid-cols-[1.15fr_1fr] sm:p-5"
         style={{ borderColor: `${level.themeTintHex}88` }}
       >
         <div className="min-w-0 space-y-3">

@@ -2,6 +2,7 @@ import { REGULAR_LEVELS } from '../data/levelCount';
 import { createContext, useContext } from 'react';
 import type { GameModeId, LevelId, PlayerProgressDoc, ProgressionGameKey } from '../types';
 import type { GearKind, RunReport, RunStats } from '../data/journey';
+import { readTape } from '../data/tapes';
 import { GAME_MODES } from '../data/gameCatalog';
 import {
   getNextRegularLevelId, getTodayUtcDateString, isLevelUnlocked, toProgressionGameKey,
@@ -29,6 +30,10 @@ export interface JourneyApi {
   quickStart: QuickStart | null;
   finishRun: (run: Omit<RunStats, 'hero'>) => void;
   clearReport: () => void;
+  /** The song made from the run that just ended. */
+  tape: string | null;
+  saveTape: (code: string, keep: boolean) => Promise<void>;
+  shareTape: (code: string) => void;
   /** Buys an upgrade; false when it could not be bought. */
   upgrade: (kind: GearKind) => Promise<boolean>;
   quickStartHandled: () => void;
@@ -63,9 +68,24 @@ export function readChallenge(search: string): Challenge | null {
   if (!known || !LEVELS.has(level) || !(points > 0 && points < 1_000_000)) return null;
   // Yesterday's daily level no longer exists
   if (level === 'daily' && day !== getTodayUtcDateString()) return null;
-  const name = (params.get('from') ?? '').replace(/[^\p{L}\p{N} _.'-]/gu, '').trim().slice(0, 18);
-  return { mode: mode as GameModeId, level: level as LevelId, score: points, name: name || 'A friend' };
+  return { mode: mode as GameModeId, level: level as LevelId, score: points, name: cleanName(params.get('from')) };
 }
+
+/** Link that plays a friend this song. */
+export function tapeUrl(code: string, name: string): string {
+  const url = new URL(window.location.origin);
+  url.searchParams.set('tape', code);
+  url.searchParams.set('from', name.slice(0, 18));
+  return url.toString();
+}
+
+export function readSharedTape(search: string): { code: string; from: string } | null {
+  const params = new URLSearchParams(search);
+  const code = params.get('tape') ?? '';
+  return readTape(code) ? { code, from: cleanName(params.get('from')) } : null;
+}
+
+const cleanName = (raw: string | null): string => (raw ?? '').replace(/[^\p{L}\p{N} _.'-]/gu, '').trim().slice(0, 18) || 'A friend';
 
 /** The level to resume: the furthest open one not cleared yet. */
 export function nextLevelFor(doc: PlayerProgressDoc, mode: GameModeId): LevelId {

@@ -28,7 +28,8 @@ import {
   isLevelUnlocked,
   validateLevelCompletionBounds,
 } from '../src/data/levelConfigs';
-import { applyRunToJourney, buyGear, readJourney, type GearKind } from '../src/data/journey';
+import { readShelf } from '../src/data/tapes';
+import { applyRunToJourney, buyGear, keepTape, readJourney, type GearKind } from '../src/data/journey';
 import {
   CHARACTER_ROSTER,
   ROSTER_IDS,
@@ -302,6 +303,7 @@ function mergeJourney(player: PlayerProgressDoc, from: Partial<PlayerProgressDoc
   for (const kind of ['power', 'health', 'income'] as const) mine.gear[kind] = Math.max(mine.gear[kind], theirs.gear[kind]);
   for (const [key, score] of Object.entries(theirs.best)) mine.best[key] = Math.max(mine.best[key] ?? 0, score);
   mine.runs = Math.max(mine.runs, theirs.runs);
+  mine.tapes = readShelf([...theirs.tapes, ...mine.tapes]);
   player.journey = mine;
 }
 
@@ -851,6 +853,15 @@ export function registerProgressionRoutes(app: express.Express): void {
     if (kind !== 'power' && kind !== 'health' && kind !== 'income') return res.status(400).json({ error: 'Unknown upgrade.' });
     const next = buyGear(getOrCreatePlayer(addr), kind satisfies GearKind);
     if (!next) return res.status(400).json({ error: 'Not enough coins, or already fully upgraded.' });
+    savePlayer(next);
+    return res.json({ player: next });
+  });
+
+  // 4d. POST /progress/tape — keep or remove a song made from a run
+  app.post('/progress/tape', requireWalletAuth, (req: AuthedRequest, res) => {
+    const { tape, keep } = (req.body || {}) as { tape?: unknown; keep?: unknown };
+    const next = keepTape(getOrCreatePlayer(req.walletAddress!), String(tape), keep === true);
+    if (!next) return res.status(400).json({ error: 'That is not a Frost Tape.' });
     savePlayer(next);
     return res.json({ player: next });
   });

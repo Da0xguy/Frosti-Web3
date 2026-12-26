@@ -10,6 +10,7 @@ import { useJourney } from '../lib/journeyContext';
 import { COMING_SOON } from '../data/comingSoon';
 import { DailyBoard } from './DailyBoard';
 import { GameScene } from './GameScene';
+import { TapeShelf } from './FrostTape';
 import { HeroPortrait } from './HeroPortrait';
 import { useCanvasLoop } from './useCanvasLoop';
 import skyUrl from '../assets/images/sky_aurora_ridge.webp';
@@ -274,6 +275,8 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
           </div>
         </div>
       </section>
+
+      <TapeShelf onPlay={onPlayNow} />
 
       <section className="mx-auto max-w-[1200px] px-4 pt-14 sm:px-6 sm:pt-20">
         <h2 className="font-display text-3xl text-white sm:text-4xl">Coming soon</h2>

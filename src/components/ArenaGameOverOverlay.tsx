@@ -62,7 +62,7 @@ export const ArenaGameOverOverlay: React.FC<ArenaGameOverOverlayProps> = ({
       aria-labelledby="arena-gameover-title"
     >
       <div
-        className={`m-auto grid w-full max-w-3xl items-center gap-4 rounded-2xl arcade-panel p-4 sm:grid-cols-[1.15fr_1fr] sm:p-5 ${
+        className={`m-auto grid w-full max-w-3xl grid-cols-[minmax(0,1fr)] items-center gap-4 rounded-2xl arcade-panel p-4 sm:grid-cols-[1.15fr_1fr] sm:p-5 ${
           lifeDepleted ? '!border-rose-500/60' : ''
         }`}
       >

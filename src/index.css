@@ -279,3 +279,16 @@ button, a {
   .star-pop, .record-pop { animation: none; }
   .confetti { display: none; }
 }
+
+/* Cassette reels turn while a Frost Tape plays */
+.tape-reel {
+  animation: tape-reel 2.4s linear infinite;
+}
+
+@keyframes tape-reel {
+  to { transform: rotate(-360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tape-reel { animation: none; }
+}
