@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, CloudOff, HardDrive, Loader2, ShieldCheck } from 'lucide-react';
+import { Check, CloudOff, HardDrive, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import type { SaveSyncStatus } from '../types';
 
 interface SaveStatusBadgeProps {
@@ -42,6 +42,18 @@ export const SaveStatusBadge: React.FC<SaveStatusBadgeProps> = ({
       >
         <CloudOff className="h-3 w-3 text-amber-300" />
         Offline, will sync
+      </button>
+    );
+  }
+  if (status === 'unsigned') {
+    return (
+      <button
+        type="button"
+        onClick={onRetry}
+        className={`inline-flex items-center gap-1.5 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-1 text-[10px] font-bold text-amber-200 hover:bg-amber-500/25 whitespace-nowrap cursor-pointer ${className}`}
+      >
+        <RefreshCw className="h-3 w-3 text-amber-300" />
+        This device only. Sync
       </button>
     );
   }

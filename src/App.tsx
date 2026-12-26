@@ -26,6 +26,8 @@ import {
   authenticateWithSuiWallet,
   buyUpgrade,
   clearWalletSession,
+  fetchCloudProgress,
+  hasPendingSaves,
   createDefaultPlayerProgress,
   flushPendingLevelSaves,
   getSessionToken,
@@ -146,6 +148,8 @@ export default function App() {
     const timer = setTimeout(() => Object.values(views).forEach((load) => void load().catch(() => {})), 1500);
     return () => clearTimeout(timer);
   }, []);
+  /** The player just chose a wallet, so sign it in next. */
+  const syncNextRef = useRef(false);
   const connectModalRef = useRef<ComponentRef<typeof ConnectModal>>(null);
   const walletAccount = walletConnection.account?.address;
   const reconnecting = walletConnection.status === 'reconnecting' && !walletAccount;
@@ -179,9 +183,9 @@ export default function App() {
       setReadyWallet(addr);
       setSaveStatus('saved');
       if (mergedGuestCount > 0) {
-        showToast(`Cloud save synced! Merged ${mergedGuestCount} guest level clears.`);
+        showToast(`Synced. ${mergedGuestCount} levels from this device were added.`);
       } else {
-        showToast('Signed in to cloud progression save.');
+        showToast('Synced. This device now uses your wallet’s save.');
       }
     } catch (err) {
       console.error('Wallet sign-in failed:', err);
@@ -277,9 +281,45 @@ export default function App() {
   }, []);
 
   const openWallets = useCallback(() => {
+    syncNextRef.current = true;
     setWalletError(null);
     void connectModalRef.current?.show();
   }, []);
+
+  // Connecting only shares the address, so a wallet the player just picked is asked to sign in as well
+  const needsSync = Boolean(walletAccount) && readyWallet === walletAccount && !walletSignedIn;
+  useEffect(() => {
+    if (!syncNextRef.current || !walletAccount || readyWallet !== walletAccount) return;
+    syncNextRef.current = false;
+    if (!walletSignedIn) void handleSignCloudSave();
+  }, [handleSignCloudSave, readyWallet, walletAccount, walletSignedIn]);
+
+  // Coming back to the game picks up what was earned on another device
+  useEffect(() => {
+    if (!walletSignedIn || isGamePlaying) return;
+    const refresh = async () => {
+      if (document.visibilityState !== 'visible') return;
+      const before = progressDocRef.current;
+      try {
+        const sent = await flushPendingLevelSaves();
+        const latest = hasPendingSaves() ? sent : await fetchCloudProgress();
+        // Anything earned meanwhile is newer than this answer
+        if (latest && progressDocRef.current === before) setProgressDoc(latest);
+      } catch {
+        // Offline: keep what is on screen
+      }
+    };
+    const onShow = () => void refresh();
+    document.addEventListener('visibilitychange', onShow);
+    window.addEventListener('focus', onShow);
+    return () => {
+      document.removeEventListener('visibilitychange', onShow);
+      window.removeEventListener('focus', onShow);
+    };
+  }, [isGamePlaying, walletSignedIn]);
+
+  const shownSaveStatus: SaveSyncStatus = needsSync && saveStatus === 'saved' ? 'unsigned' : saveStatus;
+  const onSaveBadge = () => void (shownSaveStatus === 'unsigned' ? handleSignCloudSave() : handleRetrySync());
 
   // Remind guests between games, once they have something to lose
   const hasProgress = hasMeaningfulGuestProgress(progressDoc);
@@ -846,8 +886,12 @@ export default function App() {
                     accounts={walletConnection.wallet?.accounts.map((a) => a.address) ?? []}
                     onSwitch={(address) => {
                       const account = walletConnection.wallet?.accounts.find((a) => a.address === address);
-                      if (account) dAppKit.switchAccount({ account });
+                      if (!account) return;
+                      syncNextRef.current = true;
+                      dAppKit.switchAccount({ account });
                     }}
+                    onSync={needsSync ? () => void handleSignCloudSave() : undefined}
+                    syncing={authBusy}
                     onDisconnect={() => void dAppKit.disconnectWallet().catch(() => setWalletError('Your wallet did not disconnect. Try again.'))}
                   />
                 ) : (
@@ -975,8 +1019,8 @@ export default function App() {
                   onReturnHome={() => setActiveTab('home')}
                   onPlayingStateChange={setIsGamePlaying}
                   progressDoc={progressDoc}
-                  saveStatus={saveStatus}
-                  onRetrySync={() => void handleRetrySync()}
+                  saveStatus={shownSaveStatus}
+                  onRetrySync={onSaveBadge}
                   onLevelComplete={handleLevelComplete}
                 />
               ) : (
@@ -997,8 +1041,8 @@ export default function App() {
                   onReturnHome={() => setActiveTab('home')}
                   onPlayingStateChange={setIsGamePlaying}
                   progressDoc={progressDoc}
-                  saveStatus={saveStatus}
-                  onRetrySync={() => void handleRetrySync()}
+                  saveStatus={shownSaveStatus}
+                  onRetrySync={onSaveBadge}
                   onLevelComplete={handleLevelComplete}
                 />
               )}
@@ -1029,11 +1073,11 @@ export default function App() {
               onSyncBlockchain={handleSyncBlockchain}
               onGoToArena={() => launchArena('launcher')}
               progressDoc={progressDoc}
-              saveStatus={saveStatus}
+              saveStatus={shownSaveStatus}
               walletSignedIn={walletSignedIn}
               authBusy={authBusy || profileLoading}
               onSignCloudSave={() => void handleSignCloudSave()}
-              onRetrySync={() => void handleRetrySync()}
+              onRetrySync={onSaveBadge}
               onUnlockCharacter={async (charId, method) => {
                 const res = await unlockCharacterCloud(progressDocRef.current, charId, method);
                 if (res.ok && res.player) {

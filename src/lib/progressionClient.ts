@@ -199,6 +199,11 @@ function loadPendingQueue(): PendingLevelSave[] {
   }
 }
 
+/** True while finished levels still wait in this browser for the server. */
+export function hasPendingSaves(): boolean {
+  return loadPendingQueue().length > 0;
+}
+
 function savePendingQueue(queue: PendingLevelSave[]): void {
   try {
     if (queue.length === 0) localStorage.removeItem(PENDING_QUEUE_KEY);

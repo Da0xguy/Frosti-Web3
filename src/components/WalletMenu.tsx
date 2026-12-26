@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, LogOut, Wallet } from 'lucide-react';
+import { Check, ChevronDown, Copy, Loader2, LogOut, RefreshCw, Wallet } from 'lucide-react';
 
 const short = (address: string): string => `${address.slice(0, 6)}…${address.slice(-4)}`;
 
@@ -9,10 +9,13 @@ interface WalletMenuProps {
   accounts: string[];
   onSwitch: (address: string) => void;
   onDisconnect: () => void;
+  /** Set until this device has signed in and shares the wallet's save. */
+  onSync?: () => void;
+  syncing?: boolean;
 }
 
 /** The connected wallet in the header, with a disconnect button that fits every screen. */
-export const WalletMenu: React.FC<WalletMenuProps> = ({ address, accounts, onSwitch, onDisconnect }) => {
+export const WalletMenu: React.FC<WalletMenuProps> = ({ address, accounts, onSwitch, onDisconnect, onSync, syncing = false }) => {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -46,7 +49,19 @@ export const WalletMenu: React.FC<WalletMenuProps> = ({ address, accounts, onSwi
   const row = 'flex min-h-[48px] w-full items-center gap-3 rounded-lg px-3 text-left text-sm font-bold transition-colors cursor-pointer';
 
   return (
-    <div ref={box} className="relative">
+    <div ref={box} className="relative flex items-center gap-2">
+      {onSync && (
+        <button
+          type="button"
+          disabled={syncing}
+          onClick={onSync}
+          title="Sign once, for free, to use the same progress on every device"
+          className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-amber-300 px-3 text-sm font-bold text-slate-950 transition-colors hover:bg-amber-200 disabled:opacity-70 whitespace-nowrap cursor-pointer"
+        >
+          {syncing ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : <RefreshCw className="h-4 w-4" aria-hidden="true" />}
+          {syncing ? 'Syncing' : 'Sync'}
+        </button>
+      )}
       <button
         type="button"
         aria-expanded={open}
@@ -55,7 +70,7 @@ export const WalletMenu: React.FC<WalletMenuProps> = ({ address, accounts, onSwi
         className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-sky-300/50 bg-[#0d2140] px-3 text-sm font-bold tabular-nums text-white transition-colors hover:border-sky-300 whitespace-nowrap cursor-pointer"
       >
         <Wallet className="h-4 w-4 text-sky-300" aria-hidden="true" />
-        {short(address)}
+        <span className={onSync ? 'hidden sm:inline' : undefined}>{short(address)}</span>
         <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
       </button>
       {open && (

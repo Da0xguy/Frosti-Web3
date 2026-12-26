@@ -735,7 +735,8 @@ export interface LevelCompletionMetrics {
   playerName?: string;
 }
 
-export type SaveSyncStatus = 'guest' | 'idle' | 'saving' | 'saved' | 'offline';
+/** 'unsigned': saved online for this device only, until the connected wallet signs. */
+export type SaveSyncStatus = 'guest' | 'unsigned' | 'idle' | 'saving' | 'saved' | 'offline';
 
 export interface LevelLeaderboardEntry {
   id: string;
