@@ -1,0 +1,202 @@
+1
+00:00:00,150 --> 00:00:01,405
+This is Frosti.
+
+2
+00:00:01,455 --> 00:00:07,706
+Six fast arcade games in your browser, starring Lofi the Yeti and seven friends from
+the Sui community.
+
+3
+00:00:08,306 --> 00:00:14,138
+Most blockchain games ask for a wallet, a signature and some tokens before you've
+played for a single minute.
+
+4
+00:00:14,188 --> 00:00:16,450
+And a lot of people leave right there.
+
+5
+00:00:17,050 --> 00:00:18,780
+Frosti turns that around.
+
+6
+00:00:18,830 --> 00:00:22,610
+Press Play now, pick a game, and you're playing within seconds.
+
+7
+00:00:22,660 --> 00:00:24,875
+No install, no account, no wallet.
+
+8
+00:00:24,925 --> 00:00:27,302
+Sui comes later, as a reason to stay.
+
+9
+00:00:27,902 --> 00:00:30,873
+Everything starts here, with all six games on one page.
+
+10
+00:00:30,923 --> 00:00:33,127
+Pick one, choose a level, and hit play.
+
+11
+00:00:33,177 --> 00:00:37,252
+And if you've played before, one button takes you straight back to your level.
+
+12
+00:00:37,852 --> 00:00:43,173
+In Frosti Drift, you race snow buggies from the driver's seat, from behind, or from the
+sky.
+
+13
+00:00:43,223 --> 00:00:47,686
+Grab snow chains for the ice, or drop an oil slick on whoever's chasing you.
+
+14
+00:00:48,286 --> 00:00:50,476
+Frosti Orbit is a space shooter.
+
+15
+00:00:50,526 --> 00:00:57,477
+Your ship fires by itself, so you focus on flying, picking gates that grow your crew,
+and rolling through enemy fire.
+
+16
+00:00:58,077 --> 00:01:02,746
+Frosti Dash is a chase on three lanes, with an avalanche right behind you.
+
+17
+00:01:02,796 --> 00:01:07,637
+Change lanes, jump, slide, or strap on a rocket pack and fly over everything.
+
+18
+00:01:08,237 --> 00:01:10,766
+Frosti Quest is a side-scrolling adventure.
+
+19
+00:01:10,816 --> 00:01:14,153
+You fight wolves, help the villagers, and light the beacon.
+
+20
+00:01:14,753 --> 00:01:20,424
+Frosti Strike sends you into guarded compounds, with a slow-motion dive to get past
+the gunfire.
+
+21
+00:01:21,024 --> 00:01:26,566
+And in Frosti Station, you search for clues and unlock the doors before the imposters
+catch up.
+
+22
+00:01:26,616 --> 00:01:31,614
+Every game has thirty levels, a boss every fifth level, and its own set of power-ups.
+
+23
+00:01:32,215 --> 00:01:34,397
+You can make your own player card, too.
+
+24
+00:01:34,447 --> 00:01:37,864
+Pick a name, a picture and a colour, and earn titles as you play.
+
+25
+00:01:37,914 --> 00:01:40,428
+Friends see that name on every song you share.
+
+26
+00:01:41,028 --> 00:01:46,248
+There are eight heroes, each with their own special move and three weapons to
+choose from.
+
+27
+00:01:46,298 --> 00:01:50,120
+So changing hero, or just changing weapon, changes how you play.
+
+28
+00:01:50,170 --> 00:01:53,024
+You can try on hats, scarves and outfits, too.
+
+29
+00:01:53,624 --> 00:01:55,598
+Now, the part I'm most proud of.
+
+30
+00:01:55,648 --> 00:01:56,610
+Frost Tapes.
+
+31
+00:01:56,660 --> 00:01:58,583
+You play, and it writes a song.
+
+32
+00:01:58,633 --> 00:02:03,288
+Every coin, jump, hit and blast in your run becomes a note, in the order it happened.
+
+33
+00:02:03,338 --> 00:02:06,678
+Your hero picks the instrument, and the game sets the mood.
+
+34
+00:02:07,279 --> 00:02:07,898
+Here's one.
+
+35
+00:02:07,948 --> 00:02:08,674
+Have a listen.
+
+36
+00:02:18,724 --> 00:02:23,069
+You can keep your songs, download them, or send one to a friend as a link.
+
+37
+00:02:23,119 --> 00:02:25,803
+The whole song fits inside the link itself.
+
+38
+00:02:26,403 --> 00:02:32,134
+When a player likes the game, they can connect a Sui wallet and sign one free
+message on each device.
+
+39
+00:02:32,184 --> 00:02:37,704
+From then on, their progress, heroes and settings stay in step on their phone and
+their computer.
+
+40
+00:02:38,304 --> 00:02:40,353
+Heroes can live on chain, too.
+
+41
+00:02:40,403 --> 00:02:46,649
+Our Move contract, published on Sui Devnet, gives each player a profile object that
+their own wallet owns.
+
+42
+00:02:46,699 --> 00:02:50,019
+Only the wallet that created a profile can update it.
+
+43
+00:02:50,069 --> 00:02:52,946
+And a backup of the hero is stored on Walrus.
+
+44
+00:02:53,546 --> 00:02:59,882
+Behind the scenes, the website runs on Vercel, the backend on Render, and saves are
+kept in MongoDB.
+
+45
+00:02:59,932 --> 00:03:04,968
+The backend checks every wallet signature, and it never holds a player's keys.
+
+46
+00:03:05,568 --> 00:03:10,214
+Next, we want to add live online multiplayer, and more games for the same crew.
+
+47
+00:03:10,814 --> 00:03:15,030
+Frosti is free, and you can play it right now, on a phone or a computer.
+
+48
+00:03:15,080 --> 00:03:18,283
+Pick a hero, start a run, and see what song you make.

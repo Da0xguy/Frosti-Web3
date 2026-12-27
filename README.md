@@ -7,11 +7,16 @@
 Press play, pick a game and you're in within seconds: no install, no account, no wallet. Progress saves online by itself. Players who want more can connect a Sui wallet to use their save on any device, bring in new heroes and store their hero on-chain.
 
 - **Play online:** <https://web3-frosti.vercel.app>
+- **Demo video:** <https://youtu.be/Qfs2Fr80q-Y>
 - **Network:** Sui Devnet
 - **Contract:** [`0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486`](https://suiscan.xyz/devnet/object/0x8b6362affe372549ccf0231e75bf005ec47b4e310430e567b3de9587cc7bf486)
 - **Full documentation:** [docs/Frosti-Documentation.pdf](docs/Frosti-Documentation.pdf)
 
 The website runs on Vercel, the backend on Render, and saves are kept in MongoDB Atlas. The backend sleeps when nobody is playing, so the first online save after a quiet spell can take up to a minute.
+
+## Watch the demo
+
+[![Watch the Frosti demo video on YouTube](docs/images/video.jpg)](https://youtu.be/Qfs2Fr80q-Y)
 
 ## The games
 
