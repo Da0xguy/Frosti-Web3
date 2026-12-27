@@ -1,5 +1,6 @@
 import type { LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import type { BossView } from '../lib/bossShow';
+import { FINISH_AT, type CutIn } from '../lib/finisher';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { POWER_UPS } from '../data/powerUps';
 import { getHeroWeapon, type HeroWeapon } from '../data/weapons';
@@ -71,6 +72,8 @@ export class StarPilot implements StageEngine {
   private hp: number;
   private crew = 0;
   private charge = 0;
+  cutIn: CutIn | null = null;
+  private shown = false;
   private invuln = 1.5;
   private rollT = 0;
   private rollCd = 0;
@@ -179,11 +182,37 @@ export class StarPilot implements StageEngine {
 
   /** Each hero brings their own move aboard. */
   private startMove(): void {
+    if (this.cutIn || this.ending > 0) return;
+    if (this.bossView()?.low) {
+      this.cutIn = { full: true, kill: true };
+      return;
+    }
     if (this.charge < 100) {
       this.banner.show('Move charging', `${Math.floor(this.charge)}%`, '#cbd5e1', 0.8);
       return;
     }
     this.charge = 0;
+    // The first one of a run is the whole show, later ones stay quick
+    this.cutIn = { full: !this.shown, kill: false };
+    this.shown = true;
+  }
+
+  finishMove({ full, kill }: CutIn): void {
+    this.cutIn = null;
+    if (kill) {
+      if (!this.bossView()?.low) return;
+      const b = this.boss!;
+      this.hurtFoe(b, b.hp, b.x, b.y);
+      return;
+    }
+    if (full) {
+      this.clearShots(this.x, this.y, 1400);
+      for (const f of this.targets()) this.hurtFoe(f, 140, f.x, f.y);
+    }
+    this.runMove();
+  }
+
+  private runMove(): void {
     const { special } = getRosterCharacter(toRosterCharacterId(this.hero.characterId)).abilities;
     this.banner.show(special.name, '', this.color, 1.1);
     soundEngine.playSlam();
@@ -541,7 +570,7 @@ export class StarPilot implements StageEngine {
     if (!f) return null;
     const b = this.level.boss;
     return {
-      x: f.x, y: f.y, r: 120, name: b?.name ?? 'Big ship', title: b?.title ?? '', accentHex: b?.accentHex ?? '#f43f5e', dead: f.dead,
+      x: f.x, y: f.y, r: 120, name: b?.name ?? 'Big ship', title: b?.title ?? '', accentHex: b?.accentHex ?? '#f43f5e', dead: f.dead, low: !f.dead && f.hp <= f.maxHp * FINISH_AT && f.x < VIEW_W,
       ready: f.x < 1030, tell: f.tell > 0 ? 1 - f.tell / 0.6 : 0,
     };
   }

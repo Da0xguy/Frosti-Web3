@@ -1,5 +1,6 @@
 import type { LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import type { BossView } from '../lib/bossShow';
+import { FINISH_AT, type CutIn } from '../lib/finisher';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { POWER_UPS } from '../data/powerUps';
 import { drawBoard, drawJets } from '../lib/powerArt';
@@ -70,6 +71,8 @@ export class DashRun implements StageEngine {
   private laneAt = -9;
   private hp: number;
   private charge = 0;
+  cutIn: CutIn | null = null;
+  private shown = false;
   private invuln = 1;
   private slow = 0;
   private snow = 0;
@@ -235,11 +238,36 @@ export class DashRun implements StageEngine {
   }
 
   private startMove(): void {
+    if (this.cutIn || this.ending > 0) return;
+    if (this.bossView()?.low) {
+      this.cutIn = { full: true, kill: true };
+      return;
+    }
     if (this.charge < 100) {
       this.banner.show('Move charging', `${Math.floor(this.charge)}%`, '#cbd5e1', 0.8);
       return;
     }
     this.charge = 0;
+    // The first one of a run is the whole show, later ones stay quick
+    this.cutIn = { full: !this.shown, kill: false };
+    this.shown = true;
+  }
+
+  finishMove({ full, kill }: CutIn): void {
+    this.cutIn = null;
+    if (kill) {
+      if (!this.bossView()?.low) return;
+      this.hurtBoss(this.boss!.hp);
+      return;
+    }
+    if (full) {
+      this.clearAhead(this.s - 40, this.s + 1500);
+      this.hurtBoss(150);
+    }
+    this.runMove();
+  }
+
+  private runMove(): void {
     const { special } = getRosterCharacter(toRosterCharacterId(this.hero.characterId)).abilities;
     this.banner.show(special.name, '', this.color, 1.1);
     soundEngine.playSlam();
@@ -638,7 +666,7 @@ export class DashRun implements StageEngine {
     const s = this.s + b.gap;
     const p = this.view.onLane(s, b.lane, this.ground(s) + 110);
     return {
-      x: p?.x ?? VIEW_W / 2, y: p?.y ?? 300, r: Math.max(50, 130 * (p?.k ?? 0.4)), name: spec.name, title: spec.title, accentHex: spec.accentHex, dead: b.dead,
+      x: p?.x ?? VIEW_W / 2, y: p?.y ?? 300, r: Math.max(50, 130 * (p?.k ?? 0.4)), name: spec.name, title: spec.title, accentHex: spec.accentHex, dead: b.dead, low: !b.dead && b.hp <= b.maxHp * FINISH_AT && b.gap < 1000,
       ready: b.gap < 900, tell: b.tell > 0 ? 1 - b.tell / 0.75 : 0,
     };
   }

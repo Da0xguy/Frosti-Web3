@@ -51,6 +51,7 @@ import {
   YETI_COLORWAYS,
 } from '../data/gameCatalog';
 import { soundEngine } from '../lib/sound';
+import { EnderRun, getEnder, poseEnder, shotsToEnder } from '../lib/comboEnders';
 import { StrikeFx } from '../lib/strikeFx';
 import { RecordWatch } from './RunRewards';
 import { gearBoost, getBestScore, masteryCharge } from '../data/journey';
@@ -83,7 +84,8 @@ import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverl
 import { SongMeter } from './SongMeter';
 import { Cinema } from '../lib/cinema';
 import { BossShow, type BossView } from '../lib/bossShow';
-import { BossBar } from './BossBar';
+import { FINISH_AT, FinisherShow, getFinisher, type CutIn } from '../lib/finisher';
+import { BossBar, FinishPrompt } from './BossBar';
 import { LevelSelectOverlay } from './LevelSelectOverlay';
 import { LevelCompleteOverlay } from './LevelCompleteOverlay';
 import { SaveStatusBadge } from './SaveStatusBadge';
@@ -162,6 +164,9 @@ const freshArms = () => ({
   hits: new Set<object>(),
   stormLeft: 0,
   stormTick: 0,
+  ender: null as EnderRun | null,
+  volley: 0,
+  volleyUntil: 0,
   guardUntil: 0,
   frostUntil: 0,
   tripleUntil: 0,
@@ -714,6 +719,10 @@ const RUN_HAZARDS: Record<RunHazardKind, { w: number; h: number; hp: number; lif
   sludge: { w: 92, h: 14, hp: 99, lift: 0 },
 };
 
+/** A boss that is hurt enough, and close enough, for a finishing move. */
+const weakBoss = (st: { player: FighterEntity; enemies: FighterEntity[] }): FighterEntity | undefined =>
+  st.enemies.find((e) => e.isBoss && e.hp > 0 && e.hp <= e.maxHp * FINISH_AT && Math.hypot(e.x - st.player.x, e.y - st.player.y) < 620);
+
 /** Seconds of warning before a boss leaps or fires a volley. */
 const BOSS_TELL = 0.7;
 
@@ -751,6 +760,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const [phase, setPhase] = useState<ArcadePhase>('MENU');
   const [show] = useState(() => new BossShow());
   const showFor = useRef<unknown>(null);
+  const [finisher] = useState(() => new FinisherShow());
+  const moveRef = useRef<{ cut: CutIn | null; shown: boolean; land: (() => void) | null }>({ cut: null, shown: false, land: null });
+  const [finishable, setFinishable] = useState(false);
   const [entrance, setEntrance] = useState(false);
   const [countdown, setCountdown] = useState(3);
   // A menu taller than the screen must not leave the game half scrolled away
@@ -1479,6 +1491,19 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const arms = armsRef.current;
 
       const weapon = getHeroWeapon(activeCharacterIdRef.current);
+      /** The fourth blow, or the last shot of a volley, belongs to the hero. */
+      const startEnder = () => {
+        const move = getEnder(activeCharacterIdRef.current);
+        arms.ender = new EnderRun(move);
+        arms.live = false;
+        arms.queued = false;
+        arms.step = 0;
+        arms.chainUntil = 0;
+        arms.volley = 0;
+        p.invulnTimer = Math.max(p.invulnTimer, move.dur * 0.75);
+        if (move.lift(0.2) > 0) soundEngine.playDash();
+        soundEngine.playSlash(3);
+      };
       // One attack button: it swings or shoots, whichever this hero carries
       const action = wanted === 'attack' && weapon.kind === 'blade' ? 'blade' : wanted;
 
@@ -1494,7 +1519,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
 
       if (action === 'attack' && weapon.kind === 'gun') {
-        if (p.hitCooldown > 0 || p.climbing) return;
+        if (p.hitCooldown > 0 || p.climbing || arms.ender) return;
+        arms.volley = now < arms.volleyUntil ? arms.volley + 1 : 1;
+        arms.volleyUntil = now + weapon.cooldown * 1000 + 700;
+        if (st.mode !== 'stickman_run' && arms.volley > shotsToEnder(weapon.cooldown)) {
+          startEnder();
+          return;
+        }
         const inStation = st.mode === 'stickman_brawl';
         const extra = now < arms.tripleUntil ? 2 : 0;
         const count = weapon.count + extra;
@@ -1522,9 +1553,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       if (action === 'blade') {
         if (weapon.kind !== 'blade') return;
-        if (p.climbing || arms.stormLeft > 0) return;
+        if (p.climbing || arms.stormLeft > 0 || arms.ender) return;
         if (arms.live || (p.pose.startsWith('slash') && p.actionTimer > 0.05)) {
           arms.queued = true;
+          return;
+        }
+        if (st.mode !== 'stickman_run' && now < arms.chainUntil && arms.step === 3) {
+          startEnder();
           return;
         }
         arms.step = now < arms.chainUntil ? (arms.step % 3) + 1 : 1;
@@ -1567,14 +1602,40 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
 
       const useCharacterSpecial = () => {
+        const asked = moveRef.current;
+        if (asked.cut) return;
+        const weak = weakBoss(st);
+        if (weak) {
+          asked.cut = { full: true, kill: true };
+          asked.land = () => {
+            p.invulnTimer = Math.max(p.invulnTimer, 1);
+            weak.hp = 0;
+          };
+          return;
+        }
         if (p.finisher < 100) {
           showBanner('Move charging', `${Math.round(p.finisher)}%. Landing hits fills it.`, '#cbd5e1', 900);
           return;
         }
+        p.finisher = 0;
+        // The first one of a run is the whole show, later ones stay quick
+        asked.cut = { full: !asked.shown, kill: false };
+        asked.land = () => runSpecial(!asked.shown);
+      };
+
+      const runSpecial = (full: boolean) => {
+        const now = performance.now();
         const roster = getRosterCharacter(toRosterCharacterId(activeCharacterIdRef.current));
         const special = roster.abilities.special;
         const power = getCharacterStatMultipliers(roster.id).powerMult * gearBoost(journeyDocRef.current.journey?.gear?.power);
-        p.finisher = 0;
+        moveRef.current.shown = true;
+        if (full) {
+          for (const enemy of st.enemies) {
+            if (Math.hypot(enemy.x - p.x, enemy.y - p.y) > 560) continue;
+            enemy.hp -= Math.round(55 * power);
+            enemy.flashTimer = 0.25;
+          }
+        }
         p.pose = 'finisher';
         p.actionTimer = 0.36;
         p.actionDuration = 0.36;
@@ -2210,6 +2271,37 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const now = performance.now();
       const frost = now < arms.frostUntil;
       const weapon = getHeroWeapon(activeCharacterIdRef.current);
+      if (arms.ender) {
+        const run = arms.ender;
+        if (p.pose === 'hurt' || p.climbing || p.hp <= 0 || arms.stormLeft > 0) {
+          arms.ender = null;
+          return;
+        }
+        const hit = run.step(dt);
+        const [pose, progress] = run.move.pose(run.u);
+        p.pose = pose;
+        p.actionDuration = 1;
+        p.actionTimer = Math.max(0.01, 1 - progress);
+        p.vx = p.facing * run.move.push(run.u);
+        if (hit) {
+          arms.hits.clear();
+          sweepBlade(st, hit.reach, 44 * hit.power * (weapon.kind === 'blade' ? weapon.damage : 1), hit.last, hit.around);
+          if (hit.last) {
+            fxRef.current?.ender(run.move, p.x, p.y, p.facing, weapon.color);
+            fxRef.current?.label(p.x, p.y - 150, run.move.name, weapon.color, 24);
+            st.shake = Math.max(st.shake, 12);
+            soundEngine.playSlam();
+          } else {
+            fxRef.current?.slash(p.x, p.y - 56, p.facing, 4, weapon.color, hit.reach * 0.9, () => [p.x, p.y - 56]);
+            soundEngine.playSlash(2);
+          }
+        }
+        if (run.done) {
+          arms.ender = null;
+          p.actionTimer = 0;
+        }
+        return;
+      }
       if (weapon.kind !== 'blade') return;
       const twins = decoyClones2DRef.current.length > 0;
       const reach = 108 * weapon.reach * (frost ? 1.3 : 1);
@@ -4832,6 +4924,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           // Grounded Player Lofi Yeti Stickman (y = feetY)
           const p = st.player;
+          ctx.save();
+          poseEnder(ctx, armsRef.current.ender, p.x, p.y, p.facing, 1.18);
           drawStickmanCharacter(ctx, {
             animKey: p,
             x: p.x,
@@ -4861,6 +4955,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             flashHit: p.flashTimer > 0,
             weapon: 'hero',
           });
+          ctx.restore();
           // Directional Radar Beacon Arrow toward nearest Clue OR Airlock Shuttle
           if (nowMs < st.radarPingUntil || airlockOpen) {
             const target = airlockOpen
@@ -5121,6 +5216,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
 
             const p = st.player;
+            ctx.save();
+            poseEnder(ctx, armsRef.current.ender, p.x, p.y, p.facing, 1.18);
             drawStickmanCharacter(ctx, {
               animKey: p,
               x: p.x,
@@ -5151,6 +5248,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               flashHit: p.flashTimer > 0,
               weapon: 'hero',
             });
+            ctx.restore();
 
             drawHeroMove(st, nowMs);
           for (const pr of st.projectiles) drawTracer(ctx, pr);
@@ -5242,6 +5340,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
 
           const p = st.player;
+          ctx.save();
+          poseEnder(ctx, armsRef.current.ender, p.x, p.y, p.facing, 1.18);
           drawStickmanCharacter(ctx, {
             animKey: p,
             x: p.x,
@@ -5271,6 +5371,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             flashHit: p.flashTimer > 0,
             weapon: 'hero',
           });
+          ctx.restore();
 
           drawHeroMove(st, nowMs);
           for (const pr of st.projectiles) drawTracer(ctx, pr);
@@ -5295,7 +5396,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         drawGust(ctx, windGust(st.elapsed) * st.physics.windStrength, CANVAS_W, CANVAS_H, nowMs * 0.001);
       }
 
-      if (st && st.banner && nowMs < st.banner.until && !show.staged) {
+      if (st && st.banner && nowMs < st.banner.until && !show.staged && !weakBoss(st)) {
         // Below the boss's health bar
         if (show.met && st.enemies.some((e) => e.isBoss)) ctx.translate(0, 46);
         ctx.save();
@@ -5343,14 +5444,30 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (live !== showFor.current) {
         showFor.current = live;
         show.reset();
+        finisher.cancel();
+        moveRef.current = { cut: null, shown: false, land: null };
       }
-      if (live?.phase === 'PLAYING') pace = show.update(dt, bossOnScreen(live));
+      if (live?.phase === 'PLAYING') {
+        const asked = moveRef.current;
+        if (asked.cut && !finisher.playing && !show.entering) {
+          const at = asked.cut.kill ? bossOnScreen(live) : null;
+          finisher.play(asked.cut, { characterId: activeCharacterId, colorwayId: selectedColorway, customColors: activeCustomColors, outfitId: activeOutfitId, hatId: yeti?.equipped.hat, scarfId: yeti?.equipped.scarf }, at?.x, at?.y);
+        }
+        if (finisher.update(dt)) {
+          asked.cut = null;
+          asked.land?.();
+        }
+        pace = finisher.playing ? 0 : show.update(dt, bossOnScreen(live));
+      }
       const steps = pace > 0 ? Math.max(1, Math.ceil((dt * pace) / 0.0172)) : 0;
       for (let i = 0; i < steps; i++) stepPhysics((dt * pace) / steps);
       if (live?.phase === 'PLAYING') fxRef.current?.update(dt * pace);
       drawScene(ts);
       if (stateRef.current && stateRef.current.phase !== 'MENU') lens.draw(ctx, activeLevelRef.current?.theme, CANVAS_W, CANVAS_H, ts / 1000);
-      if (live?.phase === 'PLAYING') show.overlay(ctx, CANVAS_W, CANVAS_H, ts / 1000);
+      if (live?.phase === 'PLAYING') {
+        show.overlay(ctx, CANVAS_W, CANVAS_H, ts / 1000);
+        finisher.draw(ctx, CANVAS_W, CANVAS_H, ts / 1000);
+      }
 
       hudSyncAcc += dt;
       if (hudSyncAcc >= 0.08 && stateRef.current) {
@@ -5376,7 +5493,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           (c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85
         );
 
-        setEntrance(st.phase === 'PLAYING' && show.entering);
+        setEntrance(st.phase === 'PLAYING' && (show.entering || finisher.playing));
+        setFinishable(st.phase === 'PLAYING' && Boolean(weakBoss(st)));
         setHud({
           hp: Math.round(p.hp),
           maxHp: p.maxHp,
@@ -5471,7 +5589,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             onRelease: () => { keysRef.current['s'] = false; },
           }
         : { id: 'dash', label: isBrawl ? 'Dash' : 'Dive', tone: 'violet', slot: 2, icon: <Wind className={icon} />, onPress: () => triggerAction('dash') },
-      { id: 'special', label: weapon.moveShort, tone: 'rose', slot: 3, icon: <Zap className={icon} />, onPress: () => triggerAction('special'), meter: hud.finisher / 100 },
+      { id: 'special', label: finishable ? 'Finish' : weapon.moveShort, tone: 'rose', slot: 3, icon: <Zap className={icon} />, onPress: () => triggerAction('special'), meter: finishable ? 1 : hud.finisher / 100 },
     ];
     const prompt =
       isBrawl && hud.nearClueLabel
@@ -5642,6 +5760,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             <BossBar name={hud.enemyName} hp={hud.enemyHp} maxHp={hud.enemyMaxHp} phases={selectedGameMode === 'stickman_brawl' ? 2 : 3} accentHex={currentLevel?.boss?.accentHex ?? '#f43f5e'} />
           </div>
         )}
+        {phase === 'PLAYING' && finishable && !entrance && <FinishPrompt name={getFinisher(activeCharacterId).name} touch={isTouchUI} />}
         {phase === 'PLAYING' && !entrance && (
           <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex flex-col items-center gap-1.5">
             <RecordWatch score={hud.score} best={bestToBeat} mode={selectedGameMode} level={selectedLevelId} />
@@ -5653,7 +5772,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           width={isMobileDevice ? CANVAS_W : CANVAS_W * 1.5}
           height={isMobileDevice ? CANVAS_H : Math.round(CANVAS_H * 1.5)}
           onPointerDown={(e) => {
-            if (phase === 'PLAYING') show.skip();
+            if (phase === 'PLAYING') {
+              show.skip();
+              finisher.skip();
+            }
             if (!isTouchUI || phase !== 'PLAYING' || selectedGameMode !== 'stickman_run') return;
             try {
               e.currentTarget.setPointerCapture(e.pointerId);

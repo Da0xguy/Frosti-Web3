@@ -24,3 +24,13 @@ export const BossBar: React.FC<BossBarProps> = ({ name, hp, maxHp, phases, accen
     </div>
   );
 };
+
+/** Tells the player that their finishing move will end it. */
+export const FinishPrompt: React.FC<{ name: string; touch: boolean }> = ({ name, touch }) => (
+  <div className="pointer-events-none absolute inset-x-0 top-[42%] z-20 text-center" role="status">
+    <p className="font-display text-3xl text-white motion-safe:animate-pulse [text-shadow:0_3px_0_#030814,0_0_18px_#f43f5e] sm:text-5xl">Finish it!</p>
+    <p className="mt-1 text-sm font-bold text-amber-200 [text-shadow:0_2px_4px_#030814] sm:text-lg">
+      {touch ? 'Tap Finish' : <>Press <kbd className="rounded border-2 border-amber-200 bg-[#030814] px-2">L</kbd></>} for {name}
+    </p>
+  </div>
+);

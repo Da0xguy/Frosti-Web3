@@ -15,6 +15,8 @@ export interface BossView {
   /** On screen and close enough for its entrance. */
   ready: boolean;
   dead: boolean;
+  /** Hurt enough, and near enough, for a finishing move. */
+  low?: boolean;
   /** The game draws its own warning over the boss. */
   marked?: boolean;
 }

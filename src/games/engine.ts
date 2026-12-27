@@ -1,5 +1,6 @@
 import type { StoredPower } from '../data/powerUps';
 import type { BossView } from '../lib/bossShow';
+import type { CutIn } from '../lib/finisher';
 import type { Gear } from '../data/journey';
 import type { CharacterId, CustomCharacterColors, LevelConfig, PowerUp2DKind, YetiColorId } from '../types';
 
@@ -95,6 +96,9 @@ export interface StageEngine {
   /** Set while a boss is about, and once more when it falls. */
   bossView?(): BossView | null;
   readonly banner?: Banner;
+  /** Set when the player lets their move go; the stage plays it, then calls finishMove. */
+  cutIn?: CutIn | null;
+  finishMove?(cut: CutIn): void;
   dispose(): void;
 }
 

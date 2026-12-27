@@ -1,3 +1,5 @@
+import type { Ender } from './comboEnders';
+
 type Ctx = CanvasRenderingContext2D;
 
 interface Spark { x: number; y: number; vx: number; vy: number; life: number; max: number; size: number; color: string; kind: 'spark' | 'puff' | 'shard' | 'shell'; spin: number }
@@ -24,6 +26,7 @@ export class StrikeFx {
   private flashes: Flash[] = [];
   private rings: Ring[] = [];
   private labels: Label[] = [];
+  private enders: { move: Ender; x: number; y: number; facing: number; color: string; age: number }[] = [];
 
   clear(): void {
     this.sparks = [];
@@ -31,12 +34,18 @@ export class StrikeFx {
     this.flashes = [];
     this.rings = [];
     this.labels = [];
+    this.enders = [];
     this.shake = 0;
   }
 
   /** Crescent that trails the blade. Step 4 is a full spin. */
   slash(x: number, y: number, facing: number, step: number, color: string, reach = 92, follow?: () => [number, number]): void {
     this.slashes.push({ x, y, facing, step, color, reach, follow, age: 0, dur: step === 4 ? 0.26 : 0.2 + step * 0.015 });
+  }
+
+  /** The burst a hero's combo ender leaves on the spot. */
+  ender(move: Ender, x: number, y: number, facing: number, color: string): void {
+    this.enders.push({ move, x, y, facing, color, age: 0 });
   }
 
   /** Flash at the barrel, a puff of smoke and an ejected casing. */
@@ -101,11 +110,12 @@ export class StrikeFx {
       }
     }
     this.sparks = this.sparks.filter((s) => s.life > 0);
-    for (const list of [this.slashes, this.flashes, this.rings, this.labels]) for (const e of list) e.age += dt;
+    for (const list of [this.slashes, this.flashes, this.rings, this.labels, this.enders]) for (const e of list) e.age += dt;
     this.slashes = this.slashes.filter((s) => s.age < s.dur);
     this.flashes = this.flashes.filter((f) => f.age < 0.075);
     this.rings = this.rings.filter((r) => r.age < r.dur);
     this.labels = this.labels.filter((l) => l.age < 0.75);
+    this.enders = this.enders.filter((e) => e.age < 0.5);
   }
 
   /** Draws in world space; `mirrored` keeps text readable when the world is flipped. */
@@ -155,6 +165,15 @@ export class StrikeFx {
     }
     ctx.globalAlpha = 1;
     for (const s of this.slashes) this.drawSlash(ctx, s);
+    for (const e of this.enders) {
+      ctx.save();
+      ctx.translate(e.x, e.y);
+      ctx.scale(e.facing < 0 ? -1 : 1, 1);
+      ctx.lineCap = 'butt';
+      ctx.lineJoin = 'round';
+      e.move.paint(ctx, e.age / 0.5, e.color);
+      ctx.restore();
+    }
     for (const f of this.flashes) this.drawFlash(ctx, f);
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';
@@ -206,10 +225,21 @@ export class StrikeFx {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(s.facing < 0 ? -1 : 1, 1);
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = fadeOut(p) * 0.6;
+    // A dark brush stroke underneath keeps the arc readable on bright snow
+    ctx.globalAlpha = fadeOut(p) * 0.85;
+    ctx.fillStyle = '#0b1f3a';
+    ribbon(s.reach * 1.03, s.reach * 0.42);
+    ctx.globalAlpha = fadeOut(p);
     ctx.fillStyle = s.color;
-    ribbon(s.reach, s.reach * 0.46);
+    ribbon(s.reach, s.reach * 0.33);
+    // Loose bristles trail behind the edge
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2.5;
+    for (let i = 0; i < 3; i++) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, s.reach * (0.52 - i * 0.07), s.reach * (0.45 - i * 0.06), 0, Math.min(tail, head) + i * 0.25, Math.max(tail, head) - i * 0.2);
+      if (Math.abs(head - tail) > 0.6) ctx.stroke();
+    }
     ctx.globalAlpha = fadeOut(p) * 0.95;
     ctx.fillStyle = '#ffffff';
     ribbon(s.reach * 0.985, s.reach * 0.15);

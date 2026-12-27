@@ -1,4 +1,5 @@
 import type { BossView } from '../lib/bossShow';
+import { FINISH_AT, type CutIn } from '../lib/finisher';
 import { softLevel } from '../data/levelCount';
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind, YetiColorId } from '../types';
 import { CHARACTER_ROSTER, getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
@@ -123,6 +124,8 @@ export class DriftRace implements StageEngine {
   private freeze = 0;
   private ammo = 0;
   private charge = 40;
+  cutIn: CutIn | null = null;
+  private shown = false;
   /** Tricks landed back to back; each one is worth more than the last. */
   private chain = 0;
   private chainT = 0;
@@ -326,12 +329,40 @@ export class DriftRace implements StageEngine {
 
   /** Each hero has one move of their own. */
   private startMove(): void {
-    const { me } = this;
+    if (this.cutIn || this.ending > 0) return;
+    if (this.bossView()?.low) {
+      this.cutIn = { full: true, kill: true };
+      return;
+    }
     if (this.charge < 100) {
       this.banner.show('Move charging', `${Math.floor(this.charge)}%`, '#cbd5e1', 0.8);
       return;
     }
     this.charge = 0;
+    // The first one of a run is the whole show, later ones stay quick
+    this.cutIn = { full: !this.shown, kill: false };
+    this.shown = true;
+  }
+
+  finishMove({ full, kill }: CutIn): void {
+    this.cutIn = null;
+    if (kill) {
+      if (!this.bossView()?.low) return;
+      const b = this.boss!;
+      b.invuln = 0;
+      this.hitWith(b, Math.ceil(b.hp / this.me.power) + 1);
+      return;
+    }
+    if (full) {
+      const { me } = this;
+      for (const o of this.racers) if (o !== me && !o.out && o.s > me.s - 260 && o.s < me.s + 1100) this.hitWith(o, 46);
+      this.smashNear(-40, 700);
+    }
+    this.runMove();
+  }
+
+  private runMove(): void {
+    const { me } = this;
     const { special } = getRosterCharacter(toRosterCharacterId(me.characterId)).abilities;
     this.banner.show(special.name, '', me.color, 1.1);
     soundEngine.playSlam();
@@ -874,7 +905,7 @@ export class DriftRace implements StageEngine {
     if (!r || !spec) return null;
     const p = this.view.onLane(r.s, r.lane, r.y + 50);
     return {
-      x: p?.x ?? VIEW_W / 2, y: p?.y ?? 340, r: clamp(110 * (p?.k ?? 0.5), 34, 130), name: r.name, title: spec.title, accentHex: spec.accentHex, dead: r.out,
+      x: p?.x ?? VIEW_W / 2, y: p?.y ?? 340, r: clamp(110 * (p?.k ?? 0.5), 34, 130), name: r.name, title: spec.title, accentHex: spec.accentHex, dead: r.out, low: !r.out && r.hp <= r.maxHp * FINISH_AT && Math.abs(r.s - this.me.s) < 1300,
       ready: this.time > 0.05, tell: this.blast ? Math.max(0.01, 1 - this.blast.left / BLAST_TELL) : 0,
     };
   }

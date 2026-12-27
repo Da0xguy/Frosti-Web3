@@ -30,8 +30,9 @@ import { LevelSelectOverlay } from './LevelSelectOverlay';
 import {
   MobileRotateOverlay, MobileTogglesDrawer, requestLandscapeOrientation, useMobileViewportPrefs,
 } from './MobilePlayGate';
-import { BossBar } from './BossBar';
+import { BossBar, FinishPrompt } from './BossBar';
 import { BossShow } from '../lib/bossShow';
+import { FinisherShow, getFinisher } from '../lib/finisher';
 import { SongMeter } from './SongMeter';
 import { RecordWatch } from './RunRewards';
 import { getBestScore, masteryCharge, readJourney } from '../data/journey';
@@ -120,6 +121,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const lens = useRef<Cinema | null>(null);
   const [show] = useState(() => new BossShow());
   const [entrance, setEntrance] = useState(false);
+  const [finisher] = useState(() => new FinisherShow());
+  const [finishable, setFinishable] = useState(false);
   const autoFire = useRef(false);
   autoFire.current = prefs.autoFire && showTouchControls;
 
@@ -232,7 +235,9 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     fireHeld.current = false;
     soundEngine.hushSong();
     show.reset();
+    finisher.cancel();
     setEntrance(false);
+    setFinishable(false);
     setLevel(lvl);
     setLevelId(lvl.id);
     setHud(engineRef.current.hud());
@@ -241,7 +246,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     setBest(getBestScore(doc, gameKey, lvl.id, getTodayUtcDateString()));
     clearReport();
     setPhase(next);
-  }, [clearReport, doc, gameKey, hero, mode, show]);
+  }, [clearReport, doc, finisher, gameKey, hero, mode, show]);
 
   // "Play now", missions and challenge links skip the menus
   useEffect(() => {
@@ -406,20 +411,25 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
       last = now;
       if (engine) {
         if (phase === 'PLAYING') {
-          const pace = show.update(dt, engine.bossView?.() ?? null);
+          const boss = engine.bossView?.() ?? null;
+          if (engine.cutIn && !finisher.playing && !show.entering) finisher.play(engine.cutIn, hero, boss && !boss.dead ? boss.x : undefined, boss && !boss.dead ? boss.y : undefined);
+          const landed = finisher.update(dt);
+          if (landed) engine.finishMove?.(landed);
+          const pace = finisher.playing ? 0 : show.update(dt, engine.bossView?.() ?? null);
           const steps = pace > 0 ? Math.max(1, Math.ceil(dt * pace * 100)) : 0;
           for (let i = 0; i < steps && !engine.result; i++) engine.step((dt * pace) / steps, held());
         }
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
         try {
           ctx.save();
-          if (engine.banner) Object.assign(engine.banner, { muted: show.staged, top: show.met ? 272 : 214 });
+          if (engine.banner) Object.assign(engine.banner, { muted: show.staged || Boolean(engine.bossView?.()?.low), top: show.met ? 272 : 214 });
           show.frame(ctx, VIEW_W, VIEW_H);
           engine.draw(ctx, now / 1000);
           ctx.restore();
           ctx.setTransform(scale, 0, 0, scale, 0, 0);
           lens.current?.draw(ctx, level.theme, VIEW_W, VIEW_H, now / 1000);
           show.overlay(ctx, VIEW_W, VIEW_H, now / 1000);
+          finisher.draw(ctx, VIEW_W, VIEW_H, now / 1000);
         } catch (error) {
           // One bad frame must not end the run; resizing clears whatever it left set
           canvas.width = canvas.width;
@@ -433,7 +443,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
             if (now.hp < hp) soundEngine.loseSongPart();
             soundEngine.leadSong(now.progress, sync);
           }
-          setEntrance(show.entering);
+          setEntrance(show.entering || finisher.playing);
+          setFinishable(Boolean(engine.bossView?.()?.low));
           hp = now.hp;
           sync = 0;
           setHud(now);
@@ -447,7 +458,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [finish, level, phase, show]);
+  }, [finish, finisher, hero, level, phase, show]);
 
   // One flick changes lane, jumps or slides, anywhere on the picture
   const flick = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -479,7 +490,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const stored: TouchButton[] = hud?.stored
     ? [{ id: 'power', label: POWER_UPS[hud.stored].name.split(' ').pop()!, tone: 'amber', slot: 4, icon: <MysticYetiIcon kind={hud.stored} className="h-7 w-7" />, onPress: press('powerup') }]
     : [];
-  const special = (slot: number): TouchButton => ({ id: 'special', label: weapon.moveShort, tone: 'rose', slot, icon: <Zap className={icon} />, onPress: press('special'), meter: charge / moveCost });
+  const special = (slot: number): TouchButton => ({ id: 'special', label: finishable ? 'Finish' : weapon.moveShort, tone: 'rose', slot, icon: <Zap className={icon} />, onPress: press('special'), meter: finishable ? 1 : charge / moveCost });
   // The ship fires by itself, so flying needs only a roll and the hero's move
   const buttons: TouchButton[] = mode === 'shooting' ? [
     { id: 'dash', label: 'Roll', tone: 'violet', slot: 0, icon: <RotateCw className="h-6 w-6" />, onPress: press('dash') },
@@ -517,7 +528,10 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     <div className={fills ? 'mobile-game-lock flex min-h-0 flex-1 flex-col overflow-hidden bg-[#040c18]' : 'space-y-3 sm:space-y-4'}>
       <div
         ref={frameRef}
-        onPointerDown={() => show.skip()}
+        onPointerDown={() => {
+          show.skip();
+          finisher.skip();
+        }}
         className={`relative w-full select-none ${phase === 'MENU' ? (immersive ? 'overflow-y-auto p-4' : '') : 'overflow-hidden bg-[#061224]'} ${
           immersive
             ? 'mobile-game-lock min-h-0 flex-1'
@@ -536,6 +550,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
           className={`stage-lens absolute inset-0 h-full w-full touch-none object-contain ${phase === 'BRIEFING' ? 'is-opening' : ''} ${phase === 'MENU' ? 'hidden' : 'block'}`}
         />
 
+        {finishable && !entrance && phase === 'PLAYING' && <FinishPrompt name={getFinisher(hero.characterId).name} touch={showTouchControls} />}
         {hud && inGame && !entrance && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-1.5 bg-gradient-to-b from-[#040c18]/75 to-transparent pb-4 pl-[max(0.6rem,env(safe-area-inset-left))] pr-[max(0.6rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))]">
             <div className="flex items-start justify-between gap-2">

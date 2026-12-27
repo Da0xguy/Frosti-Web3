@@ -1,5 +1,7 @@
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import type { BossView } from '../lib/bossShow';
+import { EnderRun, getEnder, poseEnder, shotsToEnder } from '../lib/comboEnders';
+import { FINISH_AT, type CutIn } from '../lib/finisher';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { POWER_UPS } from '../data/powerUps';
 import { getHeroWeapon, type GunWeapon } from '../data/weapons';
@@ -140,6 +142,9 @@ export class FrostwellQuest implements StageEngine {
   private act = 0;
   private actDur = 0;
   private combo = 0;
+  private ender: EnderRun | null = null;
+  private volley = 0;
+  private volleyUntil = 0;
   private comboWindow = 0;
   private queued = false;
   private bladeLive = false;
@@ -161,6 +166,8 @@ export class FrostwellQuest implements StageEngine {
   private reload = 0;
   private gunCd = 0;
   private charge = 30;
+  cutIn: CutIn | null = null;
+  private shown = false;
   private stored: 'horn' | undefined;
   private emberTick = 0;
   private readonly buffs = { armor: 0, rune: 0, lantern: 0 };
@@ -358,8 +365,12 @@ export class FrostwellQuest implements StageEngine {
   }
 
   private swing(): void {
-    if (this.weapon.kind !== 'blade') return;
+    if (this.weapon.kind !== 'blade' || this.ender) return;
     if (this.hurtT > 0 || this.dashT > 0 || (this.act > 0.05 && this.pose.startsWith('slash'))) return;
+    if (this.comboWindow > 0 && this.combo === 3) {
+      this.startEnder();
+      return;
+    }
     this.combo = this.comboWindow > 0 ? (this.combo % 3) + 1 : 1;
     this.pose = (['slash1', 'slash2', 'slash3'] as const)[this.combo - 1];
     this.act = this.actDur = [0.27, 0.27, 0.4][this.combo - 1] * this.weapon.tempo;
@@ -374,8 +385,62 @@ export class FrostwellQuest implements StageEngine {
     soundEngine.playSlash(this.combo);
   }
 
+  /** The fourth blow, or the last shot of a volley, belongs to the hero. */
+  private startEnder(): void {
+    const move = getEnder(this.hero.characterId);
+    this.ender = new EnderRun(move);
+    this.act = this.actDur = move.dur;
+    this.combo = 0;
+    this.comboWindow = 0;
+    this.volley = 0;
+    this.queued = false;
+    this.bladeLive = false;
+    this.invuln = Math.max(this.invuln, move.dur * 0.75);
+    if (move.lift(0.2) > 0) soundEngine.playDash();
+    soundEngine.playSlash(3);
+  }
+
+  private runEnder(dt: number): void {
+    const run = this.ender;
+    if (!run) return;
+    if (this.hurtT > 0 || this.dashT > 0 || this.hp <= 0) {
+      this.ender = null;
+      this.act = 0;
+      return;
+    }
+    const hit = run.step(dt);
+    this.vx = this.facing * run.move.push(run.u);
+    this.vy = Math.min(this.vy, this.grounded ? 0 : 60);
+    [this.pose] = run.move.pose(run.u);
+    this.act = Math.max(0.01, this.actDur - run.t);
+    if (hit) {
+      const { color } = this.weapon;
+      this.bladeHits.clear();
+      this.sweep(hit.reach, 46 * hit.power * (this.weapon.kind === 'blade' ? this.weapon.damage : 1), hit.last, this.facing, hit.around);
+      if (hit.last) {
+        this.fx.ender(run.move, this.x, this.y, this.facing, color);
+        this.fx.label(this.x, this.y - 150, run.move.name, color, 24);
+        this.fx.shake = Math.max(this.fx.shake, 12);
+        soundEngine.playSlam();
+      } else {
+        this.fx.slash(this.x, this.y - 56, this.facing, 4, color, hit.reach * 0.9, () => [this.x, this.y - 56]);
+        soundEngine.playSlash(2);
+      }
+    }
+    if (run.done) {
+      this.ender = null;
+      this.act = 0;
+    }
+  }
+
   private shoot(gun: GunWeapon): void {
-    if (this.gunCd > 0 || this.hurtT > 0 || this.dashT > 0 || this.reload > 0 || this.storm > 0) return;
+    if (this.ender || this.gunCd > 0 || this.hurtT > 0 || this.dashT > 0 || this.reload > 0 || this.storm > 0) return;
+    this.volley = this.time < this.volleyUntil ? this.volley + 1 : 1;
+    this.volleyUntil = this.time + gun.cooldown + 1.1;
+    if (this.volley > shotsToEnder(gun.cooldown)) {
+      this.startEnder();
+      return;
+    }
     this.ammo -= 1;
     this.gunCd = gun.cooldown;
     this.pose = 'shoot';
@@ -408,12 +473,39 @@ export class FrostwellQuest implements StageEngine {
 
   /** Each hero has one move of their own. */
   private startMove(): void {
+    if (this.cutIn || this.ending > 0) return;
+    if (this.bossView()?.low) {
+      this.cutIn = { full: true, kill: true };
+      return;
+    }
     if (this.storm > 0 || this.barrage > 0 || this.slam !== 'no' || this.vortex > 0) return;
     if (this.charge < MOVE_COST) {
       this.banner.show('Move charging', `${Math.floor(this.charge)}% of ${MOVE_COST}%`, '#cbd5e1', 0.8);
       return;
     }
     this.charge -= MOVE_COST;
+    // The first one of a run is the whole show, later ones stay quick
+    this.cutIn = { full: !this.shown, kill: false };
+    this.shown = true;
+  }
+
+  finishMove({ full, kill }: CutIn): void {
+    this.cutIn = null;
+    if (kill) {
+      if (!this.bossView()?.low) return;
+      const b = this.boss!;
+      b.hp = 0;
+      this.kill(b, b.x >= this.x ? 1 : -1);
+      return;
+    }
+    if (full) {
+      this.shots = this.shots.filter((q) => q.mine);
+      this.blast(560, 60, 420, 1);
+    }
+    this.runMove();
+  }
+
+  private runMove(): void {
     const { special } = getRosterCharacter(toRosterCharacterId(this.hero.characterId)).abilities;
     this.banner.show(special.name, '', this.color, 0.9);
     this.invuln = Math.max(this.invuln, 0.5);
@@ -636,7 +728,7 @@ export class FrostwellQuest implements StageEngine {
     if (!f || !b) return null;
     const x = f.x - this.camX;
     return {
-      x, y: f.y - 105 - this.camY, r: 95, name: b.name, title: b.title, accentHex: b.accentHex, dead: f.state === 'dead', marked: true,
+      x, y: f.y - 105 - this.camY, r: 95, name: b.name, title: b.title, accentHex: b.accentHex, dead: f.state === 'dead', low: f.state !== 'dead' && f.hp <= f.maxHp * FINISH_AT && Math.abs(f.x - this.x) < 900, marked: true,
       ready: x > 90 && x < VIEW_W - 90, tell: f.state === 'tell' ? 1 - f.t / Math.max(0.01, f.tell) : 0,
     };
   }
@@ -753,7 +845,7 @@ export class FrostwellQuest implements StageEngine {
     if (this.act === 0 && this.queued) this.swing();
 
     const dir = (held.right ? 1 : 0) - (held.left ? 1 : 0);
-    const committed = this.act > 0 && this.pose.startsWith('slash');
+    const committed = this.act > 0 && (this.ender !== null || this.pose.startsWith('slash'));
     if (dir && !committed && this.dashT === 0 && this.storm <= 0) this.facing = dir > 0 ? 1 : -1;
 
     const surface = this.grounded ? this.floorUnder(this.x, 12, this.y - 4, this.y + 4) : null;
@@ -768,6 +860,7 @@ export class FrostwellQuest implements StageEngine {
       this.vx += gust * (this.grounded ? 190 : 420) * dt;
     }
     if (this.barrage > 0) this.runBarrage(dt);
+    this.runEnder(dt);
     this.stepMove(dt);
 
     if (held.down && this.grounded && surface?.ledge) {
@@ -2411,8 +2504,8 @@ export class FrostwellQuest implements StageEngine {
     }
     const base = {
       y: this.y, facing: this.facing, pose: this.pose, animTime: t, runPhase: this.runPhase,
-      actionProgress: this.actDur ? 1 - this.act / this.actDur : 0,
-      footing: this.grounded ? (Math.abs(this.vx) > 90 ? 'running' as const : 'planted' as const) : 'airborne' as const,
+      actionProgress: this.ender ? this.ender.move.pose(this.ender.u)[1] : this.actDur ? 1 - this.act / this.actDur : 0,
+      footing: this.ender && this.ender.move.lift(this.ender.u) > 4 ? 'airborne' as const : this.grounded ? (Math.abs(this.vx) > 90 ? 'running' as const : 'planted' as const) : 'airborne' as const,
       scale: 1, isLofiYeti: true, characterId: this.hero.characterId, colorwayId: this.hero.colorwayId, customColors: this.hero.customColors,
       hatId: this.hero.hatId, scarfId: this.hero.scarfId, outfitId: this.hero.outfitId, weapon: 'hero' as const,
       squashX: 1 + this.squash * 0.7, squashY: 1 - this.squash, hp: this.hp, maxHp: this.maxHp, hideNameplate: true,
@@ -2424,9 +2517,12 @@ export class FrostwellQuest implements StageEngine {
       if (this.clones > 1) drawStickmanCharacter(ctx, { ...base, x: this.x + 62, animKey: this.cloneKeys[1] });
       ctx.globalAlpha = solid;
     }
+    ctx.save();
+    poseEnder(ctx, this.ender, this.x, this.y, this.facing);
     drawStickmanCharacter(ctx, {
       ...base, x: this.x, animKey: this.heroKey, shielded: this.buffs.armor > 0 || this.guard > 0, raged: this.buffs.lantern > 0, flashHit: this.flash > 0,
     });
+    ctx.restore();
     ctx.globalAlpha = 1;
     drawBolts(ctx, this.bolts, this.color);
   }

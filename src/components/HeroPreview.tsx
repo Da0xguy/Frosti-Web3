@@ -5,6 +5,8 @@ import type { CharacterId, CustomCharacterColors, YetiColorId } from '../types';
 import { getCharacterSpec } from '../data/gameCatalog';
 import { getRosterCharacter } from '../data/characterRoster';
 import { drawStickmanCharacter, type StickmanPose } from '../lib/stickmanRenderer';
+import { EnderRun, getEnder, poseEnder } from '../lib/comboEnders';
+import { FinisherShow } from '../lib/finisher';
 import { useCanvasLoop } from './useCanvasLoop';
 import skyUrl from '../assets/images/sky_aurora_ridge.webp';
 
@@ -22,13 +24,14 @@ interface HeroPreviewProps {
   roleLabel?: string;
 }
 
-export type Move = 'idle' | 'run' | 'jump' | 'attack' | 'cheer';
+export type Move = 'idle' | 'run' | 'jump' | 'attack' | 'finisher' | 'cheer';
 
 const MOVES: { id: Move; label: string }[] = [
   { id: 'idle', label: 'Idle' },
   { id: 'run', label: 'Run' },
   { id: 'jump', label: 'Jump' },
   { id: 'attack', label: 'Attack' },
+  { id: 'finisher', label: 'Finisher' },
   { id: 'cheer', label: 'Cheer' },
 ];
 
@@ -73,6 +76,8 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
   const [move, setMove] = useState<Move>('idle');
   const [facing, setFacing] = useState<1 | -1>(1);
   const animKey = useRef({}).current;
+  const [finisher] = useState(() => new FinisherShow());
+  const drawn = useRef(0);
   const moveStart = useRef<number | null>(null);
   const spec = getCharacterSpec(characterId);
   const shownOff = useRef(demo?.key);
@@ -86,7 +91,25 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
 
   const canvasRef = useCanvasLoop((ctx, w, h, t) => {
     if (moveStart.current === null) moveStart.current = t;
-    const s = sampleMove(move, t - moveStart.current, getHeroWeapon(characterId).kind === 'blade');
+    const weapon = getHeroWeapon(characterId);
+    const s = sampleMove(move, t - moveStart.current, weapon.kind === 'blade');
+    // Three blows, then the hero's own combo ender
+    let ender: EnderRun | null = null;
+    let burst = -1;
+    if (move === 'attack') {
+      const closing = getEnder(characterId);
+      const at = ((t - moveStart.current) % (1.08 + closing.dur + 0.7)) - 1.08;
+      const third = Math.max(0, at + 1.08);
+      Object.assign(s, sampleMove('attack', Math.min(1.5, third), weapon.kind === 'blade'));
+      if (at >= 0) {
+        burst = (at - closing.hits[closing.hits.length - 1].at * closing.dur) / 0.5;
+        if (at < closing.dur) {
+          ender = new EnderRun(closing);
+          ender.t = at;
+          [s.pose, s.progress] = closing.pose(ender.u);
+        }
+      }
+    }
     const scale = h / 178;
     const cx = w / 2;
     const floor = h * 0.86;
@@ -128,6 +151,8 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
     }
     ctx.restore();
 
+    ctx.save();
+    poseEnder(ctx, ender, cx, floor, facing, scale * 0.6);
     drawStickmanCharacter(ctx, {
       animKey,
       x: cx,
@@ -151,6 +176,28 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
       maxHp: 1,
       hideNameplate: true,
     });
+    ctx.restore();
+    if (burst > 0 && burst < 1) {
+      ctx.save();
+      ctx.translate(cx, floor);
+      ctx.scale(facing * scale * 0.7, scale * 0.7);
+      ctx.lineJoin = 'round';
+      getEnder(characterId).paint(ctx, burst, weapon.color);
+      ctx.restore();
+    }
+
+    // The finishing move, on a wide picture that fills the frame
+    const dt = Math.min(0.05, Math.max(0, t - drawn.current));
+    drawn.current = t;
+    if (finisher.playing) {
+      const k = Math.max(w / 1200, h / 675);
+      ctx.save();
+      ctx.translate((w - 1200 * k) / 2, (h - 675 * k) / 2);
+      ctx.scale(k, k);
+      if (finisher.update(dt)) setMove('idle');
+      finisher.draw(ctx, 1200, 675, t);
+      ctx.restore();
+    }
 
     for (let i = 0; i < 26; i++) {
       const depth = 0.4 + ((i * 7) % 10) / 14;
@@ -186,7 +233,7 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
           <FlipHorizontal2 className="h-4 w-4" />
         </button>
       </div>
-      <div className="grid grid-cols-5" role="group" aria-label="Preview animation">
+      <div className="grid grid-cols-6" role="group" aria-label="Preview animation">
         {MOVES.map((m) => (
           <button
             key={m.id}
@@ -195,6 +242,8 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
             onClick={() => {
               moveStart.current = null;
               setMove(m.id);
+              if (m.id === 'finisher') finisher.play({ full: true, kill: false }, { characterId, colorwayId, customColors, hatId, scarfId, outfitId }, 600, 330);
+              else finisher.cancel();
             }}
             className={`min-h-[44px] text-xs font-bold transition-colors cursor-pointer ${
               move === m.id ? 'bg-sky-400 text-slate-950' : 'text-slate-300 hover:bg-sky-400/15 hover:text-white'

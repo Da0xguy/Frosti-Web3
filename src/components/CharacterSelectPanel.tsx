@@ -27,6 +27,8 @@ import {
 import { getHeroWeapon } from '../data/weapons';
 import { YETI_COLORWAYS, resolveCharacterPalette } from '../data/gameCatalog';
 import { HeroPortrait } from './HeroPortrait';
+import { getEnder } from '../lib/comboEnders';
+import { getFinisher } from '../lib/finisher';
 import { HeroPreview } from './HeroPreview';
 import { WeaponRack } from './WeaponRack';
 
@@ -400,6 +402,14 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
                   </div>
                   <p className="text-[11px] text-amber-100/80">
                     {focusedChar.abilities.special.description}
+                  </p>
+                  <p className="mt-1.5 text-xs font-semibold text-amber-200">Combo ender: {getEnder(focusedChar.id).name}</p>
+                  <p className="text-[11px] text-amber-100/80">
+                    {getEnder(focusedChar.id).blurb} Keep attacking without a pause in Quest, Strike or Station.
+                  </p>
+                  <p className="mt-1.5 text-xs font-semibold text-amber-200">Finishing move: {getFinisher(focusedChar.id).name}</p>
+                  <p className="text-[11px] text-amber-100/80">
+                    {getFinisher(focusedChar.id).blurb} Plays on your first move of a level, and ends any boss that is nearly beaten.
                   </p>
                 </div>
               </div>
