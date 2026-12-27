@@ -80,6 +80,7 @@ import {
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
 import { GameScene } from './GameScene';
 import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverlays';
+import { SongMeter } from './SongMeter';
 import { Cinema } from '../lib/cinema';
 import { LevelSelectOverlay } from './LevelSelectOverlay';
 import { LevelCompleteOverlay } from './LevelCompleteOverlay';
@@ -1147,6 +1148,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       const totalTime = lvl.timeLimitSec || (mode === 'stickman_wrestling' ? 210 : mode === 'stickman_brawl' ? 260 : 180);
 
+      soundEngine.hushSong();
       stateRef.current = {
         phase: immediate ? 'PLAYING' : 'BRIEFING',
         mode,
@@ -1299,6 +1301,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         coinsEarned: lvl.reward.coins,
         unlockedNext: null,
       });
+      soundEngine.resolveSong();
       soundEngine.playRoundEnd(true);
       if (onLevelComplete) {
         void onLevelComplete({
@@ -1328,6 +1331,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
     st.phase = 'GAME_OVER';
     setPhase('GAME_OVER');
+    if (won) soundEngine.resolveSong();
     soundEngine.playRoundEnd(won);
     finishRun(run);
   }, [finishRun, onLevelComplete]);
@@ -5285,6 +5289,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       ctx.restore();
     };
 
+    let songHp = 0;
     const loop = (ts: number) => {
       const dt = Math.min(0.05, (ts - lastTs) / 1000);
       lastTs = ts;
@@ -5304,6 +5309,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         const now = performance.now();
         const boss = st.enemies.find((e) => e.isBoss);
         const foesNear = st.enemies.some((e) => e.hp > 0 && Math.abs(e.x - p.x) < 620);
+        if (st.phase === 'PLAYING') {
+          if (p.hp < songHp) soundEngine.loseSongPart();
+          soundEngine.leadSong(
+            st.mode === 'stickman_brawl' ? st.escapeClues.filter((c) => c.collected).length / Math.max(1, st.escapeClues.length) * 0.9 : p.x / Math.max(1, st.levelEndX),
+            0.08
+          );
+        }
+        songHp = p.hp;
         if (st.phase === 'PLAYING') soundEngine.setMusicIntensity(boss && foesNear ? 1 : foesNear ? 0.55 : 0.2);
         const cluesFound = st.escapeClues.filter((c) => c.collected).length;
         const cluesTotal = st.escapeClues.length;
@@ -5585,8 +5598,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         style={!activeFullscreen && !isMobileInGame && !isTouchUI && phase !== 'MENU' ? { maxWidth: 'max(640px, calc((100dvh - 96px) * 16 / 9))', marginInline: 'auto' } : undefined}
       >
         {phase === 'PLAYING' && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
+          <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex flex-col items-center gap-1.5">
             <RecordWatch score={hud.score} best={bestToBeat} mode={selectedGameMode} level={selectedLevelId} />
+            <SongMeter />
           </div>
         )}
         <canvas

@@ -1,3 +1,8 @@
+/** What the Hush stole, in the order it comes back. */
+export const SONG_PARTS = ['Drums', 'Bass', 'Melody', 'Harmony'] as const;
+const PART_AT = [0.16, 0.4, 0.66, 0.92];
+const MUSIC_VOL = 0.55;
+
 class ArcticSoundEngine {
   private ctx: AudioContext | null = null;
   private isMuted = false;
@@ -31,8 +36,12 @@ class ArcticSoundEngine {
     this.sfx.gain.value = 1.35;
     this.sfx.connect(limiter);
     this.music = ctx.createGain();
-    this.music.gain.value = 0.55;
-    this.music.connect(limiter);
+    this.music.gain.value = MUSIC_VOL;
+    this.veil = ctx.createBiquadFilter();
+    this.veil.type = 'lowpass';
+    this.veil.frequency.value = 420;
+    this.music.connect(this.veil);
+    this.veil.connect(limiter);
   }
 
   private ensureCtx(): AudioContext | null {
@@ -653,9 +662,92 @@ class ArcticSoundEngine {
 
   private song: { timer: number; step: number; nextAt: number; score: Score; intensity: number } | null = null;
 
+  /** Muffles everything while the song is still missing. */
+  private veil: BiquadFilterNode | null = null;
+  private returned = 0;
+  private lastStrike = 0;
+  private lastLoss = 0;
+  private outro = 0;
+  private songListeners = new Set<() => void>();
+  public songParts = 0;
+
+  /** 0 = hushed, 1 = the whole song is back. */
+  public get songReturned(): number {
+    return this.returned;
+  }
+
+  public onSong = (listener: () => void): (() => void) => {
+    this.songListeners.add(listener);
+    return () => { this.songListeners.delete(listener); };
+  };
+
+  private setReturned(value: number): void {
+    this.returned = Math.max(0, Math.min(1, value));
+    if (this.veil && this.ctx) this.veil.frequency.setTargetAtTime(420 * 40 ** this.returned, this.ctx.currentTime, 0.4);
+    const parts = PART_AT.filter((at) => this.returned >= at).length;
+    if (parts === this.songParts) return;
+    const gained = parts > this.songParts;
+    this.songParts = parts;
+    const ctx = this.song ? this.ensureCtx() : null;
+    if (ctx) {
+      const s = this.song!.score;
+      const notes = gained ? [0, s.minor ? 3 : 4, 7, 12] : [7, 0];
+      notes.forEach((n, i) => {
+        const hz = s.root * 4 * 2 ** (n / 12);
+        this.tone(ctx, ctx.currentTime + i * 0.07, 'triangle', hz, gained ? hz : hz * 0.8, 0.34, gained ? 0.06 : 0.05);
+      });
+    }
+    this.songListeners.forEach((l) => l());
+  }
+
+  /** A new attempt starts in silence. */
+  public hushSong(): void {
+    this.lastLoss = 0;
+    this.outro = 0;
+    this.setReturned(0);
+  }
+
+  /** Something the player did gives a little of the song back. */
+  public wakeSong(kind: 'coin' | 'move' | 'strike' | 'boom' | 'power'): void {
+    if (!this.song || this.outro) return;
+    if (kind === 'strike' || kind === 'move') {
+      const now = performance.now();
+      if (now - this.lastStrike < 400) return;
+      this.lastStrike = now;
+    }
+    this.setReturned(this.returned + { coin: 0.022, move: 0.006, strike: 0.008, boom: 0.03, power: 0.07 }[kind]);
+  }
+
+  /** Getting hurt costs the newest part, at most once every few seconds. */
+  public loseSongPart(): void {
+    const now = performance.now();
+    if (!this.song || this.outro || now - this.lastLoss < 4000) return;
+    this.lastLoss = now;
+    this.setReturned(this.songParts ? PART_AT[this.songParts - 1] - 0.07 : this.returned * 0.5);
+  }
+
+  /** Being further along pulls the song back too, so the last stretch always plays in full. */
+  public leadSong(progress: number, dt: number): void {
+    if (!this.song || this.outro) return;
+    const final = progress >= 0.85;
+    const goal = final ? 1 : progress * 0.9;
+    if (this.returned < goal) this.setReturned(Math.min(goal, this.returned + dt * (final ? 0.14 : 0.03)));
+  }
+
+  /** A win lets the finished song play on under the results. */
+  public resolveSong(): void {
+    if (!this.song) return;
+    this.setReturned(1);
+    this.outro = 1;
+  }
+
   /** Loops a generated score for the level's theme until `stopMusic`. */
   public startMusic(tag: string, tempo: 'calm' | 'drive' = 'drive'): void {
-    this.stopMusic();
+    this.stopMusic(true);
+    if (this.music && this.ctx) {
+      this.music.gain.cancelScheduledValues(this.ctx.currentTime);
+      this.music.gain.setValueAtTime(MUSIC_VOL, this.ctx.currentTime);
+    }
     const base = SCORES[tag] ?? SCORES.alpine_dawn;
     const score = { ...base, bpm: tempo === 'drive' ? base.bpm : Math.round(base.bpm * 0.84) };
     this.song = {
@@ -665,8 +757,22 @@ class ArcticSoundEngine {
     this.scheduleMusic();
   }
 
-  public stopMusic(): void {
+  public stopMusic(now = false): void {
     if (!this.song) return;
+    if (this.outro === 1 && !now && this.music && this.ctx?.state === 'running') {
+      // Step back for the fanfare, swell, then fade
+      this.outro = 2;
+      const { song, music } = this;
+      const t = this.ctx.currentTime;
+      music.gain.setTargetAtTime(0.16, t, 0.08);
+      music.gain.setTargetAtTime(MUSIC_VOL, t + 1.3, 0.5);
+      music.gain.setTargetAtTime(0, t + 6.5, 0.9);
+      window.setTimeout(() => {
+        if (this.song === song) this.stopMusic(true);
+      }, 9500);
+      return;
+    }
+    this.outro = 0;
     window.clearInterval(this.song.timer);
     this.song = null;
   }
@@ -685,14 +791,14 @@ class ArcticSoundEngine {
     const sixteenth = 60 / song.score.bpm / 4;
     if (song.nextAt < ctx.currentTime) song.nextAt = ctx.currentTime + 0.05;
     while (song.nextAt < ctx.currentTime + 0.22) {
-      this.playStep(ctx, out, song.score, song.step, song.nextAt, sixteenth, song.intensity);
+      this.playStep(ctx, out, song.score, song.step, song.nextAt, sixteenth, song.intensity, this.songParts);
       song.step += 1;
       song.nextAt += sixteenth;
     }
   }
 
   private playStep(
-    ctx: AudioContext, out: GainNode, s: Score, step: number, at: number, len: number, intensity: number
+    ctx: AudioContext, out: GainNode, s: Score, step: number, at: number, len: number, intensity: number, parts: number
   ): void {
     const beat = step % 16;
     const bar = Math.floor(step / 16);
@@ -722,13 +828,13 @@ class ArcticSoundEngine {
         osc.stop(at + len * 17);
       }
     }
-    if (s.bass.includes(beat)) this.tone(ctx, at, 'triangle', hz(chord - 12), hz(chord - 12), len * 1.8, 0.13, out);
+    if (parts > 1 && s.bass.includes(beat)) this.tone(ctx, at, 'triangle', hz(chord - 12), hz(chord - 12), len * 1.8, 0.13, out);
     const lead = s.lead[(step + (bar % 4 === 3 ? 5 : 0)) % s.lead.length];
-    if (lead !== null && (bar % 8 !== 7 || beat < 8)) {
+    if (parts > 2 && lead !== null && (bar % 8 !== 7 || beat < 8)) {
       this.tone(ctx, at, s.voice, hz(chord + lead + 24), hz(chord + lead + 24), len * 2.6, 0.032, out);
-      if (intensity > 0.6) this.tone(ctx, at + len / 2, s.voice, hz(chord + lead + 12), hz(chord + lead + 12), len, 0.02, out);
+      if (parts > 3 || intensity > 0.6) this.tone(ctx, at + len / 2, s.voice, hz(chord + lead + 12), hz(chord + lead + 12), len, 0.02, out);
     }
-    const drums = s.drums || intensity > 0.3;
+    const drums = parts > 0;
     if (drums && (beat % 8 === 0 || (intensity > 0.6 && beat % 4 === 0))) this.tone(ctx, at, 'sine', 128, 40, 0.16, 0.2, out);
     if (drums && beat % 8 === 4) this.drumNoise(ctx, out, at, 1700, 0.11, 0.07);
     if (drums && beat % (intensity > 0.6 ? 1 : 2) === 0) this.drumNoise(ctx, out, at, 7200, 0.03, beat % 4 === 2 ? 0.035 : 0.018);

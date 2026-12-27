@@ -377,3 +377,9 @@ button, a {
   .stage-lens, .stage-lens.is-opening { transition: none; transform: none; }
   .opening-bar, .opening-in { animation: none; }
 }
+
+/* The song meter: grey stubs until each part of the music is back */
+@keyframes song-bar { from { height: 35%; } to { height: 100%; } }
+.song-bar { height: 25%; }
+.song-bar.is-on { height: 80%; animation: song-bar 420ms ease-in-out infinite alternate; }
+@media (prefers-reduced-motion: reduce) { .song-bar.is-on { animation: none; } }

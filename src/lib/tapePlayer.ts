@@ -22,6 +22,7 @@ for (const [name, kind] of Object.entries(CUES)) {
   const play = engine[name].bind(soundEngine);
   engine[name] = (...args) => {
     heard.push({ kind: args[0] === 'power' || args[0] === 'gem' ? 'power' : kind, ms: performance.now() });
+    soundEngine.wakeSong(args[0] === 'power' || args[0] === 'gem' ? 'power' : kind);
     if (heard.length > 4000) heard = heard.slice(-3000);
     play(...args);
   };
@@ -225,7 +226,7 @@ export function playTape(code: string): void {
   ctx ??= new Audio();
   void ctx.resume();
   hiss ??= makeHiss(ctx);
-  soundEngine.stopMusic();
+  soundEngine.stopMusic(true);
   const live = ctx;
   const sounds = hiss;
   const out = cassette(live);

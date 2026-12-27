@@ -1,4 +1,5 @@
 import type { LevelThemeSpec } from '../types';
+import { soundEngine } from './sound';
 import { hash } from './sceneryKit';
 import { withAlpha } from './stageBackdrops';
 
@@ -23,6 +24,7 @@ export class Cinema {
   private flakeHex = '';
   private last = 0;
   private slow = 0;
+  private hush = 1;
   /** 2 everything, 1 no glow, 0 colour and corners only. */
   private quality = 2;
   private readonly calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -35,6 +37,13 @@ export class Cinema {
     ctx.save();
     if (this.quality > 1) this.glow(ctx, theme, w, h);
     if (this.quality > 0 && !this.indoors) this.shafts(ctx, theme, w, h, t);
+    // Colour comes back into the world together with the song
+    this.hush += (1 - soundEngine.songReturned - this.hush) * 0.04;
+    if (this.hush > 0.03) {
+      ctx.globalCompositeOperation = 'saturation';
+      ctx.fillStyle = `rgba(128,128,128,${this.hush * 0.55})`;
+      ctx.fillRect(0, 0, w, h);
+    }
     this.colour(ctx, theme, w, h);
     if (this.quality > 0 && !this.calm) this.near(ctx, theme, w, h, t);
     ctx.restore();

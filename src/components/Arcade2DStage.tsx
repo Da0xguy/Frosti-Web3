@@ -30,6 +30,7 @@ import { LevelSelectOverlay } from './LevelSelectOverlay';
 import {
   MobileRotateOverlay, MobileTogglesDrawer, requestLandscapeOrientation, useMobileViewportPrefs,
 } from './MobilePlayGate';
+import { SongMeter } from './SongMeter';
 import { RecordWatch } from './RunRewards';
 import { getBestScore, masteryCharge, readJourney } from '../data/journey';
 import { toRosterCharacterId } from '../data/characterRoster';
@@ -137,7 +138,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   useEffect(() => () => {
     engineRef.current?.dispose();
     soundEngine.stopEngine();
-    soundEngine.stopMusic();
+    soundEngine.stopMusic(true);
     onPlayingStateChange?.(false);
   }, [onPlayingStateChange]);
 
@@ -225,6 +226,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     engineRef.current.setView?.(viewRef.current);
     keys.current.clear();
     fireHeld.current = false;
+    soundEngine.hushSong();
     setLevel(lvl);
     setLevelId(lvl.id);
     setHud(engineRef.current.hud());
@@ -310,6 +312,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     });
     setFound({ coins: r.coins, hpPct: r.hpPct });
     soundEngine.stopEngine();
+    if (r.won) soundEngine.resolveSong();
     soundEngine.playRoundEnd(r.won);
     const run = {
       game: gameKey, level: lvl.id, won: r.won, stars: 0, score: r.score, coins: r.coins,
@@ -377,6 +380,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     let raf = 0;
     let last = performance.now();
     let sync = 0;
+    let hp = engineRef.current?.hud().hp ?? 0;
     const held = (): HeldInput => {
       const k = keys.current;
       const s = stick.current;
@@ -411,8 +415,14 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
         }
         sync += dt;
         if (sync > 0.09) {
+          const now = engine.hud();
+          if (phase === 'PLAYING') {
+            if (now.hp < hp) soundEngine.loseSongPart();
+            soundEngine.leadSong(now.progress, sync);
+          }
+          hp = now.hp;
           sync = 0;
-          setHud(engine.hud());
+          setHud(now);
         }
         if (phase === 'PLAYING' && engine.result) {
           finish(engine, level);
@@ -616,6 +626,10 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
               )}
             </div>
           </div>
+        )}
+
+        {inGame && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center"><SongMeter /></div>
         )}
 
         {phase === 'PLAYING' && showTouchControls && !docked && touchPad}
