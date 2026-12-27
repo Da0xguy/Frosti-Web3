@@ -11,6 +11,7 @@ import type {
   LevelId,
   NavTab,
   PlayerProgressDoc,
+  RosterCharacterId,
   RunSummary,
   SaveSyncStatus,
   YetiColorId,
@@ -33,6 +34,7 @@ import {
   hasPendingSaves,
   saveTapeCloud,
   saveProfileCloud,
+  savePrefsCloud,
   createDefaultPlayerProgress,
   flushPendingLevelSaves,
   getSessionToken,
@@ -48,6 +50,9 @@ import {
   unlockCharacterCloud,
 } from './lib/progressionClient';
 import type { GearKind } from './data/journey';
+import { setWeaponChoices, type WeaponChoices } from './data/weapons';
+import { setPlayerTrail } from './lib/stickmanRenderer';
+import { PREFS_CHANGED, PREF_KEYS, localPrefs, notePrefsChanged, prefsMeta, setPrefsMeta, storePrefs } from './lib/prefsSync';
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from './data/gameCatalog';
 import { getTodayUtcDateString, isLevelUnlocked, migrateGameModeId, toProgressionGameKey } from './data/levelConfigs';
 import { GamesHub } from './components/GamesHub';
@@ -139,6 +144,18 @@ export default function App() {
     }
   });
   const [yeti, setYeti] = useState<YetiObject | null>(null);
+  const [weapons, setWeapons] = useState<WeaponChoices>(() => localPrefs().weapons);
+  // Every game and preview draws from these
+  setWeaponChoices(weapons);
+  setPlayerTrail(yeti?.equipped.trail || 'trail_powder');
+  const chooseWeapon = useCallback((heroId: RosterCharacterId, weaponId: string) => {
+    setWeapons((prev) => {
+      const next = { ...prev, [heroId]: weaponId };
+      localStorage.setItem(PREF_KEYS.weapons, JSON.stringify(next));
+      return next;
+    });
+    notePrefsChanged();
+  }, []);
   const [walletInfo, setWalletInfo] = useState<SuiWalletInfo | null>(null);
   const [progressDoc, setProgressDoc] = useState<PlayerProgressDoc>(
     () => loadGuestProgress() || createDefaultPlayerProgress('guest')
@@ -355,6 +372,7 @@ export default function App() {
         const latest = hasPendingSaves() ? sent : await fetchCloudProgress();
         // Anything earned meanwhile is newer than this answer
         if (latest && progressDocRef.current === before) setProgressDoc(latest);
+        if (latest && !hasPendingSaves()) setSaveStatus('saved');
       } catch {
         // Offline: keep what is on screen
       }
@@ -362,11 +380,64 @@ export default function App() {
     const onShow = () => void refresh();
     document.addEventListener('visibilitychange', onShow);
     window.addEventListener('focus', onShow);
+    const timer = setInterval(onShow, 45_000);
     return () => {
+      clearInterval(timer);
       document.removeEventListener('visibilitychange', onShow);
       window.removeEventListener('focus', onShow);
     };
   }, [isGamePlaying, walletSignedIn]);
+
+  // Weapons, colours and controls follow the wallet: the newest change on any device wins
+  const [prefsTick, setPrefsTick] = useState(0);
+  useEffect(() => {
+    const onChange = () => setPrefsTick((n) => n + 1);
+    window.addEventListener(PREFS_CHANGED, onChange);
+    return () => window.removeEventListener(PREFS_CHANGED, onChange);
+  }, []);
+  const cloudPrefs = progressDoc.journey?.prefs;
+  const hasHero = Boolean(yeti);
+  useEffect(() => {
+    const owner = getSessionWallet();
+    if (!walletSignedIn || !owner || isGamePlaying) return;
+    const meta = prefsMeta();
+    const foreign = Boolean(meta.owner) && meta.owner !== owner;
+    if (cloudPrefs && (foreign || cloudPrefs.at > meta.at)) {
+      storePrefs(cloudPrefs, owner);
+      setWeapons(cloudPrefs.weapons);
+      const mode = PLAYABLE_GAME_MODES.find((g) => g.id === cloudPrefs.game)?.id;
+      if (mode) setSelectedGameMode(mode);
+      // A named hero already keeps its own look online
+      if (!hasHero) {
+        setSelectedCharacterId(cloudPrefs.hero);
+        setSelectedColorway(cloudPrefs.colorway);
+        setCustomColors(cloudPrefs.colors);
+      }
+      return;
+    }
+    if (cloudPrefs && cloudPrefs.at === meta.at) return;
+    const timer = setTimeout(() => {
+      const at = foreign ? Date.now() : prefsMeta().at || Date.now();
+      setPrefsMeta(at, owner);
+      void savePrefsCloud({ ...localPrefs(), at }).then((next) => {
+        const saved = next?.journey?.prefs;
+        if (!next || !saved || prefsMeta().at !== at) return;
+        setPrefsMeta(saved.at, owner);
+        progressDocRef.current = next;
+        setProgressDoc(next);
+      });
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [cloudPrefs, hasHero, isGamePlaying, prefsTick, walletSignedIn]);
+
+  // The server may have been asleep or out of reach: keep trying quietly
+  useEffect(() => {
+    if (saveStatus !== 'offline' || isGamePlaying) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') void handleRetrySync();
+    }, 45_000);
+    return () => clearInterval(timer);
+  }, [handleRetrySync, isGamePlaying, saveStatus]);
 
   const shownSaveStatus: SaveSyncStatus = needsSync && saveStatus === 'saved' ? 'unsigned' : saveStatus;
   const onSaveBadge = () => void (shownSaveStatus === 'unsigned' ? handleSignCloudSave() : handleRetrySync());
@@ -436,7 +507,9 @@ export default function App() {
   }, [activeTab, pendingPlay, progressReady, selectedGameMode, startLevel]);
 
   useEffect(() => {
+    if (localStorage.getItem(STORAGE_MODE_KEY) === selectedGameMode) return;
     localStorage.setItem(STORAGE_MODE_KEY, selectedGameMode);
+    notePrefsChanged();
   }, [selectedGameMode]);
 
   // The link has been read; a refresh should not bring the challenge back
@@ -643,6 +716,7 @@ export default function App() {
     async (characterId: CharacterId) => {
       setSelectedCharacterId(characterId);
       localStorage.setItem(STORAGE_CHAR_KEY, characterId);
+      notePrefsChanged();
       if (yeti) {
         try {
           const res = await fetch('/api/yeti/evolve', {
@@ -670,6 +744,7 @@ export default function App() {
     async (colorway: YetiColorId) => {
       setSelectedColorway(colorway);
       localStorage.setItem(STORAGE_COLOR_KEY, colorway);
+      notePrefsChanged();
       if (yeti) {
         try {
           const res = await fetch('/api/yeti/evolve', {
@@ -701,6 +776,7 @@ export default function App() {
       } else {
         localStorage.removeItem(STORAGE_CUSTOM_COLORS_KEY);
       }
+      notePrefsChanged();
       if (yeti) {
         try {
           const res = await fetch('/api/yeti/evolve', {
@@ -804,7 +880,7 @@ export default function App() {
       throw new Error(data.error || 'Cosmetic transaction failed');
     }
     setYeti(data.yeti);
-    showToast(`Equipped ${slot} item & updated state root`);
+    showToast(action === 'unlock_cosmetic' ? 'It’s yours. Looking good!' : 'Looking good!');
   };
 
   const handleClaimQuest = async (questId: string) => {
@@ -823,7 +899,7 @@ export default function App() {
       throw new Error(data.error || 'Quest claim failed');
     }
     setYeti(data.yeti);
-    showToast('Quest reward claimed on Sui!');
+    showToast('Quest reward claimed!');
   };
 
   const handleSyncBlockchain = async () => {
@@ -832,10 +908,8 @@ export default function App() {
       const result = await persistBlockchainSnapshot(yeti, true);
       showToast(
         result.txDigest
-          ? 'Profile synced on Sui Devnet & Walrus!'
-          : result.walletSignature
-          ? 'Signed state root & archived to Walrus!'
-          : 'Player snapshot anchored on Walrus!'
+          ? 'Your hero is saved on Sui.'
+          : 'Your hero was backed up, but not written to Sui yet.'
       );
     } catch (error) {
       showToast(error instanceof Error ? error.message : 'Blockchain sync paused');
@@ -968,6 +1042,7 @@ export default function App() {
                     }}
                     onSync={needsSync ? () => void handleSignCloudSave() : undefined}
                     syncing={authBusy}
+                    onSaveToSui={yeti && walletInfo?.configured ? () => void handleSyncBlockchain() : undefined}
                     onDisconnect={() => void dAppKit.disconnectWallet().catch(() => setWalletError('Your wallet did not disconnect. Try again.'))}
                   />
                 ) : (
@@ -1121,14 +1196,13 @@ export default function App() {
               onChangeColorway={handleChangeColorway}
               customColors={yeti?.customColors || customColors}
               onChangeCustomColors={handleChangeCustomColors}
+              onChooseWeapon={chooseWeapon}
               walletAddress={walletConnection.account?.address}
               onConnectWallet={openWallets}
-              walletInfo={walletInfo}
               onMintYeti={handleMintYeti}
               onEvolve={handleEvolve}
               onCosmeticAction={handleCosmeticAction}
               onClaimQuest={handleClaimQuest}
-              onSyncBlockchain={handleSyncBlockchain}
               onGoToArena={openGames}
               progressDoc={progressDoc}
               saveStatus={shownSaveStatus}

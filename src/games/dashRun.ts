@@ -1,6 +1,8 @@
 import type { LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
-import { getHeroWeapon, weaponBoostKind, type HeroWeapon } from '../data/weapons';
+import { POWER_UPS } from '../data/powerUps';
+import { drawBoard, drawJets } from '../lib/powerArt';
+import { getHeroWeapon, type HeroWeapon } from '../data/weapons';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
 import { getYetiColorway } from '../data/gameCatalog';
 import { gearBoost } from '../data/journey';
@@ -25,6 +27,8 @@ const TRACK_LENGTH = 120000;
 interface Shot { s: number; lane: number; vl: number; z: number; v: number; damage: number; pierce: boolean; life: number; mega: boolean; color: string; hitBoss: boolean }
 
 const DAMAGE: Record<string, number> = { hurdle: 13, beam: 14, crate: 11, wall: 22, sled: 22, express: 28, boulder: 20, wolf: 15, pit: 18, side: 7 };
+/** Height of a Rocket Pack flight. */
+const FLY_Z = 190;
 const CLEAR_Z: Record<string, number> = { hurdle: 32, crate: 50, wolf: 44, boulder: 58 };
 
 /** Three-lane chase seen from behind: change lane, jump, slide and strike, with an avalanche waiting for mistakes. */
@@ -72,8 +76,7 @@ export class DashRun implements StageEngine {
   private fireCd = 0;
   private actT = 0;
   private swing = 0;
-  private buffs = { shield: 0, rage: 0, magnet: 0, boost: 0, slow: 0 };
-  private stored: 'slow_mo' | 'mega_shot' | undefined;
+  private buffs = { board: 0, boots: 0, jetpack: 0, magnet: 0 };
   private readonly gone = new Set<DashItem>();
   private readonly passed = new Set<DashItem>();
   private first = 0;
@@ -161,7 +164,6 @@ export class DashRun implements StageEngine {
     else if (button === 'dash') this.slide();
     else if (button === 'attack') this.strike();
     else if (button === 'special') this.startMove();
-    else if (button === 'powerup') this.useStored();
   }
 
   release(button: StageButton): void {
@@ -184,11 +186,11 @@ export class DashRun implements StageEngine {
   }
 
   private jump(): void {
-    if (this.jumps >= 2) return;
+    if (this.jumps >= 2 || this.buffs.jetpack > 0) return;
     if (this.jumps === 1) {
       this.flipT = 0.42;
       this.vz = JUMP * 0.82;
-    } else this.vz = JUMP;
+    } else this.vz = JUMP * (this.buffs.boots > 0 ? 1.42 : 1);
     this.jumps += 1;
     this.slideT = 0;
     soundEngine.playDash();
@@ -199,31 +201,17 @@ export class DashRun implements StageEngine {
   private slide(): void {
     const air = this.z > this.floorAt() + 4;
     if (!air && this.slideT > 0.6) return;
+    if (this.buffs.jetpack > 0) return;
     if (air) this.vz = Math.min(this.vz, -1150);
     this.slideT = 0.72;
     soundEngine.playSkid();
-  }
-
-  private useStored(): void {
-    if (!this.stored) return;
-    if (this.stored === 'slow_mo') {
-      this.buffs.slow = 4.5;
-      this.banner.show('Dream Yeti', 'Time slows down', '#c4b5fd', 0.9);
-      soundEngine.playBoost();
-    } else {
-      this.shots.push({ s: this.s + 60, lane: this.lane, vl: 0, z: this.z + 60, v: this.v + 900, damage: 260 * this.power, pierce: true, life: 1.8, mega: true, color: '#fde047', hitBoss: false });
-      this.banner.show('Storm Yeti', 'Mega blast', '#facc15', 0.9);
-      this.fx.shake = 12;
-      soundEngine.playGunshot('cannon');
-    }
-    this.stored = undefined;
   }
 
   private fire(lane: number, vl = 0, share = 1): void {
     const { weapon } = this;
     const gun = weapon.kind === 'gun';
     this.shots.push({
-      s: this.s + 50, lane, vl, z: this.z + 58, v: this.v + 1350, damage: SHOT * weapon.damage * this.power * share * (gun ? weapon.count * 0.8 : 1) * (this.buffs.rage > 0 ? 1.6 : 1),
+      s: this.s + 50, lane, vl, z: this.z + 58, v: this.v + 1350, damage: SHOT * weapon.damage * this.power * share * (gun ? weapon.count * 0.8 : 1),
       pierce: !gun || weapon.pierce, life: 0.8, mega: false, color: weapon.color, hitBoss: false,
     });
   }
@@ -242,7 +230,6 @@ export class DashRun implements StageEngine {
       this.fx.slash(() => [this.s + 20, this.lane, this.ground(this.s) + this.z + 60], this.swing % 2 ? 1 : -1, 1 + (this.swing % 3), weapon.color, 88 * weapon.reach);
     }
     this.fire(this.lane);
-    if (this.buffs.boost > 0) for (const o of [-1, 1]) this.fire(this.lane, o * 3.2, 0.7);
     if (this.clones > 0) for (let l = 0; l < DASH_LANES; l++) if (l !== Math.round(this.lane)) this.fire(l, 0, 0.7);
   }
 
@@ -386,7 +373,7 @@ export class DashRun implements StageEngine {
     for (const k of Object.keys(this.buffs) as (keyof typeof this.buffs)[]) this.buffs[k] = Math.max(0, this.buffs[k] - dt);
     if (held.attack || (held.auto && this.threat())) this.strike();
 
-    const w = dt * (this.buffs.slow > 0 ? 0.55 : 1);
+    const w = dt;
     const top = this.course.speedAt(this.s) * (this.rush > 0 ? 1.35 : 1) * (this.slow > 0 ? 0.62 : 1);
     this.v += (top - this.v) * Math.min(1, dt * (this.v > top ? 5 : 2.2));
     const from = this.s;
@@ -401,6 +388,13 @@ export class DashRun implements StageEngine {
     const before = this.z;
     this.vz -= this.g * w;
     this.z += this.vz * w;
+    if (this.buffs.jetpack > 0) {
+      // Hovers well above the tallest wall, then glides down untouchable for a moment
+      this.vz = 0;
+      this.z += (FLY_Z + Math.sin(this.time * 5) * 6 - this.z) * Math.min(1, dt * 5);
+      this.slideT = 0;
+      this.invuln = Math.max(this.invuln, 1.4);
+    }
     if (this.z <= floor) {
       if (before > floor + 6 && this.vz < -200) {
         this.fx.dust(this.s, this.lane, this.ground(this.s) + floor, 7, this.theme.particleHex);
@@ -450,7 +444,7 @@ export class DashRun implements StageEngine {
       if (i.kind === 'coin') {
         const d = i.s - this.s;
         if (d > reach || d < -40) continue;
-        const near = this.buffs.magnet > 0 || (side < 0.55 && Math.abs(i.z - this.z - 30) < 62) || (this.clones > 0 && i.z < 60);
+        const near = this.buffs.magnet > 0 || (side < 0.55 && (this.buffs.jetpack > 0 || Math.abs(i.z - this.z - 30) < 62)) || (this.clones > 0 && i.z < 60);
         if (!near) continue;
         this.gone.add(i);
         this.coins += 1;
@@ -461,12 +455,13 @@ export class DashRun implements StageEngine {
         continue;
       }
       if (i.kind === 'power') {
-        if (Math.abs(i.s - this.s) < 44 && side < 0.6 && this.z < 110) {
+        if (Math.abs(i.s - this.s) < 44 && side < 0.6 && (this.z < 110 || this.buffs.jetpack > 0)) {
           this.gone.add(i);
-          this.collect(i.power ?? 'shield');
+          this.collect(i.power ?? 'board');
         }
         continue;
       }
+      if (this.buffs.jetpack > 0) continue;
       const front = this.frontOf(i);
       if (i.kind === 'pit') {
         if (this.s > i.s + 14 && this.s < i.s + i.len - 22 && side < 0.42 && this.z <= 2 && !this.passed.has(i)) {
@@ -507,7 +502,7 @@ export class DashRun implements StageEngine {
         this.crash(i);
         continue;
       }
-      const cleared = i.kind === 'beam' ? this.slideT > 0 && this.z < 24 : this.z > (CLEAR_Z[i.kind] ?? 999);
+      const cleared = i.kind === 'beam' ? this.slideT > 0 && this.z < 24 : this.z > (this.buffs.boots > 0 ? 60 : CLEAR_Z[i.kind] ?? 999);
       if (cleared) continue;
       this.passed.add(i);
       if (this.safe) this.shatter(i);
@@ -540,8 +535,11 @@ export class DashRun implements StageEngine {
     this.fx.shake = Math.max(this.fx.shake, 10);
     this.fx.impact(this.s + 20, this.lane, this.ground(this.s) + this.z + 60, '#fda4af', 1);
     soundEngine.playHit();
-    if (this.buffs.shield > 0 || (this.clones > 0 && this.cloneHits > 0)) {
-      if (this.buffs.shield > 0) this.buffs.shield = 0;
+    if (this.buffs.board > 0 || (this.clones > 0 && this.cloneHits > 0)) {
+      if (this.buffs.board > 0) {
+        this.buffs.board = 0;
+        this.fx.label(this.s, this.lane, this.ground(this.s) + 150, 'Board broken', '#7dd3fc', 22);
+      }
       else {
         this.cloneHits -= 1;
         if (this.cloneHits === 0) this.clones = 0;
@@ -564,23 +562,14 @@ export class DashRun implements StageEngine {
   }
 
   private collect(kind: DashPower): void {
-    const tell: Record<DashPower, [string, string, string]> = {
-      shield: ['Glacier Yeti', 'Frost shield', '#38bdf8'],
-      rage: ['Ember Yeti', 'Hits harder', '#fb923c'],
-      magnet: ['Midas Yeti', 'Pulls in coins', '#fbbf24'],
-      heal: ['Blossom Yeti', '+35 health', '#4ade80'],
-      slow_mo: ['Dream Yeti', 'Slow-mo stored', '#c4b5fd'],
-      mega_shot: ['Storm Yeti', 'Mega blast stored', '#facc15'],
-      triple_shot: [this.weapon.kind === 'blade' ? 'Ronin Yeti' : 'Tide Yeti', 'Strikes every lane', '#7dd3fc'],
-    };
-    if (kind === 'shield') this.buffs.shield = 12;
-    else if (kind === 'rage') this.buffs.rage = 9;
-    else if (kind === 'magnet') this.buffs.magnet = 10;
-    else if (kind === 'triple_shot') this.buffs.boost = 10;
-    else if (kind === 'heal') this.hp = Math.min(this.maxHp, this.hp + 35);
-    else this.stored = kind;
-    this.banner.show(tell[kind][0], tell[kind][1], tell[kind][2], 1.1);
-    this.fx.ring(this.s, this.lane, this.ground(this.s) + 60, 110, tell[kind][2], 0.4);
+    const { name, gives, color, lasts } = POWER_UPS[kind];
+    if (kind === 'flare') {
+      this.timeLeft += 10;
+      this.hp = Math.min(this.maxHp, this.hp + 25);
+      this.snow = 0;
+    } else this.buffs[kind] = lasts;
+    this.banner.show(name, gives, color, 1.3);
+    this.fx.ring(this.s, this.lane, this.ground(this.s) + 60, 110, color, 0.4);
     soundEngine.playPickup('power');
   }
 
@@ -753,12 +742,7 @@ export class DashRun implements StageEngine {
   hud(): StageHud {
     const { buffs } = this;
     const effects: StageHud['effects'] = [];
-    const add = (kind: PowerUp2DKind, left: number, total: number) => left > 0 && effects.push({ kind, left, total });
-    add('shield', buffs.shield, 12);
-    add('rage', buffs.rage, 9);
-    add('magnet', buffs.magnet, 10);
-    add(weaponBoostKind(this.hero.characterId), buffs.boost, 10);
-    add('slow_mo', buffs.slow, 4.5);
+    for (const k of ['board', 'boots', 'jetpack', 'magnet'] as const) if (buffs[k] > 0) effects.push({ kind: k, left: buffs[k], total: POWER_UPS[k].lasts });
     const metres = Math.max(0, Math.round((this.s - START) / PER_M));
     return {
       hp: this.hp, maxHp: this.maxHp, timeLeft: Math.max(0, this.timeLeft), score: Math.round(this.score), coins: this.coins,
@@ -766,7 +750,7 @@ export class DashRun implements StageEngine {
       progress: this.endless ? (metres % 1000) / 1000 : clamp(this.s / this.finishS, 0, 1),
       lap: `${metres} m`,
       boss: this.boss && !this.boss.dead ? { name: this.level.boss?.name ?? 'Boss', hp: Math.ceil(Math.max(0, this.boss.hp)), maxHp: this.boss.maxHp } : undefined,
-      effects, stored: this.stored,
+      effects,
       marks: this.hasBoss ? [{ at: 0.45, color: this.level.boss!.accentHex }] : [],
     };
   }
@@ -849,10 +833,7 @@ export class DashRun implements StageEngine {
     if (this.dark && me) drawNightVeil(ctx, me.x, me.y - 210, VIEW_W, VIEW_H, 0.72);
     drawAvalanche(ctx, this.ending > 0 && !this.won ? this.snow : Math.min(0.42, this.snow * 0.5), t, VIEW_W, VIEW_H);
     if (this.rush > 0) this.drawSpeed(ctx, t);
-    if (this.buffs.slow > 0) {
-      ctx.fillStyle = `rgba(139,92,246,${Math.min(0.16, this.buffs.slow * 0.1)})`;
-      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    }
+    if (this.buffs.jetpack > 0) this.drawSpeed(ctx, t);
     this.banner.draw(ctx);
   }
 
@@ -939,8 +920,10 @@ export class DashRun implements StageEngine {
         g.translate(p.x, p.y);
         g.scale(p.k * 0.8, p.k * 0.8);
         if (ghost || blink) g.globalAlpha *= 0.45;
+        if (!ghost && this.buffs.board > 0) drawBoard(g, t);
         drawRunner(g, look);
-        const bubble = ghost ? null : this.guard > 0 ? '#fde68a' : this.buffs.shield > 0 ? '#38bdf8' : null;
+        if (!ghost && this.buffs.jetpack > 0) drawJets(g, t);
+        const bubble = ghost ? null : this.guard > 0 ? '#fde68a' : null;
         if (bubble) {
           g.strokeStyle = bubble;
           g.fillStyle = this.guard > 0 ? 'rgba(253,230,138,0.2)' : 'rgba(56,189,248,0.17)';

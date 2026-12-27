@@ -1,3 +1,4 @@
+import { notePrefsChanged } from '../lib/prefsSync';
 import { REGULAR_LEVELS } from '../data/levelCount';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -19,9 +20,10 @@ import { FrostwellQuest } from '../games/frostwellQuest';
 import { StarPilot } from '../games/starPilot';
 import { VIEW_H, VIEW_W, type HeldInput, type RaceView, type StageButton, type StageEngine, type StageEngineFactory, type StageHud } from '../games/engine';
 import { soundEngine } from '../lib/sound';
-import { ArcadeBriefingOverlay, ArcadeCountdownOverlay, POWERUP_META } from './ArcadeFlowOverlays';
+import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverlays';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
 import { MysticYetiIcon } from './MysticYetiIcon';
+import { POWER_UPS } from '../data/powerUps';
 import { LevelCompleteOverlay } from './LevelCompleteOverlay';
 import { LevelSelectOverlay } from './LevelSelectOverlay';
 import {
@@ -74,8 +76,8 @@ const ENGINES: Record<Arcade2DStageProps['mode'], StageEngineFactory> = {
 const KEYS: Record<Arcade2DStageProps['mode'], Record<string, StageButton>> = {
   car_racing: { k: 'jump', shift: 'jump', ' ': 'dash', j: 'attack', u: 'attack', l: 'special', q: 'powerup' },
   frostwell_quest: { w: 'jump', arrowup: 'jump', ' ': 'dash', j: 'attack', u: 'attack', l: 'special', e: 'interact', q: 'powerup' },
-  shooting: { ' ': 'dash', k: 'dash', l: 'special', q: 'powerup' },
-  stickman_run: { w: 'jump', arrowup: 'jump', ' ': 'jump', s: 'dash', arrowdown: 'dash', j: 'attack', u: 'attack', l: 'special', q: 'powerup' },
+  shooting: { ' ': 'dash', k: 'dash', l: 'special' },
+  stickman_run: { w: 'jump', arrowup: 'jump', ' ': 'jump', s: 'dash', arrowdown: 'dash', j: 'attack', u: 'attack', l: 'special' },
 };
 
 /** Runs one of the engine-based 2D games: menus, HUD, input, sound and results. */
@@ -209,6 +211,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     engineRef.current?.setView?.(id);
     try {
       localStorage.setItem(RACE_VIEW_KEY, id);
+      notePrefsChanged();
     } catch {
       // Storage is blocked, so the choice lasts for this visit
     }
@@ -444,7 +447,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     onRelease: () => { fireHeld.current = false; },
   };
   const stored: TouchButton[] = hud?.stored
-    ? [{ id: 'power', label: hud.stored === 'slow_mo' ? 'Dream' : 'Storm', tone: 'amber', slot: 4, icon: <MysticYetiIcon kind={hud.stored} className="h-7 w-7" />, onPress: press('powerup') }]
+    ? [{ id: 'power', label: POWER_UPS[hud.stored].name.split(' ').pop()!, tone: 'amber', slot: 4, icon: <MysticYetiIcon kind={hud.stored} className="h-7 w-7" />, onPress: press('powerup') }]
     : [];
   const special = (slot: number): TouchButton => ({ id: 'special', label: weapon.moveShort, tone: 'rose', slot, icon: <Zap className={icon} />, onPress: press('special'), meter: charge / moveCost });
   // The ship fires by itself, so flying needs only a roll and the hero's move
@@ -576,11 +579,11 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-wrap gap-1.5">
                 {hud.effects.map((e) => {
-                  const { label, colorClass } = POWERUP_META[e.kind];
+                  const { name, color } = POWER_UPS[e.kind];
                   return (
-                    <span key={e.kind} className={`relative inline-flex items-center gap-1.5 overflow-hidden rounded-lg border px-2 py-1 text-[11px] font-bold tabular-nums ${colorClass} ${e.left < 2.5 ? 'animate-pulse' : ''}`}>
+                    <span key={e.kind} style={{ color, borderColor: `${color}77` }} className={`relative inline-flex items-center gap-1.5 overflow-hidden rounded-lg border bg-slate-950/70 px-2 py-1 text-[11px] font-bold tabular-nums ${e.left < 2.5 ? 'animate-pulse' : ''}`}>
                       <MysticYetiIcon kind={e.kind} className="-my-1 h-7 w-7 shrink-0" />
-                      <span className="hidden sm:inline">{label}</span>
+                      <span className="hidden sm:inline">{name}</span>
                       {Math.ceil(e.left)}s
                       <span className="absolute bottom-0 left-0 h-0.5 bg-current" style={{ width: `${(e.left / e.total) * 100}%` }} />
                     </span>
@@ -590,7 +593,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
                   <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/60 bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-100">
                     <span className="arcade-kbd">Q</span>
                     <MysticYetiIcon kind={hud.stored} className="-my-1 h-7 w-7 shrink-0" />
-                    {POWERUP_META[hud.stored].label} ready
+                    {POWER_UPS[hud.stored].name} ready
                   </span>
                 )}
               </div>

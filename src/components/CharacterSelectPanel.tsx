@@ -6,7 +6,6 @@ import {
   Palette,
   RotateCcw,
   Sparkles,
-  Swords,
   Wallet,
   Zap,
 } from 'lucide-react';
@@ -29,6 +28,7 @@ import { getHeroWeapon } from '../data/weapons';
 import { YETI_COLORWAYS, resolveCharacterPalette } from '../data/gameCatalog';
 import { HeroPortrait } from './HeroPortrait';
 import { HeroPreview } from './HeroPreview';
+import { WeaponRack } from './WeaponRack';
 
 interface CharacterSelectPanelProps {
   selectedCharacterId: CharacterId;
@@ -47,6 +47,7 @@ interface CharacterSelectPanelProps {
   ) => Promise<{ ok: boolean; error?: string }>;
   onChangeColorway: (colorway: YetiColorId) => Promise<void> | void;
   onChangeCustomColors: (colors?: CustomCharacterColors) => Promise<void> | void;
+  onChooseWeapon: (heroId: RosterCharacterId, weaponId: string) => void;
   compact?: boolean;
 }
 
@@ -71,6 +72,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
   onUnlockCharacter,
   onChangeColorway,
   onChangeCustomColors,
+  onChooseWeapon,
   compact = false,
 }) => {
   const initialId = toRosterCharacterId(selectedCharacterId);
@@ -151,9 +153,9 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
       {/* Header row with unlocked count and coin balance */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 className="font-display text-xl sm:text-2xl text-white">Character Roster</h3>
+          <h3 className="font-display text-xl sm:text-2xl text-white">Your heroes</h3>
           <p className="text-xs text-slate-300">
-            Eight heroes, each with their own special ability in every game.
+            Eight heroes, each with three weapons and a move of their own.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs font-mono">
@@ -247,6 +249,7 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
             outfitId={outfitId}
             heightClass={compact ? 'h-56' : 'h-72 sm:h-80'}
             roleLabel={focusedChar.role}
+            demo={{ move: 'attack', key: getHeroWeapon(focusedChar.id).id }}
           />
 
           {/* Existing swatches as skin variants */}
@@ -382,19 +385,10 @@ export const CharacterSelectPanel: React.FC<CharacterSelectPanelProps> = ({
               })}
             </div>
 
+            <WeaponRack heroId={focusedChar.id} heroName={focusedChar.name} locked={!isFocusedUnlocked} onChoose={onChooseWeapon} />
+
             {/* Abilities */}
             <div className="space-y-1.5">
-              <div className="flex items-start gap-2 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2">
-                <Swords className="h-3.5 w-3.5 text-sky-400 mt-0.5 shrink-0" />
-                <div className="min-w-0">
-                  <div className="text-xs font-semibold text-white">
-                    Weapon: {getHeroWeapon(focusedChar.id).name}
-                  </div>
-                  <p className="text-[11px] text-slate-300">
-                    {getHeroWeapon(focusedChar.id).blurb}
-                  </p>
-                </div>
-              </div>
               <div className="flex items-start gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2">
                 <Zap className="h-3.5 w-3.5 text-amber-300 mt-0.5 shrink-0" />
                 <div className="min-w-0 flex-1">

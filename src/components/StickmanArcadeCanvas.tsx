@@ -41,6 +41,7 @@ import type {
   RunSummary,
   YetiColorId,
   YetiObject,
+  PowerUp2DKind,
 } from '../types';
 import {
   PLAYABLE_GAME_MODES,
@@ -102,7 +103,9 @@ import {
   getRosterCharacter,
   toRosterCharacterId,
 } from '../data/characterRoster';
-import { getControls, getHeroWeapon, weaponBoostKind } from '../data/weapons';
+import { getControls, getHeroWeapon } from '../data/weapons';
+import { POWER_UPS } from '../data/powerUps';
+import { MysticYetiIcon } from './MysticYetiIcon';
 import { GAME_FEEL } from '../three/gameFeel';
 import {
   PLATFORMER,
@@ -473,7 +476,7 @@ interface Pickup2D {
   x: number;
   y: number;
   vy: number;
-  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet' | 'slow_mo' | 'mega_shot' | 'frost_blade' | 'triple_shot';
+  kind: 'drop' | 'gem' | PowerUp2DKind;
   strategic?: boolean;
   respawnSeconds?: number;
   respawnAt?: number;
@@ -495,6 +498,8 @@ interface Projectile2D {
   /** Already hit; piercing shots hurt each target once. */
   struck?: Set<object>;
   life?: number;
+  /** Frost Grenade: bursts on contact or when its fuse runs out. */
+  blast?: boolean;
 }
 
 interface Particle2D {
@@ -796,13 +801,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     combo: 0,
     waveOrBout: 1,
     timeLeft: 180,
-    shieldLeft: 0,
-    rageLeft: 0,
-    magnetLeft: 0,
-    slowMoLeft: 0,
-    frostLeft: 0,
-    tripleLeft: 0,
-    storedSpecial: null as 'slow_mo' | 'mega_shot' | null,
+    effects: [] as { kind: PowerUp2DKind; left: number }[],
+    storedSpecial: null as 'grenade' | 'emp' | null,
     cluesFound: 0,
     cluesTotal: 3,
     currentRoom: 'CAFETERIA HUB',
@@ -946,7 +946,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     checkpoint: { x: number; y: number; runnerScroll: number } | null;
     checkpointRespawnAvailable: boolean;
     checkpointProgress: number;
-    storedSpecial: 'slow_mo' | 'mega_shot' | null;
+    storedSpecial: 'grenade' | 'emp' | null;
+    /** Station only: Cloak and Deep Scanner. */
+    cloakUntil: number;
+    scanUntil: number;
     player: FighterEntity;
     enemies: FighterEntity[];
     raidPlatforms: RaidPlatform[];
@@ -1062,11 +1065,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       let runCourse: RunCourse | null = null;
       const specLevel = lvl.specLevel ?? 1;
       const strategic = (place: (pu: (typeof lvl.powerUps)[number]) => { x: number; y: number }): Pickup2D[] =>
-        (lvl.powerUps2D ?? lvl.powerUps).map((pu) => ({
+        lvl.powerUps.map((pu) => ({
           id: pu.id,
-          ...place(pu as (typeof lvl.powerUps)[number]),
+          ...place(pu),
           vy: 0,
-          kind: pu.kind === 'heal' ? 'medkit' : pu.kind,
+          kind: pu.kind,
           strategic: true,
           respawnSeconds: pu.respawnSeconds,
         }));
@@ -1175,6 +1178,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         checkpointRespawnAvailable: false,
         checkpointProgress: 0,
         storedSpecial: null,
+        cloakUntil: 0,
+        scanUntil: 0,
         player,
         enemies,
         raidPlatforms,
@@ -1522,31 +1527,26 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
       if (action === 'powerup') {
         if (!st.storedSpecial) {
-          showBanner('NO STORED POWER-UP', 'Find a Slow-Mo or Mega Blast orb.', '#cbd5e1', 850);
           return;
         }
-        if (st.storedSpecial === 'slow_mo') {
-          const duration = getTwoDConfig(st.mode).powerUpDurations.slowMo;
-          st.slowMoUntil = now + duration * 1000;
-          showBanner(`SLOW-MO ACTIVE · ${duration}s`, undefined, '#22d3ee', 1000);
+        const { name, color } = POWER_UPS[st.storedSpecial];
+        if (st.storedSpecial === 'emp') {
+          for (const e of st.enemies) {
+            e.stunnedUntil = Math.max(e.stunnedUntil, now + (e.isBoss ? 1600 : 4500));
+            e.alertedUntil = 0;
+            spawnParticles(e.x, e.y - 40, color, 10, 200);
+          }
+          for (const r of [160, 420, 760]) fxRef.current?.ring(p.x, p.y - 50, r, color, 0.6);
+          st.shake = Math.max(st.shake, 10);
         } else {
-          const heroPower = getCharacterStatMultipliers(activeCharacterIdRef.current).powerMult * gearBoost(journeyDocRef.current.journey?.gear?.power);
           st.projectiles.push({
-            x: p.x + p.facing * 28,
-            y: p.y - 48,
-            vx: p.facing * 1080,
-            vy: 0,
-            owner: 'player',
-            color: '#facc15',
-            radius: 17,
-            damage: Math.round(getTwoDConfig(st.mode).powerUpDurations.megaShotDamage * heroPower),
-            piercing: true,
+            x: p.x + p.facing * 24, y: p.y - 70, vx: p.facing * 560, vy: -60, owner: 'player',
+            color, radius: 14, damage: 30, life: 0.62, blast: true,
           });
-          p.pose = 'finisher';
-          p.actionTimer = 0.3;
-          p.actionDuration = 0.3;
-          showBanner('Mega blast!', undefined, '#facc15', 1000);
+          p.pose = 'jab';
+          p.actionTimer = p.actionDuration = 0.26;
         }
+        showBanner(`${name}!`, undefined, color, 900);
         st.storedSpecial = null;
         soundEngine.playSlam();
         return;
@@ -2278,7 +2278,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (!st) return;
       if (includePowerUp && Math.random() < 0.06) {
         const hurt = st.player.hp < st.player.maxHp * 0.5;
-        const kinds: Pickup2D['kind'][] = hurt ? ['medkit', 'shield'] : ['frost_blade', 'triple_shot', 'rage', 'shield'];
+        const kinds: Pickup2D['kind'][] = hurt ? (st.mode === 'stickman_brawl' ? ['oxygen', 'suit'] : ['medkit', 'vest']) : st.mode === 'stickman_brawl' ? ['cloak', 'emp'] : ['crate', 'adrenaline', 'vest'];
         st.pickups.push({
           id: `pw_${Math.random().toString(36).slice(2, 8)}`, x, y: y - 40, vy: -200, strategic: true,
           kind: kinds[Math.floor(Math.random() * kinds.length)],
@@ -2819,11 +2819,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             if (e.isBoss) {
               if (activeLevelRef.current?.kind === 'boss') {
                 st.pickups.push({
-                  id: `boss_slowshot_${activeLevelRef.current.id}`,
+                  id: `boss_grenade_${activeLevelRef.current.id}`,
                   x: e.x,
                   y: e.y - 74,
                   vy: -120,
-                  kind: 'mega_shot',
+                  kind: 'grenade',
                   strategic: true,
                 });
               }
@@ -3340,7 +3340,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         for (const clue of st.escapeClues) {
           if (clue.collected) continue;
           const dist = Math.hypot(clue.x - p.x, clue.y - (p.y - 34));
-          if (dist < 58) {
+          if (dist < (now < st.scanUntil ? 330 : 58)) {
             clue.scanProgress = Math.min(1, clue.scanProgress + dt * 1.65);
             if (clue.scanProgress >= 1) {
               collectEscapeClue(clue);
@@ -3376,7 +3376,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   x: imp.x,
                   y: imp.y - 74,
                   vy: -120,
-                  kind: 'mega_shot',
+                  kind: 'emp',
                   strategic: true,
                 });
               }
@@ -3529,7 +3529,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             }
           } else {
             // Regular Side-View Imposter AI
-            if (hasLoS && dist < 480) {
+            if (now < st.cloakUntil) {
+              imp.alertedUntil = 0;
+            } else if (hasLoS && dist < 480) {
               imp.alertedUntil = now + 3800;
             } else if (sameDeck && dist < 290) {
               imp.alertedUntil = now + 2200;
@@ -3872,7 +3874,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 x: b.x,
                 y: b.y - 72,
                 vy: 0,
-                kind: 'mega_shot',
+                kind: 'medkit',
                 strategic: true,
               });
             }
@@ -4125,6 +4127,32 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         const pDt = pr.owner === 'enemy' ? dt * slowFactor : dt;
         pr.x += pr.vx * pDt;
         pr.y += pr.vy * pDt;
+        if (pr.blast) {
+          pr.vy += 620 * dt;
+          pr.life = (pr.life ?? 0) - dt;
+          const lands = pr.y > p.y - 14 && pr.vy > 0;
+          const touches = st.enemies.some((e) => Math.abs(pr.x - e.x) < 34 && Math.abs(pr.y - (e.y - 46)) < 60);
+          if (pr.life > 0 && !lands && !touches) continue;
+          st.projectiles.splice(i, 1);
+          st.shake = Math.max(st.shake, 16);
+          soundEngine.playExplosion();
+          for (const reach of [70, 150]) fxRef.current?.ring(pr.x, pr.y, reach, pr.color, 0.45);
+          spawnParticles(pr.x, pr.y, pr.color, 28, 380);
+          for (const e of [...st.enemies]) {
+            if (Math.hypot(pr.x - e.x, pr.y - (e.y - 46)) > 165) continue;
+            e.stunnedUntil = Math.max(e.stunnedUntil, now + 1400);
+            damageEnemy(e, 58, (e.x >= pr.x ? 1 : -1) * 320);
+          }
+          for (const box of st.raidObstacles) if (Math.abs(box.x - pr.x) < 150) box.hp -= 60;
+          for (const br of st.raidBarrels.filter((b) => Math.abs(b.x - pr.x) < 150)) {
+            st.raidBarrels.splice(st.raidBarrels.indexOf(br), 1);
+            st.cratesSmashed += 1;
+            st.score += 90;
+            fxRef.current?.shards(br.x, br.y - 24, '#fb923c', 18, 380);
+            spawnDropBurst(br.x, br.y, 2, true);
+          }
+          continue;
+        }
         if (pr.life !== undefined) {
           pr.life -= dt;
           if (pr.life <= 0) {
@@ -4370,7 +4398,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           }
         }
 
-        const isStoredSpecial = pk.kind === 'slow_mo' || pk.kind === 'mega_shot';
+        const isStoredSpecial = pk.kind === 'grenade' || pk.kind === 'emp';
         if (isStoredSpecial && st.storedSpecial) continue;
 
         if (Math.hypot(pk.x - p.x, pk.y - (p.y - 34)) < 50) {
@@ -4382,37 +4410,23 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             st.gems += 1;
             st.score += 45;
             soundEngine.playPickup('gem');
-          } else if (pk.kind === 'medkit') {
-            p.hp = Math.min(p.maxHp, p.hp + 35);
+          } else {
+            const { name, gives, color, lasts } = POWER_UPS[pk.kind];
+            const until = now + lasts * 1000;
+            if (pk.kind === 'medkit') p.hp = Math.min(p.maxHp, p.hp + 35);
+            else if (pk.kind === 'oxygen') {
+              p.hp = Math.min(p.maxHp, p.hp + 30);
+              st.timeLeft += 15;
+            } else if (pk.kind === 'vest' || pk.kind === 'suit') p.shieldUntil = until;
+            else if (pk.kind === 'adrenaline') p.rageUntil = until;
+            else if (pk.kind === 'loot' || pk.kind === 'glove') p.magnetUntil = until;
+            else if (pk.kind === 'cloak') st.cloakUntil = until;
+            else if (pk.kind === 'scanner') st.scanUntil = until;
+            else if (pk.kind === 'crate') armsRef.current[getHeroWeapon(activeCharacterIdRef.current).kind === 'blade' ? 'frostUntil' : 'tripleUntil'] = until;
+            else if (pk.kind === 'grenade' || pk.kind === 'emp') st.storedSpecial = pk.kind;
             soundEngine.playPickup('power');
-            showBanner('Blossom Yeti', '+35 health', '#22c55e', 900);
-          } else if (pk.kind === 'shield') {
-            p.shieldUntil = now + getTwoDConfig(st.mode).powerUpDurations.shield * 1000;
-            soundEngine.playPickup('power');
-            spawnParticles(pk.x, pk.y, '#38bdf8', 14, 210);
-            showBanner('Glacier Yeti', `Frost shield for ${getTwoDConfig(st.mode).powerUpDurations.shield}s`, '#38bdf8', 1100);
-          } else if (pk.kind === 'rage') {
-            p.rageUntil = now + getTwoDConfig(st.mode).powerUpDurations.rage * 1000;
-            soundEngine.playPickup('power');
-            showBanner('Ember Yeti', `Hits harder for ${getTwoDConfig(st.mode).powerUpDurations.rage}s`, '#fb923c', 900);
-          } else if (pk.kind === 'magnet') {
-            p.magnetUntil = now + getTwoDConfig(st.mode).powerUpDurations.magnet * 1000;
-            soundEngine.playPickup('power');
-            showBanner('Midas Yeti', `Pulls in coins for ${getTwoDConfig(st.mode).powerUpDurations.magnet}s`, '#c084fc', 900);
-          } else if (pk.kind === 'frost_blade' || pk.kind === 'triple_shot') {
-            const boost = weaponBoostKind(activeCharacterIdRef.current);
-            armsRef.current[boost === 'frost_blade' ? 'frostUntil' : 'tripleUntil'] = now + 10000;
-            soundEngine.playPickup('power');
-            showBanner('Weapon boost (10s)', boost === 'frost_blade' ? 'Longer reach, and every cut throws ice' : 'Two extra shots each time', '#7dd3fc', 1300);
-          } else if (pk.kind === 'slow_mo' || pk.kind === 'mega_shot') {
-            st.storedSpecial = pk.kind;
-            soundEngine.playPickup('power');
-            showBanner(
-              `${pk.kind === 'slow_mo' ? 'Dream Yeti' : 'Storm Yeti'} ready`,
-              'Press Q or Use Power-Up to activate.',
-              pk.kind === 'slow_mo' ? '#22d3ee' : '#facc15',
-              1200
-            );
+            spawnParticles(pk.x, pk.y, color, 14, 210);
+            showBanner(name, gives, color, 1300);
           }
           spawnParticles(pk.x, pk.y, '#7dd3fc', 6, 120);
           if (pk.respawnSeconds) {
@@ -4746,7 +4760,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
               ctx.save();
               ctx.strokeStyle =
-                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#c084fc' : pk.kind === 'slow_mo' ? '#22d3ee' : pk.kind === 'mega_shot' ? '#facc15' : '#34d399';
+                pk.kind === 'drop' || pk.kind === 'gem' ? '#34d399' : POWER_UPS[pk.kind].color;
               ctx.lineWidth = 2.5;
               ctx.globalAlpha = 0.7;
               ctx.beginPath();
@@ -4754,7 +4768,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ctx.stroke();
               ctx.restore();
             }
-            drawPowerUpIcon(ctx, pk.kind === 'frost_blade' || pk.kind === 'triple_shot' ? weaponBoostKind(activeCharacterId) : pk.kind, pk.x, pk.y, nowMs * 0.001);
+            drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
           }
 
           // Side-View Grounded Imposter Stickmen & Airlock Boss NPC (y = feetY)
@@ -5018,7 +5032,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
               ctx.save();
               ctx.strokeStyle =
-                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#c084fc' : pk.kind === 'slow_mo' ? '#22d3ee' : pk.kind === 'mega_shot' ? '#facc15' : '#34d399';
+                pk.kind === 'drop' || pk.kind === 'gem' ? '#34d399' : POWER_UPS[pk.kind].color;
               ctx.lineWidth = 2.5;
               ctx.globalAlpha = 0.72;
               ctx.beginPath();
@@ -5026,7 +5040,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ctx.stroke();
               ctx.restore();
             }
-              drawPowerUpIcon(ctx, pk.kind === 'frost_blade' || pk.kind === 'triple_shot' ? weaponBoostKind(activeCharacterId) : pk.kind, pk.x, pk.y, nowMs * 0.001);
+              drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
             }
 
             for (const e of st.enemies) {
@@ -5160,7 +5174,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               const pulse = 18 + Math.sin(nowMs * 0.006) * 5;
               ctx.save();
               ctx.strokeStyle =
-                pk.kind === 'shield' ? '#22d3ee' : pk.kind === 'rage' ? '#f97316' : pk.kind === 'magnet' ? '#c084fc' : pk.kind === 'slow_mo' ? '#22d3ee' : pk.kind === 'mega_shot' ? '#facc15' : '#34d399';
+                pk.kind === 'drop' || pk.kind === 'gem' ? '#34d399' : POWER_UPS[pk.kind].color;
               ctx.lineWidth = 2.5;
               ctx.globalAlpha = 0.72;
               ctx.beginPath();
@@ -5168,7 +5182,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ctx.stroke();
               ctx.restore();
             }
-            drawPowerUpIcon(ctx, pk.kind === 'frost_blade' || pk.kind === 'triple_shot' ? weaponBoostKind(activeCharacterId) : pk.kind, pk.x, pk.y, nowMs * 0.001);
+            drawPowerUpIcon(ctx, pk.kind, pk.x, pk.y, nowMs * 0.001);
           }
 
           for (const b of st.enemies) {
@@ -5307,12 +5321,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           combo: st.combo,
           waveOrBout: st.waveOrBout,
           timeLeft: Math.ceil(st.timeLeft),
-          shieldLeft: Math.max(0, Math.ceil((p.shieldUntil - now) / 1000)),
-          rageLeft: Math.max(0, Math.ceil((p.rageUntil - now) / 1000)),
-          magnetLeft: Math.max(0, Math.ceil((p.magnetUntil - now) / 1000)),
-          slowMoLeft: Math.max(0, Math.ceil((st.slowMoUntil - now) / 1000)),
-          frostLeft: Math.max(0, Math.ceil((armsRef.current.frostUntil - now) / 1000)),
-          tripleLeft: Math.max(0, Math.ceil((armsRef.current.tripleUntil - now) / 1000)),
+          effects: ([
+            [st.mode === 'stickman_brawl' ? 'suit' : 'vest', p.shieldUntil],
+            ['adrenaline', p.rageUntil],
+            [st.mode === 'stickman_brawl' ? 'glove' : 'loot', p.magnetUntil],
+            ['crate', Math.max(armsRef.current.frostUntil, armsRef.current.tripleUntil)],
+            ['cloak', st.cloakUntil],
+            ['scanner', st.scanUntil],
+          ] as [PowerUp2DKind, number][]).filter(([, until]) => until > now).map(([kind, until]) => ({ kind, left: Math.ceil((until - now) / 1000) })),
           storedSpecial: st.storedSpecial,
           cluesFound,
           cluesTotal,
@@ -5392,7 +5408,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       isBrawl && hud.nearClueLabel
         ? { label: 'Scan clue', onPress: () => triggerAction('interact') }
         : hud.storedSpecial
-        ? { label: hud.storedSpecial === 'slow_mo' ? 'Use slow-mo' : 'Use mega blast', onPress: () => triggerAction('powerup') }
+        ? { label: hud.storedSpecial === 'emp' ? 'Use EMP' : 'Throw grenade', onPress: () => triggerAction('powerup') }
         : isBrawl
         ? {
             label: 'Radar',
@@ -5816,41 +5832,22 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </div>
               )}
 
-              {(hud.shieldLeft > 0 || hud.rageLeft > 0 || hud.magnetLeft > 0 || hud.slowMoLeft > 0 || hud.frostLeft > 0 || hud.tripleLeft > 0 || hud.storedSpecial) && (
-                <div className="flex flex-wrap gap-x-2 gap-y-1 pt-0.5 text-[10px] font-bold">
-                  {hud.shieldLeft > 0 && (
-                    <span className={`flex flex-col gap-0.5 text-sky-300 ${hud.shieldLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
-                      <span className="inline-flex items-center gap-1"><Shield className="h-3 w-3" /> Shield {hud.shieldLeft}s</span>
-                      <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-sky-400" style={{ width: `${Math.min(100, (hud.shieldLeft / getTwoDConfig(selectedGameMode).powerUpDurations.shield) * 100)}%` }} /></span>
-                    </span>
-                  )}
-                  {hud.rageLeft > 0 && (
-                    <span className={`flex flex-col gap-0.5 text-orange-300 ${hud.rageLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
-                      <span className="inline-flex items-center gap-1"><Flame className="h-3 w-3" /> Rage {hud.rageLeft}s</span>
-                      <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-orange-400" style={{ width: `${Math.min(100, (hud.rageLeft / getTwoDConfig(selectedGameMode).powerUpDurations.rage) * 100)}%` }} /></span>
-                    </span>
-                  )}
-                  {hud.magnetLeft > 0 && (
-                    <span className={`flex flex-col gap-0.5 text-purple-300 ${hud.magnetLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
-                      <span className="inline-flex items-center gap-1"><Zap className="h-3 w-3" /> Magnet {hud.magnetLeft}s</span>
-                      <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-purple-400" style={{ width: `${Math.min(100, (hud.magnetLeft / getTwoDConfig(selectedGameMode).powerUpDurations.magnet) * 100)}%` }} /></span>
-                    </span>
-                  )}
-                  {hud.slowMoLeft > 0 && (
-                    <span className={`flex flex-col gap-0.5 text-cyan-200 ${hud.slowMoLeft <= 2 ? 'animate-pulse text-white' : ''}`}>
-                      <span className="inline-flex items-center gap-1"><Timer className="h-3 w-3" /> Slow-Mo {hud.slowMoLeft}s</span>
-                      <span className="h-1 w-full rounded bg-slate-700"><span className="block h-full rounded bg-cyan-400" style={{ width: `${Math.min(100, (hud.slowMoLeft / getTwoDConfig(selectedGameMode).powerUpDurations.slowMo) * 100)}%` }} /></span>
-                    </span>
-                  )}
-                  {([['Weapon boost', hud.frostLeft, 'text-sky-200', 'bg-sky-300'], ['Extra shots', hud.tripleLeft, 'text-rose-200', 'bg-rose-400']] as const).map(
-                    ([label, left, text, bar]) => left > 0 && (
-                      <span key={label} className={`flex flex-col gap-0.5 ${text} ${left <= 2 ? 'animate-pulse text-white' : ''}`}>
-                        <span className="inline-flex items-center gap-1"><Sword className="h-3 w-3" /> {label} {left}s</span>
-                        <span className="h-1 w-full rounded bg-slate-700"><span className={`block h-full rounded ${bar}`} style={{ width: `${left * 10}%` }} /></span>
+              {(hud.effects.length > 0 || hud.storedSpecial) && (
+                <div className="flex flex-wrap gap-1 pt-0.5 text-[10px] font-bold">
+                  {hud.effects.map(({ kind, left }) => {
+                    const { name, color, lasts } = POWER_UPS[kind];
+                    return (
+                      <span key={kind} style={{ color }} className={`relative inline-flex items-center gap-1 overflow-hidden rounded bg-slate-950/60 pr-1.5 ${left <= 2 ? 'animate-pulse' : ''}`}>
+                        <MysticYetiIcon kind={kind} className="h-6 w-6" /> {name} {left}s
+                        <span className="absolute bottom-0 left-0 h-0.5 bg-current" style={{ width: `${Math.min(100, (left / lasts) * 100)}%` }} />
                       </span>
-                    )
+                    );
+                  })}
+                  {hud.storedSpecial && (
+                    <span style={{ color: POWER_UPS[hud.storedSpecial].color }} className="inline-flex items-center gap-1 rounded bg-slate-950/60 pr-1.5">
+                      <MysticYetiIcon kind={hud.storedSpecial} className="h-6 w-6" /> {POWER_UPS[hud.storedSpecial].name} · Q
+                    </span>
                   )}
-                  {hud.storedSpecial && <span className="text-amber-200">Stored: {hud.storedSpecial === 'slow_mo' ? 'slow-mo' : 'mega blast'} · Q</span>}
                 </div>
               )}
             </div>

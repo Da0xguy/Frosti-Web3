@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
-import { mysticSprite } from '../lib/characterArt';
+import { powerSprite } from '../lib/powerArt';
 import type { PowerUp2DKind } from '../types';
 
-/** The mystic yeti behind a power-up, as a small framed portrait. */
+/** A power-up and the mystic yeti who carries it, as a small framed portrait. */
 export const MysticYetiIcon: React.FC<{ kind: PowerUp2DKind; className?: string }> = ({ kind, className }) => {
-  const src = useMemo(() => mysticSprite(kind, 144).toDataURL(), [kind]);
+  const src = useMemo(() => powerSprite(kind, 144).toDataURL(), [kind]);
   return <img src={src} alt="" className={className} draggable={false} />;
 };

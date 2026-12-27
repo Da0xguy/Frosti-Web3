@@ -1,3 +1,4 @@
+import type { StoredPower } from '../data/powerUps';
 import type { Gear } from '../data/journey';
 import type { CharacterId, CustomCharacterColors, LevelConfig, PowerUp2DKind, YetiColorId } from '../types';
 
@@ -54,7 +55,7 @@ export interface StageHud {
   ammo?: { now: number; max: number };
   boss?: { name: string; hp: number; maxHp: number };
   effects: { kind: PowerUp2DKind; left: number; total: number }[];
-  stored?: 'slow_mo' | 'mega_shot';
+  stored?: StoredPower;
   /** Set while something can be used with E. */
   prompt?: string;
   /** Rivals or landmarks on the progress bar. */

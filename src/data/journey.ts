@@ -1,3 +1,4 @@
+import { readPrefs, type PlayerPrefs } from './prefs';
 import { TITLES, readProfile, type PlayerProfile, type ProfileDraft } from './profile';
 import { TAPE_SHELF, readShelf, readTape } from './tapes';
 import type { LevelId, PlayerProgressDoc, ProgressionGameKey, RosterCharacterId } from '../types';
@@ -35,6 +36,8 @@ export interface JourneyState {
   tapes: string[];
   /** Name, picture and the rest of the player card, once made. */
   profile?: PlayerProfile;
+  /** Weapons, colours, controls and the like, shared by the player's devices. */
+  prefs?: PlayerPrefs;
 }
 
 type Metric = 'runs' | 'coins' | 'knockouts' | 'smashed' | 'wins' | 'stars' | 'games' | 'healthy' | 'perfect';
@@ -161,6 +164,8 @@ export function readJourney(raw: unknown): JourneyState {
   j.tapes = readShelf(r.tapes);
   const profile = readProfile(r.profile);
   if (profile) j.profile = profile;
+  const prefs = readPrefs(r.prefs);
+  if (prefs) j.prefs = prefs;
   for (const [id, points] of Object.entries(r.heroes ?? {}).slice(0, 20)) j.heroes[id as RosterCharacterId] = whole(points, 100_000);
   for (const [key, score] of Object.entries(r.best ?? {}).slice(0, 260)) j.best[key.slice(0, 40)] = whole(score, 1_000_000);
   return j;

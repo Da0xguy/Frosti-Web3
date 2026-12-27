@@ -219,7 +219,7 @@ export function drawDashThing(ctx: Ctx, it: DashItem, t: number, theme: LevelThe
       ctx.fillRect(-26, -210, 52, 230);
       ctx.save();
       ctx.scale(1.7, 1.7);
-      drawPowerUpIcon(ctx, (it.power === 'heal' ? 'medkit' : it.power) as Parameters<typeof drawPowerUpIcon>[1], 0, -8, t);
+      drawPowerUpIcon(ctx, it.power ?? 'board', 0, -8, t);
       ctx.restore();
       break;
     }

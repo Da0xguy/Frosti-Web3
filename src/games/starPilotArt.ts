@@ -2,7 +2,7 @@ import { drawPowerUpIcon, drawStickmanCharacter } from '../lib/stickmanRenderer'
 import { blend, css, drawScenery, hash, rgb, worldSet } from '../lib/sceneryKit';
 import type { LevelThemeSpec } from '../types';
 import { VIEW_H, VIEW_W, type StageHero } from './engine';
-import { crewLabel, type CrewPick, type OrbitFoeKind } from './orbitMaps';
+import { crewLabel, type CrewPick, type OrbitFoeKind, type OrbitPower } from './orbitMaps';
 
 type Ctx = CanvasRenderingContext2D;
 const INK = '#0b1220';
@@ -394,12 +394,12 @@ export function drawSpaceCoin(ctx: Ctx, x: number, y: number, t: number): void {
   ctx.restore();
 }
 
-export const drawFloatingYeti = (ctx: Ctx, kind: string, x: number, y: number, t: number): void => {
+export const drawFloatingYeti = (ctx: Ctx, kind: OrbitPower, x: number, y: number, t: number): void => {
   halo(ctx, x, y, 62, '#7dd3fc', 0.35 + Math.sin(t * 4) * 0.1);
   ctx.save();
   ctx.translate(x, y);
   ctx.scale(1.45, 1.45);
-  drawPowerUpIcon(ctx, (kind === 'heal' ? 'medkit' : kind) as Parameters<typeof drawPowerUpIcon>[1], 0, 0, t);
+  drawPowerUpIcon(ctx, kind, 0, 0, t);
   ctx.restore();
 };
 

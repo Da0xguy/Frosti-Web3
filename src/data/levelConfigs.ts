@@ -9,7 +9,6 @@ import type {
   LevelKind,
   LevelSummaryRow,
   PlayerProgressDoc,
-  PowerUp2DPlacement,
   PowerUpPlacement,
   ProgressionGameKey,
   SpecialLevelId,
@@ -409,80 +408,21 @@ function buildHandPlacedPowerUps(
     }
     return [...found].map((k, i) => ({ id: `pu_${game}_${i}`, kind: k, nx: 0.5, ny: 0.5, zoneLabel: 'On the route' }));
   }
-  const is2D = true;
-
-  if (kind === 'bonus') {
-    return [
-      { id: 'pu_mag_bonus_1', kind: 'magnet', nx: is2D ? 0.14 : 0.34, ny: is2D ? 0.62 : 0.42, zoneLabel: 'Coin Strip Entry' },
-    ];
-  }
-
-  if (kind === 'endless') {
-    return [
-      { id: 'pu_end_heal', kind: 'heal', nx: is2D ? 0.22 : 0.5, ny: is2D ? 0.68 : 0.72, zoneLabel: 'Safe Alcove', respawnSeconds: 45 },
-      { id: 'pu_end_shield', kind: 'shield', nx: is2D ? 0.48 : 0.28, ny: is2D ? 0.5 : 0.48, zoneLabel: 'West Barrier', respawnSeconds: 50 },
-    ];
-  }
-
-  if (is2D) {
-    if (kind === 'boss') {
-      return [
-        { id: 'pu_b_heal', kind: 'heal', nx: 0.16, ny: 0.74, zoneLabel: 'Before Boss Gate' },
-        { id: 'pu_b_shield', kind: 'shield', nx: 0.38, ny: 0.52, zoneLabel: 'Boss Arena Entry' },
-        { id: 'pu_b_rage', kind: 'rage', nx: 0.66, ny: 0.44, zoneLabel: 'Boss Phase Surge' },
-      ];
-    }
-    const list: PowerUpPlacement[] = [
-      { id: 'pu_2d_shield', kind: 'shield', nx: 0.24, ny: 0.64, zoneLabel: 'Pre-Hazard Corridor' },
-      { id: 'pu_2d_magnet', kind: 'magnet', nx: 0.46, ny: 0.34, zoneLabel: 'High Coin Route', riskySidePath: true },
-    ];
-    if (levelNum <= 6) {
-      list.push({ id: 'pu_2d_heal', kind: 'heal', nx: 0.62, ny: 0.72, zoneLabel: 'After Checkpoint' });
-    }
-    if (levelNum <= 4 || levelNum === 7 || levelNum === 9) {
-      list.push({ id: 'pu_2d_rage', kind: 'rage', nx: 0.78, ny: 0.54, zoneLabel: 'Big Wave Entry' });
-    }
-    return list.slice(0, levelNum >= 8 ? 2 : levelNum >= 5 ? 3 : 4);
-  }
-
-  // 3D Arena (Survival & Shooter)
-  if (kind === 'boss') {
-    return [
-      { id: 'pu_3d_heal', kind: 'heal', nx: 0.5, ny: 0.74, zoneLabel: 'Pre-Boss Staging' },
-      { id: 'pu_3d_shield', kind: 'shield', nx: 0.28, ny: 0.52, zoneLabel: 'Boss Arena West' },
-      { id: 'pu_3d_rage', kind: 'rage', nx: 0.72, ny: 0.52, zoneLabel: 'Boss Arena East' },
-    ];
-  }
-  const placements: PowerUpPlacement[] = [
-    { id: 'pu_3d_shield', kind: 'shield', nx: 0.26, ny: 0.38, zoneLabel: 'Before Hazard Arc' },
-    { id: 'pu_3d_rage', kind: 'rage', nx: 0.74, ny: 0.4, zoneLabel: 'Wave Start Flank' },
-  ];
-  if (levelNum <= 7) {
-    placements.push({ id: 'pu_3d_heal', kind: 'heal', nx: 0.5, ny: 0.76, zoneLabel: 'Safe South Checkpoint' });
-  }
-  if (levelNum <= 5) {
-    placements.push({ id: 'pu_3d_magnet', kind: 'magnet', nx: 0.5, ny: 0.22, zoneLabel: 'Outer Drop Alcove', riskySidePath: true });
-  }
-  return placements.slice(0, levelNum >= 8 ? 2 : levelNum >= 5 ? 3 : 4);
+  return placeRaidPowers(game === 'roomEscape2d', levelNum, kind);
 }
 
-function getConfigured2DPowerUps(
-  game: ProgressionGameKey,
-  levelNum: number
-): PowerUp2DPlacement[] | undefined {
-  // Later levels reuse the ten pickup lists, on their own maps
-  const row = ((levelNum - 1) % 10) + 1;
-  const base =
-    game === 'beanRaid2d' ? BEAN_RAID_2D_CONFIG.powerUpsByLevel[row]
-    : game === 'roomEscape2d' ? ROOM_ESCAPE_2D_CONFIG.powerUpsByLevel[row]
-    : game === 'glacierRun2d' ? GLACIER_RUN_2D_CONFIG.powerUpsByLevel[row]
-    : undefined;
-  if (!base) return undefined;
-  // One helper from the level's own list (a heal before bosses) plus one weapon from level 3 on
-  const boss = isBossLevel(levelNum);
-  const helper = boss ? base.filter((p) => p.kind === 'heal').slice(0, 1) : [base[levelNum % base.length]];
-  if (levelNum < 3) return helper;
-  return [...helper, { id: `pu_weapon_${levelNum}`, kind: levelNum % 2 ? 'frost_blade' : 'triple_shot', nx: 0.55, ny: 0.62, zoneLabel: 'Weapon Cache' }];
+/** Where Frosti Strike and Frosti Station keep theirs: one on early levels, two after. */
+const RAID_SPOTS = [{ nx: 0.24, ny: 0.64 }, { nx: 0.58, ny: 0.62 }];
+
+function placeRaidPowers(station: boolean, levelNum: number, kind: LevelKind): PowerUpPlacement[] {
+  const place = (kinds: PowerUpPlacement['kind'][], respawnSeconds?: number): PowerUpPlacement[] =>
+    kinds.map((k, i) => ({ id: `pu_${k}_${i}`, kind: k, ...RAID_SPOTS[i], zoneLabel: 'Supply point', respawnSeconds }));
+  if (kind === 'bonus') return place([station ? 'glove' : 'loot']);
+  if (kind === 'endless') return place(station ? ['oxygen', 'suit'] : ['medkit', 'vest'], 48);
+  if (isBossLevel(levelNum)) return place(station ? ['oxygen', 'emp'] : ['medkit', 'grenade']);
+  const set: PowerUpPlacement['kind'][] = station ? ['scanner', 'suit', 'cloak', 'emp', 'oxygen'] : ['vest', 'grenade', 'adrenaline', 'crate', 'medkit'];
+  const at = levelNum - 1;
+  return place(levelNum < 3 ? [set[at]] : [set[at % 5], set[(at + 2) % 5]]);
 }
 
 function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
@@ -533,7 +473,6 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     : { coins: rewardCoins };
 
   const powerUps = buildHandPlacedPowerUps(game, num, kind);
-  const powerUps2D = getConfigured2DPowerUps(game, num);
 
   if (game === 'buggy3d') {
     const spec = getRaceSpec(num);
@@ -752,7 +691,6 @@ function buildRegularLevel(game: ProgressionGameKey, num: number): LevelConfig {
     minClearTimeSec: 6,
     maxPlausibleScore: (game === 'glacierRun2d' ? 30000 + num * 3000 : 9000 + num * 1600) + (isBoss ? 4000 : 0),
     powerUps,
-    powerUps2D,
     boss,
     unlockRequirement: num === 1 ? undefined : { type: 'level_complete', level: num - 1 },
     reward,

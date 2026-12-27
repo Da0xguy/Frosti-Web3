@@ -1,4 +1,4 @@
-import { getHeroWeapon } from '../data/weapons';
+import type { HeroWeapon } from '../data/weapons';
 import { drawBlade, drawGun } from '../lib/weaponArt';
 import type { CharacterId, CustomCharacterColors } from '../types';
 import { getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
@@ -8,6 +8,7 @@ import type { StickmanPose } from '../lib/stickmanRenderer';
 type Ctx = CanvasRenderingContext2D;
 
 export interface RearLook {
+  weapon: HeroWeapon;
   characterId: CharacterId;
   customColors?: CustomCharacterColors;
   paint: string;
@@ -251,7 +252,7 @@ export function drawRearBuggy(ctx: Ctx, look: RearLook): void {
     ctx.lineWidth = 2.6;
     blob(ctx, ex, ey, 8, 8, fur);
   };
-  const weapon = getHeroWeapon(look.characterId);
+  const { weapon } = look;
   const swinging = look.pose.startsWith('slash') || look.pose === 'spin';
   if (look.pose === 'victory') {
     const wave = Math.sin(t * 9) * 7;

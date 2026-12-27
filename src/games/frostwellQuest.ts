@@ -1,6 +1,7 @@
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
-import { getHeroWeapon, weaponBoostKind, type GunWeapon } from '../data/weapons';
+import { POWER_UPS } from '../data/powerUps';
+import { getHeroWeapon, type GunWeapon } from '../data/weapons';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
 import { drawForeground, drawGust, drawLampPost, drawNightVeil, drawStageBackdrop, drawWeather, mixHex, withAlpha } from '../lib/stageBackdrops';
 import { drawScenery, hash, worldSet, type SceneryKind } from '../lib/sceneryKit';
@@ -72,6 +73,9 @@ const ITEM_NAMES: Record<QuestItemKind, string> = {
   firewood: 'Firewood', herb: 'Frost herb', timber: 'Timber', gear: 'Lamp gear', flint: 'Beacon flint',
 };
 const RUNE_COLORS = ['#f59e0b', '#22d3ee', '#fbbf24', '#c084fc', '#fb7185', '#4ade80', '#60a5fa'];
+
+/** How far the Ember Lantern reaches. */
+const LANTERN_REACH = 170;
 
 export class FrostwellQuest implements StageEngine {
   result: StageResult | null = null;
@@ -156,10 +160,9 @@ export class FrostwellQuest implements StageEngine {
   private reload = 0;
   private gunCd = 0;
   private charge = 30;
-  private stored: 'slow_mo' | 'mega_shot' | undefined;
-  private readonly buffs: Record<'shield' | 'rage' | 'magnet' | 'frost_blade' | 'triple_shot' | 'slow_mo', number> = {
-    shield: 0, rage: 0, magnet: 0, frost_blade: 0, triple_shot: 0, slow_mo: 0,
-  };
+  private stored: 'horn' | undefined;
+  private emberTick = 0;
+  private readonly buffs = { armor: 0, rune: 0, lantern: 0 };
   private runPhase = 0;
   private lastStep = 1;
   private squash = 0;
@@ -377,7 +380,7 @@ export class FrostwellQuest implements StageEngine {
     this.pose = 'shoot';
     this.act = this.actDur = clamp(gun.cooldown, 0.2, 0.34);
     const aim = this.facing > 0 ? 0 : Math.PI;
-    const extra = this.buffs.triple_shot > 0 ? 2 : 0;
+    const extra = this.buffs.rune > 0 ? 2 : 0;
     const count = gun.count + extra;
     const spread = extra ? Math.max(0.16, gun.spread) : gun.spread;
     for (let i = 0; i < count; i++) {
@@ -390,14 +393,13 @@ export class FrostwellQuest implements StageEngine {
     if (this.ammo < 1) this.reload = 0.85;
   }
 
-  /** Without a gun this is the stored mega blast. */
   private fire(angle: number, damage: number, color: string, gun?: GunWeapon): void {
     const mx = this.x + this.facing * 54;
     const my = this.y - 74;
     const speed = gun?.speed ?? 1050;
     this.shots.push({
       x: mx, y: my, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed, mine: true,
-      damage: damage * this.power * (this.buffs.rage > 0 ? 1.5 : 1), r: gun?.radius ?? 20, life: gun?.life ?? 0.75, color,
+      damage: damage * this.power, r: gun?.radius ?? 20, life: gun?.life ?? 0.75, color,
       pierce: gun?.pierce ?? true, heavy: gun?.heavy ?? true, hit: new Set(),
     });
     this.fx.muzzle(mx, my, angle, color, gun && !gun.heavy ? 1 : 1.9);
@@ -524,19 +526,30 @@ export class FrostwellQuest implements StageEngine {
   }
 
   private useStored(): void {
-    if (this.stored === 'slow_mo') {
-      this.buffs.slow_mo = 5;
-      soundEngine.playBoost();
-      this.banner.show('Slow-mo', '', '#22d3ee', 0.9);
-    } else if (this.stored === 'mega_shot') {
-      this.pose = 'shoot';
-      this.act = this.actDur = 0.45;
-      this.fire(this.facing > 0 ? 0 : Math.PI, 95, '#facc15');
-      this.vx = -this.facing * 260;
-      this.fx.shake = 10;
-      soundEngine.playGunshot('cannon');
-    }
+    if (this.stored !== 'horn') return;
     this.stored = undefined;
+    // Everyone in earshot is thrown back and left open, raised shields included
+    for (const f of [...this.foes]) {
+      if (f.state === 'dead' || Math.abs(f.x - this.x) > 520 || Math.abs(f.y - this.y) > 260) continue;
+      this.wound(f, 46, f.x >= this.x ? 1 : -1, true, false, true);
+    }
+    for (const r of [180, 340, 520]) this.fx.ring(this.x, this.y - 60, r, POWER_UPS.horn.color, 0.5);
+    this.fx.shake = 12;
+    soundEngine.playExplosion();
+    this.banner.show(POWER_UPS.horn.name, '', POWER_UPS.horn.color, 0.9);
+  }
+
+  /** The Ember Lantern singes whoever steps into its light. */
+  private stepLantern(dt: number): void {
+    if (this.buffs.lantern <= 0) return;
+    this.emberTick -= dt;
+    if (this.emberTick > 0) return;
+    this.emberTick = 0.55;
+    for (const f of [...this.foes]) {
+      if (f.state === 'dead' || Math.hypot(f.x - this.x, f.y - this.y) > LANTERN_REACH) continue;
+      this.wound(f, 11, f.x >= this.x ? 1 : -1, false, false, true);
+      this.fx.shards(f.x, f.y - 50, '#fb923c', 6, 180);
+    }
   }
 
   /** Closest thing that answers to E, with the line shown above it. */
@@ -652,7 +665,8 @@ export class FrostwellQuest implements StageEngine {
 
     this.movePlatforms(dt);
     this.stepHero(dt, this.ending > 0 ? { left: false, right: false, up: false, down: false, attack: false } : held);
-    const foeDt = dt * (this.buffs.slow_mo > 0 ? 0.38 : 1);
+    const foeDt = dt;
+    this.stepLantern(dt);
     for (const f of this.foes) this.stepFoe(f, foeDt);
     this.foes = this.foes.filter((f) => f.state !== 'dead' || f.t < 0.9 || f.type === 'boss');
     this.stepShots(dt, foeDt);
@@ -736,7 +750,7 @@ export class FrostwellQuest implements StageEngine {
     if (this.storm > 0) this.runStorm(dt);
     else if (this.dashT > 0) this.vx = this.facing * 760 * (0.45 + (this.dashT / 0.2) * 0.55);
     else {
-      const top = this.speed * (this.buffs.rage > 0 ? 1.16 : 1);
+      const top = this.speed;
       const target = this.hurtT > 0 ? this.vx : committed && this.grounded ? 0 : dir * top;
       this.vx = accelerateX(this.vx, target, dt, { grounded: this.grounded, accel: 2700, friction: committed ? 1500 : 2500, airControl: 1, grip: icy ? 0.3 : 1 });
       this.vx += gust * (this.grounded ? 190 : 420) * dt;
@@ -824,7 +838,7 @@ export class FrostwellQuest implements StageEngine {
     const p = this.actDur ? 1 - this.act / this.actDur : 1;
     if (p < 0.2) return;
     if (this.weapon.kind !== 'blade') return;
-    const frost = this.buffs.frost_blade > 0;
+    const frost = this.buffs.rune > 0;
     const twins = this.clones > 0;
     const reach = REACH * this.weapon.reach * (frost ? 1.3 : 1);
     const damage = [24, 27, 44][this.combo - 1] * this.weapon.damage * (frost ? 1.35 : 1) * (twins ? 1.35 : 1);
@@ -891,7 +905,7 @@ export class FrostwellQuest implements StageEngine {
       }
       return;
     }
-    const mult = this.power * (blade && this.buffs.rage > 0 ? 1.5 : 1);
+    const mult = this.power;
     const dealt = Math.max(1, Math.round((blade ? raw * mult : raw) * (0.94 + Math.random() * 0.12)));
     f.hp = Math.max(0, f.hp - dealt);
     f.flash = 0.13;
@@ -944,7 +958,7 @@ export class FrostwellQuest implements StageEngine {
       soundEngine.playIceShatter();
       if (f.seal) this.banner.show('Seal broken', this.goalText(), '#c084fc', 1.4);
       // A foe rarely leaves bandages, and only for a hero in real trouble
-      if (this.hp < this.maxHp * 0.3 && Math.random() < 0.12) this.powersAt.push({ kind: 'heal', x: f.homeX, y: f.homeY - 34, goneUntil: -1 });
+      if (this.hp < this.maxHp * 0.3 && Math.random() < 0.12) this.powersAt.push({ kind: 'cocoa', x: f.homeX, y: f.homeY - 34, goneUntil: -1 });
       for (let i = 0; i < 3; i++) this.coinsAt.push({ x: f.homeX - 40 + i * 40, y: f.homeY - 34, got: false });
     }
   }
@@ -1007,8 +1021,8 @@ export class FrostwellQuest implements StageEngine {
       }
       return;
     }
-    if (this.buffs.shield > 0) {
-      this.buffs.shield = Math.max(0, this.buffs.shield - 3);
+    if (this.buffs.armor > 0) {
+      this.buffs.armor = Math.max(0, this.buffs.armor - 3);
       this.invuln = 0.6;
       this.fx.ring(this.x, this.y - 55, 80, '#38bdf8');
       soundEngine.playClash();
@@ -1301,7 +1315,7 @@ export class FrostwellQuest implements StageEngine {
     this.banner.show(`Phase ${phase}`, this.level.boss?.attackPatterns[phase - 1] ?? 'It is getting faster', '#fda4af', 1.6);
     const b = this.map.arena;
     // Only the last phase offers a heal
-    if (b && phase === phases) this.powersAt.push({ kind: 'heal', x: (b.x0 + b.x1) / 2, y: b.y - 34, goneUntil: -1 });
+    if (b && phase === phases) this.powersAt.push({ kind: 'cocoa', x: (b.x0 + b.x1) / 2, y: b.y - 34, goneUntil: -1 });
   }
 
   // --- world ----------------------------------------------------------------
@@ -1401,10 +1415,6 @@ export class FrostwellQuest implements StageEngine {
     for (const c of this.coinsAt) {
       if (c.got) continue;
       const d = Math.hypot(c.x - this.x, c.y - cy);
-      if (this.buffs.magnet > 0 && d < 340) {
-        c.x += ((this.x - c.x) / d) * 560 * dt;
-        c.y += ((cy - c.y) / d) * 560 * dt;
-      }
       if (d < 50) {
         c.got = true;
         this.coins += 1;
@@ -1424,7 +1434,7 @@ export class FrostwellQuest implements StageEngine {
     }
     for (const p of this.powersAt) {
       if (this.time < p.goneUntil || Math.hypot(p.x - this.x, p.y - cy) > 54) continue;
-      if ((p.kind === 'slow_mo' || p.kind === 'mega_shot') && this.stored) continue;
+      if (p.kind === 'horn' && this.stored) continue;
       p.goneUntil = this.endless ? this.time + 45 : Infinity;
       this.applyPower(p.kind);
     }
@@ -1439,33 +1449,17 @@ export class FrostwellQuest implements StageEngine {
     });
   }
 
-  private applyPower(found: QuestPower): void {
-    const kind = this.boost(found);
-    const tell: Record<QuestPower, [string, string, string]> = {
-      shield: ['Glacier Yeti', 'Frost shield soaks up blows', '#38bdf8'],
-      rage: ['Ember Yeti', 'Faster, and your weapon hits 50% harder', '#fb923c'],
-      magnet: ['Midas Yeti', 'Pulls in coins', '#fbbf24'],
-      heal: ['Blossom Yeti', '+40 health', '#4ade80'],
-      frost_blade: ['Ronin Yeti', 'Longer reach, and every cut throws ice', '#7dd3fc'],
-      triple_shot: ['Tide Yeti', 'Two extra shots each time', '#fb7185'],
-      slow_mo: ['Dream Yeti', 'Slow-mo stored', '#22d3ee'],
-      mega_shot: ['Storm Yeti', 'Mega blast stored', '#facc15'],
-    };
-    const [title, sub, color] = tell[kind];
-    if (kind === 'heal') this.hp = Math.min(this.maxHp, this.hp + 40);
-    else if (kind === 'slow_mo' || kind === 'mega_shot') this.stored = kind;
+  private applyPower(kind: QuestPower): void {
+    const { name, gives, color, lasts } = POWER_UPS[kind];
+    if (kind === 'cocoa') this.hp = Math.min(this.maxHp, this.hp + 40);
+    else if (kind === 'horn') this.stored = kind;
     else {
-      this.buffs[kind] = 10;
-      if (kind === 'triple_shot' && this.weapon.kind === 'gun') this.ammo = this.weapon.mag;
+      this.buffs[kind] = lasts;
+      if (kind === 'rune' && this.weapon.kind === 'gun') this.ammo = this.weapon.mag;
     }
     this.fx.ring(this.x, this.y - 55, 90, color);
-    this.banner.show(title, sub, color, 1.1);
+    this.banner.show(name, gives, color, 1.3);
     soundEngine.playPickup('power');
-  }
-
-  /** Weapon pick-ups always suit the weapon in hand. */
-  private boost(kind: QuestPower): QuestPower {
-    return kind === 'frost_blade' || kind === 'triple_shot' ? weaponBoostKind(this.hero.characterId) : kind;
   }
 
   /** Pip walks exactly where the hero walked, a moment later. */
@@ -1580,7 +1574,6 @@ export class FrostwellQuest implements StageEngine {
   }
 
   hud(): StageHud {
-    const total: Record<keyof typeof this.buffs, number> = { shield: 10, rage: 10, magnet: 10, frost_blade: 10, triple_shot: 10, slow_mo: 5 };
     const target = this.target();
     const span = Math.max(1, this.map.length - 200);
     const boss = this.boss && this.boss.state !== 'dead' ? this.boss : null;
@@ -1598,7 +1591,7 @@ export class FrostwellQuest implements StageEngine {
       boss: boss ? { name: this.level.boss?.name ?? 'Boss', hp: Math.ceil(boss.hp), maxHp: boss.maxHp } : undefined,
       effects: (Object.keys(this.buffs) as (keyof typeof this.buffs)[])
         .filter((k) => this.buffs[k] > 0)
-        .map((k) => ({ kind: k as PowerUp2DKind, left: this.buffs[k], total: total[k] })),
+        .map((k) => ({ kind: k, left: this.buffs[k], total: POWER_UPS[k].lasts })),
       stored: this.stored,
       prompt: this.near()?.label,
       marks: target ? [{ at: clamp(target.x / span, 0, 1), color: '#fde047' }] : [],
@@ -1686,7 +1679,7 @@ export class FrostwellQuest implements StageEngine {
     }
     for (const c of this.coinsAt) if (!c.got && seen(c.x, 40)) this.drawCoin(ctx, c.x, c.y, t);
     if (!this.calm && !this.endless) for (const i of this.items) if (!i.got && seen(i.x, 60)) this.drawItem(ctx, i.kind, i.x, i.y, t);
-    for (const p of this.powersAt) if (this.time >= p.goneUntil && seen(p.x, 60)) drawPowerUpIcon(ctx, p.kind === 'heal' ? 'medkit' : this.boost(p.kind) as Exclude<QuestPower, 'heal'>, p.x, p.y, t);
+    for (const p of this.powersAt) if (this.time >= p.goneUntil && seen(p.x, 60)) drawPowerUpIcon(ctx, p.kind, p.x, p.y, t);
     if (!this.calm) for (const h of map.hazards) if (h.kind === 'boulder' && seen(h.x, h.w + 100)) this.drawHazard(ctx, h, t);
 
     if (this.cub) {
@@ -1699,6 +1692,15 @@ export class FrostwellQuest implements StageEngine {
       this.tag(ctx, 'Pip', this.cub.x, this.cub.y - 78, '#fde68a');
     }
     for (const f of this.foes) if (seen(f.x)) this.drawFoe(ctx, f, t);
+    if (this.buffs.lantern > 0) {
+      const reach = LANTERN_REACH + Math.sin(t * 9) * 5;
+      const glow = ctx.createRadialGradient(this.x, this.y - 50, 20, this.x, this.y - 50, reach);
+      glow.addColorStop(0, 'rgba(253,186,116,0.5)');
+      glow.addColorStop(0.7, 'rgba(249,115,22,0.16)');
+      glow.addColorStop(1, 'rgba(249,115,22,0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(this.x - reach, this.y - 50 - reach, reach * 2, reach * 2);
+    }
     this.drawHero(ctx, t);
     for (const q of this.shots) this.drawShot(ctx, q);
     for (const w of this.waves) this.drawWave(ctx, w, t);
@@ -1712,12 +1714,8 @@ export class FrostwellQuest implements StageEngine {
     drawForeground(ctx, theme, camX, VIEW_W, VIEW_H);
     drawWeather(ctx, theme, camX, VIEW_W, VIEW_H, t);
 
-    if (this.dark) drawNightVeil(ctx, this.x - camX, this.y - 60 - camY, VIEW_W, VIEW_H, 0.9);
+    if (this.dark) drawNightVeil(ctx, this.x - camX, this.y - 60 - camY, VIEW_W, VIEW_H, this.buffs.lantern > 0 ? 0.45 : 0.9);
     if (this.wind) drawGust(ctx, windGust(this.time) * this.wind, VIEW_W, VIEW_H, t);
-    if (this.buffs.slow_mo > 0) {
-      ctx.fillStyle = 'rgba(34,211,238,0.1)';
-      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    }
     const low = this.hp / this.maxHp;
     if (low < 0.3 && this.ending <= 0) {
       const g = ctx.createRadialGradient(VIEW_W / 2, VIEW_H / 2, 300, VIEW_W / 2, VIEW_H / 2, 720);
@@ -2418,7 +2416,7 @@ export class FrostwellQuest implements StageEngine {
       ctx.globalAlpha = solid;
     }
     drawStickmanCharacter(ctx, {
-      ...base, x: this.x, animKey: this.heroKey, shielded: this.buffs.shield > 0 || this.guard > 0, raged: this.buffs.rage > 0, flashHit: this.flash > 0,
+      ...base, x: this.x, animKey: this.heroKey, shielded: this.buffs.armor > 0 || this.guard > 0, raged: this.buffs.lantern > 0, flashHit: this.flash > 0,
     });
     ctx.globalAlpha = 1;
     drawBolts(ctx, this.bolts, this.color);

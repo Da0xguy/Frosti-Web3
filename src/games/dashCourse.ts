@@ -15,7 +15,7 @@ export const RAMP = 150;
  * boulder: rolls at you. wolf: jump it or strike it. pit: jump the hole.
  */
 export type DashThing = 'hurdle' | 'beam' | 'crate' | 'wall' | 'sled' | 'express' | 'boulder' | 'wolf' | 'pit';
-export type DashPower = 'shield' | 'rage' | 'magnet' | 'heal' | 'slow_mo' | 'mega_shot' | 'triple_shot';
+export type DashPower = 'board' | 'boots' | 'jetpack' | 'magnet' | 'flare';
 
 export interface DashItem {
   kind: DashThing | 'coin' | 'power';
@@ -120,10 +120,10 @@ export class DashCourse {
         room = speed * 1.1;
       } else if (breather) {
         line(safe, () => 26, 8);
-        const heal = this.row % 21 === 13;
-        const kinds: DashPower[] = ['shield', 'magnet', 'triple_shot', 'rage', 'mega_shot', 'slow_mo'];
-        if (this.row % 21 === 6 || heal) {
-          this.items.push({ kind: 'power', s: at + 140, lane: (safe + 1) % 3, len: 0, z: 30, power: heal ? 'heal' : kinds[(this.level + this.row) % kinds.length] });
+        const late = this.row % 21 === 13;
+        const kinds: DashPower[] = ['jetpack', 'board', 'magnet', 'boots'];
+        if (this.row % 21 === 6 || late) {
+          this.items.push({ kind: 'power', s: at + 140, lane: (safe + 1) % 3, len: 0, z: 30, power: late ? 'flare' : kinds[(this.level + this.row) % kinds.length] });
         }
       } else {
         const things: (DashThing | null)[] = [null, null, null];

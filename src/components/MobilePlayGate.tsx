@@ -1,3 +1,4 @@
+import { TOUCH_PREFS_CHANGED, notePrefsChanged } from '../lib/prefsSync';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ChevronLeft,
@@ -13,7 +14,7 @@ import {
 import type { MoveControl } from './TouchControls';
 
 const PREFS_STORAGE_KEY = 'yeti_mobile_play_prefs_v1';
-const PREFS_SYNC_EVENT = 'yeti-mobile-prefs-updated';
+const PREFS_SYNC_EVENT = TOUCH_PREFS_CHANGED;
 
 export type TouchControlsMode = 'auto' | 'on' | 'off';
 
@@ -103,6 +104,7 @@ export function useMobileViewportPrefs() {
       setPrefs(next);
       try {
         window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(next));
+        notePrefsChanged();
       } catch {
         // Ignore storage unavailability
       }

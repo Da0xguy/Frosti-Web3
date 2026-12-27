@@ -45,7 +45,7 @@ export function drawRoadFeature(ctx: Ctx, f: RaceFeature, p: Spot, t: number, th
     ctx.fillStyle = beam;
     ctx.fillRect(-22, -230, 44, 230);
     ctx.scale(1.5, 1.5);
-    drawPowerUpIcon(ctx, f.power === 'heal' ? 'medkit' : f.power, 0, -30, t);
+    drawPowerUpIcon(ctx, f.power, 0, -30, t);
   } else if (f.kind === 'rock') {
     shadow(46);
     shape(ctx, [-42, 0, -36, -32, -14, -62, 8, -52, 24, -66, 40, -26, 44, 0], '#5b86b8', '#0f2440');
@@ -137,6 +137,42 @@ export function drawRoadFeature(ctx: Ctx, f: RaceFeature, p: Spot, t: number, th
     }
   }
   ctx.restore();
+}
+
+/** Oil on the road, seen nearly edge on. */
+export function drawSlick(ctx: Ctx, p: Spot, t: number): void {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.scale(p.k * 1.5, p.k * 1.5);
+  ctx.fillStyle = '#0b0a1a';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 40, 9, 0, 0, Math.PI * 2);
+  ctx.ellipse(24, 4, 18, 5, 0, 0, Math.PI * 2);
+  ctx.ellipse(-26, -2, 16, 5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.lineWidth = 2;
+  ['#a78bfa', '#38bdf8', '#f472b6'].forEach((c, i) => {
+    ctx.strokeStyle = c;
+    ctx.beginPath();
+    ctx.ellipse(-4 + i * 3, -1, 28 - i * 8, 5.4 - i * 1.4, 0, t + i, t + i + 3.4);
+    ctx.stroke();
+  });
+  ctx.restore();
+}
+
+/** The plow blade pokes out on both sides of the buggy. */
+export function drawPlow(ctx: Ctx): void {
+  ctx.fillStyle = '#f97316';
+  ctx.strokeStyle = '#0b1220';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(-84, -34);
+  ctx.quadraticCurveTo(0, -46, 84, -34);
+  ctx.lineTo(74, -2);
+  ctx.lineTo(-74, -2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
 }
 
 export function drawMine(ctx: Ctx, p: Spot, t: number): void {

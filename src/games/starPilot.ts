@@ -1,6 +1,7 @@
 import type { LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
-import { getHeroWeapon, weaponBoostKind, type HeroWeapon } from '../data/weapons';
+import { POWER_UPS } from '../data/powerUps';
+import { getHeroWeapon, type HeroWeapon } from '../data/weapons';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
 import { gearBoost } from '../data/journey';
 import { soundEngine } from '../lib/sound';
@@ -75,8 +76,7 @@ export class StarPilot implements StageEngine {
   private fireCd = 0;
   private crewCd = 0;
   private hurtT = 0;
-  private buffs = { shield: 0, rage: 0, magnet: 0, boost: 0, slow: 0 };
-  private stored: 'slow_mo' | 'mega_shot' | undefined;
+  private buffs = { field: 0, spread: 0, tractor: 0 };
   private shots: Shot[] = [];
   private foeShots: FoeShot[] = [];
   private foes: Foe[] = [];
@@ -160,7 +160,6 @@ export class StarPilot implements StageEngine {
     if (this.ending > 0 || this.result) return;
     if (button === 'dash') this.roll();
     else if (button === 'special') this.startMove();
-    else if (button === 'powerup') this.useStored();
   }
 
   release(): void {}
@@ -175,21 +174,6 @@ export class StarPilot implements StageEngine {
     this.vy += (this.vy / m) * 330;
     soundEngine.playDash();
     this.fx.ring(this.x, this.y, 54, this.color, 0.3);
-  }
-
-  private useStored(): void {
-    if (!this.stored) return;
-    if (this.stored === 'slow_mo') {
-      this.buffs.slow = 5;
-      this.banner.show('Dream Yeti', 'Time slows down', '#c4b5fd', 0.9);
-      soundEngine.playBoost();
-    } else {
-      this.shots.push({ x: this.x + 70, y: this.y, vx: 760, vy: 0, r: 58, damage: 190 * this.power, pierce: true, hit: new Set(), life: 2.4, look: 'mega', color: '#fde047' });
-      this.banner.show('Storm Yeti', 'Mega blast', '#facc15', 0.9);
-      this.fx.shake = 14;
-      soundEngine.playGunshot('cannon');
-    }
-    this.stored = undefined;
   }
 
   /** Each hero brings their own move aboard. */
@@ -296,8 +280,7 @@ export class StarPilot implements StageEngine {
     this.shoot(dt);
     this.stepMove(dt);
 
-    // The world slows for the Dream Yeti; the pilot does not
-    const w = dt * (this.buffs.slow > 0 ? 0.42 : 1);
+    const w = dt;
     const move = this.map.spec.scroll * w * (1 + this.loops * 0.06) * (this.boss ? 0.55 : 1);
     this.dist += move;
     this.spawn();
@@ -350,8 +333,8 @@ export class StarPilot implements StageEngine {
 
   private volley(x: number, y: number, share: number): void {
     const { weapon } = this;
-    const dmg = SHOT * weapon.damage * this.power * (this.buffs.rage > 0 ? 1.6 : 1) * share;
-    const fan = this.buffs.boost > 0 ? [-0.17, 0, 0.17] : [0];
+    const dmg = SHOT * weapon.damage * this.power * share;
+    const fan = this.buffs.spread > 0 ? [-0.17, 0, 0.17] : [0];
     for (const f of fan) {
       if (weapon.kind === 'blade') this.addShot(x, y, f, 900, 20 * weapon.reach, dmg * 1.25, 'wave', true, 0.85 * weapon.reach);
       else for (let i = 0; i < weapon.count; i++) {
@@ -377,7 +360,7 @@ export class StarPilot implements StageEngine {
       this.crewCd = 0.34;
       for (let i = 0; i < this.crew; i++) {
         const [wx, wy] = this.wingAt(i);
-        this.shots.push({ x: wx + 20, y: wy, vx: 880, vy: 0, r: 5, damage: 3.6 * this.power * (this.buffs.rage > 0 ? 1.6 : 1), pierce: false, hit: new Set(), life: 1.3, look: 'shot', color: '#bae6fd' });
+        this.shots.push({ x: wx + 20, y: wy, vx: 880, vy: 0, r: 5, damage: 3.6 * this.power, pierce: false, hit: new Set(), life: 1.3, look: 'shot', color: '#bae6fd' });
       }
     }
   }
@@ -717,9 +700,9 @@ export class StarPilot implements StageEngine {
       const dx = this.x - c.x;
       const dy = this.y - c.y;
       const d = Math.hypot(dx, dy);
-      const reach = this.buffs.magnet > 0 ? 320 : 76;
+      const reach = this.buffs.tractor > 0 ? 320 : 76;
       if (d < reach) {
-        const pull = (this.buffs.magnet > 0 ? 760 : 380) * dt;
+        const pull = (this.buffs.tractor > 0 ? 760 : 380) * dt;
         c.x += (dx / (d || 1)) * pull;
         c.y += (dy / (d || 1)) * pull;
       }
@@ -768,23 +751,18 @@ export class StarPilot implements StageEngine {
   }
 
   private collect(kind: OrbitPower): void {
-    const tell: Record<OrbitPower, [string, string, string]> = {
-      shield: ['Glacier Yeti', 'Frost shield', '#38bdf8'],
-      rage: ['Ember Yeti', 'Hits harder', '#fb923c'],
-      magnet: ['Midas Yeti', 'Pulls in coins', '#fbbf24'],
-      heal: ['Blossom Yeti', '+40 health', '#4ade80'],
-      slow_mo: ['Dream Yeti', 'Slow-mo stored', '#c4b5fd'],
-      mega_shot: ['Storm Yeti', 'Mega blast stored', '#facc15'],
-      triple_shot: [this.weapon.kind === 'blade' ? 'Ronin Yeti' : 'Tide Yeti', 'Three-way fire', '#7dd3fc'],
-    };
-    if (kind === 'shield') this.buffs.shield = 10;
-    else if (kind === 'rage') this.buffs.rage = 9;
-    else if (kind === 'magnet') this.buffs.magnet = 11;
-    else if (kind === 'triple_shot') this.buffs.boost = 10;
-    else if (kind === 'heal') this.hp = Math.min(this.maxHp, this.hp + 40);
-    else this.stored = kind;
-    this.banner.show(tell[kind][0], tell[kind][1], tell[kind][2], 1.1);
-    this.fx.ring(this.x, this.y, 110, tell[kind][2], 0.4);
+    const { name, gives, color, lasts } = POWER_UPS[kind];
+    if (kind === 'drones') this.crew = applyCrew(this.crew, { op: 'add', value: 3 });
+    else if (kind === 'bot') this.hp = Math.min(this.maxHp, this.hp + 40);
+    else if (kind === 'nova') {
+      this.clearShots(this.x, this.y, 1400);
+      this.blast(this.x, this.y, 1400, 95);
+      this.fx.ring(VIEW_W / 2, 360, 620, color, 0.6);
+      this.fx.shake = 16;
+      soundEngine.playExplosion();
+    } else this.buffs[kind] = lasts;
+    this.banner.show(name, gives, color, 1.3);
+    this.fx.ring(this.x, this.y, 110, color, 0.4);
     soundEngine.playPickup('power');
   }
 
@@ -810,8 +788,8 @@ export class StarPilot implements StageEngine {
   /** Returns false when the ship cannot be hit right now. */
   private hurt(damage: number, x: number, y: number): boolean {
     if (this.invuln > 0 || this.ending > 0 || this.calm) return false;
-    if (this.buffs.shield > 0) {
-      this.buffs.shield = 0;
+    if (this.buffs.field > 0) {
+      this.buffs.field = 0;
       this.invuln = 0.9;
       this.fx.ring(this.x, this.y, 90, '#38bdf8');
       soundEngine.playIceShatter();
@@ -901,12 +879,7 @@ export class StarPilot implements StageEngine {
   hud(): StageHud {
     const { buffs } = this;
     const effects: StageHud['effects'] = [];
-    const add = (kind: PowerUp2DKind, left: number, total: number) => left > 0 && effects.push({ kind, left, total });
-    add('shield', buffs.shield, 10);
-    add('rage', buffs.rage, 9);
-    add('magnet', buffs.magnet, 11);
-    add(weaponBoostKind(this.hero.characterId), buffs.boost, 10);
-    add('slow_mo', buffs.slow, 5);
+    for (const k of ['field', 'spread', 'tractor'] as const) if (buffs[k] > 0) effects.push({ kind: k, left: buffs[k], total: POWER_UPS[k].lasts });
     return {
       hp: this.hp, maxHp: this.maxHp, timeLeft: Math.max(0, this.timeLeft), score: Math.round(this.score), coins: this.coins,
       coinGoal: this.level.targetCollectibles, charge: this.charge, goal: this.goalText(),
@@ -914,7 +887,7 @@ export class StarPilot implements StageEngine {
       place: `Crew ${this.crew}`,
       lap: this.chain > 2 ? `${this.chain} chain` : undefined,
       boss: this.boss && !this.boss.dead ? { name: this.level.boss?.name ?? 'Boss', hp: Math.ceil(Math.max(0, this.boss.hp)), maxHp: this.boss.maxHp } : undefined,
-      effects, stored: this.stored,
+      effects,
       marks: this.map.spawns.filter((s) => s.kind === 'pick').map((s) => ({ at: s.at / this.map.length, color: '#7dd3fc' })),
     };
   }
@@ -985,10 +958,6 @@ export class StarPilot implements StageEngine {
     this.fx.draw(ctx);
     ctx.restore();
     if (this.level.signatureMechanic === 'night_visibility') drawNightVeil(ctx, this.x + 120, this.y, VIEW_W, VIEW_H, 0.6);
-    if (this.buffs.slow > 0) {
-      ctx.fillStyle = `rgba(139,92,246,${Math.min(0.16, this.buffs.slow * 0.1)})`;
-      ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    }
     if (this.hurtT > 0) {
       ctx.fillStyle = `rgba(244,63,94,${this.hurtT * 0.6})`;
       ctx.fillRect(0, 0, VIEW_W, VIEW_H);
@@ -1005,7 +974,7 @@ export class StarPilot implements StageEngine {
     if (blink) ctx.globalAlpha = 0.45;
     drawShip(ctx, this.hero, { ...look, x: this.x, y: this.y, roll: this.rollT > 0 ? (1 - this.rollT / 0.5) * Math.PI * 2 : 0 });
     ctx.restore();
-    const bubble = this.guard > 0 ? '#fde68a' : this.buffs.shield > 0 ? '#38bdf8' : null;
+    const bubble = this.guard > 0 ? '#fde68a' : this.buffs.field > 0 ? '#38bdf8' : null;
     if (bubble) {
       ctx.lineWidth = 4 + Math.sin(t * 8) * 1.5;
       ctx.strokeStyle = bubble;

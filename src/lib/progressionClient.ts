@@ -1,5 +1,6 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
 import type { ProfileDraft } from '../data/profile';
+import type { PlayerPrefs } from '../data/prefs';
 import { applyRunToJourney, buyGear, saveProfile, keepTape, type GearKind, type RunReport, type RunStats } from '../data/journey';
 import type {
   FrostwellSaveState,
@@ -21,6 +22,7 @@ import {
 
 const GUEST_STORAGE_KEY = 'yeti_flurry_guest_progress_v1';
 const PENDING_QUEUE_KEY = 'yeti_flurry_pending_saves_v1';
+const PENDING_POSTS_KEY = 'frosti_pending_posts_v1';
 
 // Security: the session token stays in memory, never in localStorage. An HttpOnly cookie the page cannot read renews it.
 let inMemorySessionToken: string | null = null;
@@ -40,6 +42,8 @@ export interface PendingLevelSave {
   dailyDate?: string;
   playerName?: string;
   queuedAt: string;
+  /** Wallet that earned it; another wallet never receives it. */
+  owner?: string | null;
 }
 
 export interface SaveResult {
@@ -202,9 +206,69 @@ function loadPendingQueue(): PendingLevelSave[] {
   }
 }
 
-/** True while finished levels still wait in this browser for the server. */
+/** Any other change the server has not taken yet: runs, songs, the player card, settings. */
+interface PendingPost { url: string; body: Record<string, unknown>; owner: string | null }
+
+function loadPendingPosts(): PendingPost[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(PENDING_POSTS_KEY) ?? '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function savePendingPosts(posts: PendingPost[]): void {
+  try {
+    if (posts.length === 0) localStorage.removeItem(PENDING_POSTS_KEY);
+    else localStorage.setItem(PENDING_POSTS_KEY, JSON.stringify(posts.slice(-40)));
+  } catch {
+    // Storage is full or blocked
+  }
+}
+
+/** Only the newest of these matters. */
+const LATEST_ONLY = ['/progress/profile', '/progress/prefs', '/progress/select-yeti'];
+const isMine = (owner: string | null | undefined): boolean => !owner || owner === inMemoryWalletAddress;
+
+/** True while anything of this player's still waits in this browser for the server. */
 export function hasPendingSaves(): boolean {
-  return loadPendingQueue().length > 0;
+  return [...loadPendingQueue(), ...loadPendingPosts()].some((item) => isMine(item.owner));
+}
+
+/** Sends a change, or keeps it here to send again once the server answers. Null when the server says no. */
+async function sendOrQueue<T>(url: string, body: Record<string, unknown>): Promise<T | 'queued' | null> {
+  const owner = inMemoryWalletAddress;
+  const waiting = () => loadPendingPosts().filter((p) => !(LATEST_ONLY.includes(url) && p.url === url && p.owner === owner));
+  try {
+    const res = await authedFetch(url, body);
+    if (res.ok) {
+      savePendingPosts(waiting());
+      return (await res.json()) as T;
+    }
+    if (res.status < 500 && res.status !== 429) return null;
+  } catch {
+    // Offline
+  }
+  savePendingPosts([...waiting(), { url, body, owner }]);
+  return 'queued';
+}
+
+async function flushPendingPosts(): Promise<PlayerProgressDoc | null> {
+  let latest: PlayerProgressDoc | null = null;
+  for (const post of loadPendingPosts()) {
+    if (!isMine(post.owner)) continue;
+    try {
+      const res = await authedFetch(post.url, post.body);
+      if (res.ok) latest = ((await res.json()) as { player?: PlayerProgressDoc }).player ?? latest;
+      else if (res.status >= 500 || res.status === 429 || res.status === 401) break;
+    } catch {
+      break;
+    }
+    const sent = JSON.stringify(post);
+    savePendingPosts(loadPendingPosts().filter((p) => JSON.stringify(p) !== sent));
+  }
+  return latest;
 }
 
 function savePendingQueue(queue: PendingLevelSave[]): void {
@@ -378,14 +442,8 @@ export async function saveSelectedYetiCloud(selectedYeti: string): Promise<Playe
     saveGuestProgress(guest);
     return guest;
   }
-  try {
-    const res = await authedFetch('/progress/select-yeti', { selectedYeti: rid });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { player?: PlayerProgressDoc };
-    return data.player || null;
-  } catch {
-    return null;
-  }
+  const sent = await sendOrQueue<{ player?: PlayerProgressDoc }>('/progress/select-yeti', { selectedYeti: rid });
+  return sent && sent !== 'queued' ? sent.player ?? null : null;
 }
 
 export async function unlockCharacterCloud(
@@ -442,13 +500,10 @@ export async function submitRun(currentDoc: PlayerProgressDoc, run: RunStats): P
     saveGuestProgress(local.player);
     return local;
   }
-  try {
-    const res = await authedFetch('/progress/run', run);
-    if (res.ok) return (await res.json()) as { player: PlayerProgressDoc; report: RunReport };
-  } catch {
-    // Offline: the player still sees the result of this run
-  }
-  return local;
+  const id = `run_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const sent = await sendOrQueue<{ player: PlayerProgressDoc; report: RunReport }>('/progress/run', { ...run, id });
+  // Offline: the player still sees the result, and the run is sent later
+  return sent && sent !== 'queued' ? sent : local;
 }
 
 /** Spends coins on an upgrade. Null when it could not be bought. */
@@ -468,32 +523,31 @@ export async function buyUpgrade(currentDoc: PlayerProgressDoc, kind: GearKind):
 
 /** Saves the player card. Null when it could not be saved. */
 export async function saveProfileCloud(currentDoc: PlayerProgressDoc, profile: ProfileDraft): Promise<PlayerProgressDoc | null> {
+  const next = saveProfile(currentDoc, profile);
   if (!inMemorySessionToken) {
-    const next = saveProfile(currentDoc, profile);
     if (next) saveGuestProgress(next);
     return next;
   }
-  try {
-    const res = await authedFetch('/progress/profile', { profile });
-    return res.ok ? ((await res.json()) as { player: PlayerProgressDoc }).player : null;
-  } catch {
-    return null;
-  }
+  const sent = await sendOrQueue<{ player: PlayerProgressDoc }>('/progress/profile', { profile });
+  return sent === 'queued' ? next : sent?.player ?? null;
+}
+
+/** Shares this device's settings with the player's others. Null when they are still waiting to be sent. */
+export async function savePrefsCloud(prefs: PlayerPrefs): Promise<PlayerProgressDoc | null> {
+  if (!inMemorySessionToken) return null;
+  const sent = await sendOrQueue<{ player: PlayerProgressDoc }>('/progress/prefs', { prefs });
+  return sent && sent !== 'queued' ? sent.player : null;
 }
 
 /** Keeps or removes a song. Null when it could not be saved. */
 export async function saveTapeCloud(currentDoc: PlayerProgressDoc, tape: string, keep: boolean): Promise<PlayerProgressDoc | null> {
+  const next = keepTape(currentDoc, tape, keep);
   if (!inMemorySessionToken) {
-    const next = keepTape(currentDoc, tape, keep);
     if (next) saveGuestProgress(next);
     return next;
   }
-  try {
-    const res = await authedFetch('/progress/tape', { tape, keep });
-    return res.ok ? ((await res.json()) as { player: PlayerProgressDoc }).player : null;
-  } catch {
-    return null;
-  }
+  const sent = await sendOrQueue<{ player: PlayerProgressDoc }>('/progress/tape', { tape, keep });
+  return sent === 'queued' ? next : sent?.player ?? null;
 }
 
 export async function submitLevelComplete(
@@ -528,6 +582,7 @@ export async function submitLevelComplete(
     dailyDate: metrics.dailyDate || getTodayUtcDateString(),
     playerName: metrics.playerName,
     queuedAt: new Date().toISOString(),
+    owner: inMemoryWalletAddress,
   };
 
   try {
@@ -596,12 +651,16 @@ export async function submitLevelComplete(
 export async function flushPendingLevelSaves(): Promise<PlayerProgressDoc | null> {
   if (!inMemorySessionToken) return null;
   const queue = loadPendingQueue();
-  if (queue.length === 0) return null;
+  if (queue.length === 0) return flushPendingPosts();
 
   const remaining: PendingLevelSave[] = [];
   let latestPlayer: PlayerProgressDoc | null = null;
 
   for (const item of queue) {
+    if (!isMine(item.owner)) {
+      remaining.push(item);
+      continue;
+    }
     try {
       const res = await authedFetch('/progress/level-complete', item);
       if (res.ok) {
@@ -617,7 +676,7 @@ export async function flushPendingLevelSaves(): Promise<PlayerProgressDoc | null
   }
 
   savePendingQueue(remaining);
-  return latestPlayer;
+  return (await flushPendingPosts()) ?? latestPlayer;
 }
 
 export async function saveFrostwellProgress(

@@ -47,15 +47,16 @@ Every run in every game becomes a **Frost Tape**: a lofi track made from what ha
 
 ## What makes it work
 
-- **Eight heroes**, each with one weapon and one special move of their own.
+- **Eight heroes**, each with three weapons to choose from and a special move of their own.
 - **Reasons to return:** daily missions, a seven-day streak, hero mastery, upgrades and a prize chest every third run.
-- **Mystic yetis:** every power-up is a yeti with its own look and gift, from shields to slow motion.
+- **Power-ups made for each game:** oil slicks and snow chains in the races, a rocket pack in the chase, a cloak on the station.
+- **Try before you wear:** every hat, scarf, outfit and trail is shown on your own hero.
 - **Phone and computer:** on-screen joystick or arrows on a phone, keyboard on a computer.
 - **Older devices:** built to open on phones and browsers from about 2020 on, even when private windows block storage.
 - **Wallet optional:** all six games are free to play without one.
 - **Challenge links:** send a friend your score and dare them to beat it.
 - **Player card:** pick a name, picture, colour and favourite game on the Heroes page, and earn titles by playing.
-- **One save on every device:** sign once with the same wallet on a phone and a computer, and both share the same progress.
+- **One save on every device:** sign once with the same wallet on a phone and a computer, and progress, heroes, weapons and settings stay in step by themselves.
 
 ## How it uses Sui
 

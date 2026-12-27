@@ -482,8 +482,14 @@ export type LevelId =
 
 export type LevelKind = 'regular' | 'boss' | 'bonus' | 'endless' | 'daily';
 
-export type StrategicPowerUpKind = 'shield' | 'rage' | 'magnet' | 'heal';
-export type PowerUp2DKind = StrategicPowerUpKind | 'slow_mo' | 'mega_shot' | 'frost_blade' | 'triple_shot';
+/** Every game has its own set; see data/powerUps.ts. */
+export type PowerUp2DKind =
+  | 'chains' | 'plow' | 'turbo' | 'oil' | 'wrench'
+  | 'board' | 'boots' | 'jetpack' | 'magnet' | 'flare'
+  | 'drones' | 'spread' | 'field' | 'nova' | 'bot' | 'tractor'
+  | 'cocoa' | 'lantern' | 'armor' | 'rune' | 'horn'
+  | 'vest' | 'adrenaline' | 'grenade' | 'medkit' | 'crate' | 'loot'
+  | 'suit' | 'cloak' | 'scanner' | 'emp' | 'oxygen' | 'glove';
 
 export interface PowerUpPlacement {
   id: string;
@@ -495,10 +501,6 @@ export interface PowerUpPlacement {
   riskySidePath?: boolean;
   /** Only populated on endless mode. */
   respawnSeconds?: number;
-}
-
-export interface PowerUp2DPlacement extends Omit<PowerUpPlacement, 'kind'> {
-  kind: PowerUp2DKind;
 }
 
 export interface BossConfig {
@@ -639,7 +641,6 @@ export interface LevelConfig {
   maxPlausibleScore: number;
   /** Strategic hand-placed power-ups (2-4 per level, never random scatter) */
   powerUps: PowerUpPlacement[];
-  powerUps2D?: PowerUp2DPlacement[];
   boss?: BossConfig;
   unlockRequirement?: {
     type: 'level_complete';

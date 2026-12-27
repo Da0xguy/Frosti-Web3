@@ -30,6 +30,7 @@ import {
 } from '../src/data/levelConfigs';
 import { readShelf } from '../src/data/tapes';
 import { readProfile } from '../src/data/profile';
+import { readPrefs } from '../src/data/prefs';
 import { applyRunToJourney, buyGear, keepTape, readJourney, saveProfile, type GearKind } from '../src/data/journey';
 import {
   CHARACTER_ROSTER,
@@ -295,6 +296,9 @@ function adoptDevice(req: Request, res: Response, player: PlayerProgressDoc): vo
   addCookie(res, `${DEVICE_COOKIE}=; Path=/auth; HttpOnly; SameSite=Strict; Max-Age=0`);
 }
 
+/** Runs counted lately, by save and run id. */
+const seenRuns = new Set<string>();
+
 function mergeJourney(player: PlayerProgressDoc, from: Partial<PlayerProgressDoc>): void {
   const mine = readJourney(player.journey);
   const theirs = readJourney(from.journey);
@@ -306,6 +310,7 @@ function mergeJourney(player: PlayerProgressDoc, from: Partial<PlayerProgressDoc
   mine.runs = Math.max(mine.runs, theirs.runs);
   mine.tapes = readShelf([...theirs.tapes, ...mine.tapes]);
   if (theirs.profile && theirs.profile.at > (mine.profile?.at ?? -1)) mine.profile = theirs.profile;
+  if (theirs.prefs && theirs.prefs.at > (mine.prefs?.at ?? -1)) mine.prefs = theirs.prefs;
   player.journey = mine;
 }
 
@@ -810,6 +815,9 @@ export function registerProgressionRoutes(app: express.Express): void {
   app.post('/progress/run', requireWalletAuth, (req: AuthedRequest, res) => {
     const addr = req.walletAddress!;
     const body = (req.body || {}) as Record<string, unknown>;
+    // A run sent again after a lost reply counts once
+    const runId = typeof body.id === 'string' ? `${addr}:${body.id.slice(0, 40)}` : '';
+    if (runId && seenRuns.has(runId)) return res.json({ player: getOrCreatePlayer(addr), report: null });
     const game = String(body.game) as ProgressionGameKey;
     const level = String(body.level) as LevelId;
     if (!PROGRESSION_GAME_KEYS.includes(game) || !VALID_LEVEL_IDS.has(level)) {
@@ -845,6 +853,10 @@ export function registerProgressionRoutes(app: express.Express): void {
     );
     next.lastLogin = new Date().toISOString();
     savePlayer(next);
+    if (runId) {
+      seenRuns.add(runId);
+      if (seenRuns.size > 2000) seenRuns.delete(seenRuns.values().next().value!);
+    }
     return res.json({ player: next, report });
   });
 
@@ -873,6 +885,18 @@ export function registerProgressionRoutes(app: express.Express): void {
     const draft = readProfile((req.body as { profile?: unknown } | undefined)?.profile);
     const next = draft && saveProfile(getOrCreatePlayer(req.walletAddress!), draft);
     if (!next) return res.status(400).json({ error: 'That name cannot be used.' });
+    savePlayer(next);
+    return res.json({ player: next });
+  });
+
+  // 4f. POST /progress/prefs — weapons, colours and control settings, newest wins
+  app.post('/progress/prefs', requireWalletAuth, (req: AuthedRequest, res) => {
+    const prefs = readPrefs((req.body as { prefs?: unknown } | undefined)?.prefs);
+    if (!prefs) return res.status(400).json({ error: 'Those settings cannot be read.' });
+    const player = getOrCreatePlayer(req.walletAddress!);
+    const journey = readJourney(player.journey);
+    if (prefs.at < (journey.prefs?.at ?? 0)) return res.json({ player });
+    const next = { ...player, journey: { ...journey, prefs } };
     savePlayer(next);
     return res.json({ player: next });
   });

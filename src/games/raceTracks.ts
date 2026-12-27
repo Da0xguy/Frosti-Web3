@@ -46,7 +46,7 @@ export interface RaceFeature {
   /** Number gates: how the coins in hand change. A negative `mul` divides. */
   op?: 'add' | 'mul';
   value?: number;
-  power?: 'shield' | 'magnet' | 'heal' | 'rage' | 'slow_mo' | 'mega_shot' | 'triple_shot';
+  power?: 'chains' | 'plow' | 'turbo' | 'oil' | 'wrench';
 }
 
 /** Most a doubling gate can add, so late laps stay honest. */
@@ -315,7 +315,7 @@ function rng(seed: number): () => number {
   };
 }
 
-const POWERS: NonNullable<RaceFeature['power']>[] = ['shield', 'magnet', 'heal', 'triple_shot', 'rage', 'mega_shot', 'slow_mo'];
+const POWERS: NonNullable<RaceFeature['power']>[] = ['turbo', 'oil', 'plow', 'wrench', 'chains'];
 const cache = new Map<string, RaceTrack>();
 
 export function buildRaceTrack(level: number, calm = false): RaceTrack {
@@ -339,7 +339,9 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
     }
   };
   let power = n;
-  const nextPower = () => POWERS[power++ % POWERS.length];
+  // A time trial has nobody to trip and nothing to smash
+  const icy = !calm && layout.beats.includes('ice');
+  const nextPower = () => (calm ? 'turbo' : icy && power++ % 2 ? 'chains' : POWERS[power++ % POWERS.length]);
 
   beats.forEach((beat, i) => {
     const x = START_X + 500 + i * BEAT;

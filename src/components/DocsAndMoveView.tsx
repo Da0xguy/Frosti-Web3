@@ -1,34 +1,19 @@
-import React, { useState } from 'react';
-import { ArrowUpRight, Check, Copy } from 'lucide-react';
+import React from 'react';
 import type { CharacterId } from '../types';
 import { PLAYABLE_GAME_MODES } from '../data/gameCatalog';
 import { REGULAR_LEVELS } from '../data/levelCount';
 import { COMING_SOON } from '../data/comingSoon';
 import { getControls } from '../data/weapons';
-import profileContract from '../../contracts/yeti_flurry_rush/sources/player_profile.move?raw';
-import published from '../../contracts/yeti_flurry_rush/Published.toml?raw';
-
-const PACKAGE_ID = published.match(/published-at = "(0x[0-9a-f]+)"/)?.[1] ?? '';
+import { POWER_UPS } from '../data/powerUps';
+import type { PowerUp2DKind } from '../types';
+import { MysticYetiIcon } from './MysticYetiIcon';
 
 const SAVES = [
   { title: 'Game progress', body: 'Your player card, levels, coins, missions, upgrades and kept songs save to the Frosti database after every run. No wallet or fee needed.' },
-  { title: 'Wallet sign-in', body: 'Sign one free message and that progress moves to your wallet, ready on any device. Sign once on each phone or computer you play on.' },
-  { title: 'Hero on Sui', body: 'Save your hero from the Heroes page and it becomes a PlayerProfile object that you own on Sui Devnet.' },
-  { title: 'Backup on Walrus', body: 'The same save sends a copy of your hero to Walrus storage, and your Sui profile keeps the link to it.' },
+  { title: 'The same save everywhere', body: 'Connect your wallet and sign one free message on each phone or computer you use. After that your progress, heroes, weapons, colours and control settings stay in step by themselves.' },
 ];
 
 export const DocsAndMoveView: React.FC<{ characterId: CharacterId }> = ({ characterId }) => {
-  const [copied, setCopied] = useState(false);
-  const copyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(profileContract);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard can be blocked; the code is still selectable
-    }
-  };
-
   return (
     <div className="mx-auto max-w-[1000px] space-y-14 pb-8">
       <header>
@@ -54,6 +39,29 @@ export const DocsAndMoveView: React.FC<{ characterId: CharacterId }> = ({ charac
       </header>
 
       <section>
+        <h2 className="font-display text-3xl text-white">Power-ups</h2>
+        <p className="mt-3 max-w-2xl text-base text-slate-300">Look for the little yetis carrying gear. Each game has its own set.</p>
+        <div className="mt-6 space-y-8">
+          {PLAYABLE_GAME_MODES.map((g) => (
+            <div key={g.id}>
+              <h3 className="font-display text-lg text-white">{g.name}</h3>
+              <ul className="mt-3 grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+                {(Object.keys(POWER_UPS) as PowerUp2DKind[]).filter((kind) => POWER_UPS[kind].mode === g.id).map((kind) => (
+                  <li key={kind} className="flex items-center gap-3">
+                    <MysticYetiIcon kind={kind} className="h-14 w-14 shrink-0" />
+                    <span className="text-sm text-slate-300">
+                      <b className="block text-base" style={{ color: POWER_UPS[kind].color }}>{POWER_UPS[kind].name}</b>
+                      {POWER_UPS[kind].gives}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      </section>
+
+      <section>
         <h2 className="font-display text-3xl text-white">Where your progress lives</h2>
         <dl className="mt-6 grid gap-x-10 gap-y-6 sm:grid-cols-2">
           {SAVES.map((s) => (
@@ -63,30 +71,6 @@ export const DocsAndMoveView: React.FC<{ characterId: CharacterId }> = ({ charac
             </div>
           ))}
         </dl>
-      </section>
-
-      <section>
-        <h2 className="font-display text-3xl text-white">The smart contract</h2>
-        <p className="mt-3 max-w-2xl text-base text-slate-300">This is the contract that holds hero profiles, published on Sui Devnet. Only the wallet that created a profile can update it.</p>
-        <a
-          href={`https://suiscan.xyz/devnet/object/${PACKAGE_ID}`}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-4 inline-flex min-h-[44px] items-center gap-2 break-all font-mono text-sm text-sky-300 hover:text-white"
-        >
-          {PACKAGE_ID}
-          <ArrowUpRight className="h-4 w-4 shrink-0" />
-        </a>
-        <div className="mt-3 overflow-hidden rounded-2xl bg-[#050E1C]">
-          <div className="flex items-center justify-between gap-4 bg-[#0D1C30] px-4 py-2">
-            <span className="truncate font-mono text-sm text-white">player_profile.move</span>
-            <button type="button" onClick={copyCode} className="inline-flex min-h-[44px] shrink-0 items-center gap-2 px-2 text-sm font-bold text-sky-300 hover:text-white cursor-pointer">
-              {copied ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
-              {copied ? 'Copied' : 'Copy code'}
-            </button>
-          </div>
-          <pre tabIndex={0} aria-label="Contract source code" className="max-h-[460px] overflow-auto p-4 font-mono text-xs leading-relaxed text-slate-200">{profileContract}</pre>
-        </div>
       </section>
 
       <section>

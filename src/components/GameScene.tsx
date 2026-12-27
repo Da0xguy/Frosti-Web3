@@ -1,3 +1,4 @@
+import { getHeroWeapon, getStarterWeapon } from '../data/weapons';
 import React, { useRef } from 'react';
 import type { CharacterId, GameModeId, YetiColorId } from '../types';
 import {
@@ -101,6 +102,7 @@ export const GameScene: React.FC<GameSceneProps> = ({ mode, characterId, colorwa
           g.scale(p.k * 0.92, p.k * 0.92);
           const way = getYetiColorway(colorwayId);
           drawRearBuggy(g, {
+            weapon: i === 0 ? getHeroWeapon(c.id) : getStarterWeapon(c.id),
             characterId: c.id, customColors: i === 0 && characterId === 'lofi_yeti' ? { furHex: way.furHex, accentHex: way.accentHex } : undefined,
             paint: c.paint, t: t + i, wheel: t * 22, steer: c.steer, throttle: 1, boost: c.boost, pose: 'guard', act: 0,
           });

@@ -1,4 +1,7 @@
+import type { PowerUp2DKind } from '../types';
 import { getHeroWeapon } from '../data/weapons';
+import { POWER_UPS } from '../data/powerUps';
+import { powerSprite } from './powerArt';
 import { drawBlade, drawGun } from './weaponArt';
 import type { CharacterId, CustomCharacterColors, YetiColorId } from '../types';
 import { getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
@@ -7,9 +10,7 @@ import { COSMETICS_CATALOG } from '../data/moveContracts';
 import {
   drawFoeArt,
   drawHeroArt,
-  MYSTIC_LOOKS,
   mixHex,
-  mysticSprite,
   type CharacterRig,
   type HeroLook,
   type HeroSpecies,
@@ -59,6 +60,8 @@ export interface StickmanDrawOptions {
   colorwayId?: YetiColorId;
   customColors?: CustomCharacterColors;
   hatId?: string;
+  /** Snow kicked up while running; the player's own when left out. */
+  trailId?: string;
   scarfId?: string;
   outfitId?: string;
   customStroke?: string;
@@ -90,7 +93,7 @@ function lerp(a: number, b: number, t: number): number {
 
 export function drawPowerUpIcon(
   ctx: CanvasRenderingContext2D,
-  kind: 'drop' | 'gem' | 'medkit' | 'shield' | 'rage' | 'magnet' | 'slow_mo' | 'mega_shot' | 'frost_blade' | 'triple_shot',
+  kind: 'drop' | 'gem' | PowerUp2DKind,
   x: number,
   y: number,
   animTime: number
@@ -151,9 +154,8 @@ export function drawPowerUpIcon(
     return;
   }
 
-  // Every power-up is a mystic yeti in a glowing frame
-  const mystic = kind === 'medkit' ? 'heal' : kind;
-  const { ring } = MYSTIC_LOOKS[mystic];
+  // Every power-up is an item from this game, carried by a mystic yeti
+  const { color: ring } = POWER_UPS[kind];
   const pulse = 30 + Math.sin(animTime * 6) * 3;
   const aura = ctx.createRadialGradient(0, 0, 12, 0, 0, pulse + 8);
   aura.addColorStop(0, ring);
@@ -165,7 +167,7 @@ export function drawPowerUpIcon(
   ctx.fill();
   ctx.globalAlpha /= 0.55;
   const size = 58 + Math.sin(animTime * 3) * 1.5;
-  ctx.drawImage(mysticSprite(mystic), -size / 2, -size / 2 - 1, size, size);
+  ctx.drawImage(powerSprite(kind), -size / 2, -size / 2 - 1, size, size);
   // A glint circles the frame so it reads from across the stage
   const g = animTime * 2.4 + x * 0.01;
   ctx.fillStyle = 'rgba(255,255,255,0.95)';
@@ -364,6 +366,49 @@ function moodForPose(pose: StickmanPose): Mood {
   return 'chill';
 }
 
+let playerTrail = 'trail_powder';
+/** Sets the trail the player's hero leaves in every game. */
+export const setPlayerTrail = (id: string): void => { playerTrail = id; };
+
+function drawTrail(ctx: CanvasRenderingContext2D, id: string, x: number, y: number, facing: number, scale: number, t: number): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale * facing, scale);
+  const shards = id === 'trail_crystals';
+  const mist = id === 'trail_wellspring';
+  for (let i = 0; i < 11; i++) {
+    const p = (t * 1.5 + i / 11) % 1;
+    const lift = ((i * 37) % 23) * (shards ? 1.1 : 0.8) * Math.sin(p * Math.PI);
+    const size = (shards ? 6.5 : 4 + p * 6) * (0.7 + ((i * 13) % 7) / 12);
+    ctx.globalAlpha = (1 - p) * 0.85;
+    ctx.save();
+    ctx.translate(-10 - p * 74, -4 - lift);
+    ctx.beginPath();
+    if (shards) {
+      ctx.rotate(i + t * 3);
+      ctx.moveTo(0, -size * 1.4);
+      ctx.lineTo(size * 0.6, 0);
+      ctx.lineTo(0, size * 1.4);
+      ctx.lineTo(-size * 0.6, 0);
+      ctx.closePath();
+      ctx.fillStyle = i % 3 ? '#38bdf8' : '#e0f2fe';
+    } else if (mist) {
+      ctx.moveTo(0, -size * 1.3);
+      ctx.quadraticCurveTo(size, 0, 0, size * 0.8);
+      ctx.quadraticCurveTo(-size, 0, 0, -size * 1.3);
+      ctx.fillStyle = i % 3 ? '#5eead4' : '#ccfbf1';
+      ctx.shadowColor = '#2dd4bf';
+      ctx.shadowBlur = 7;
+    } else {
+      ctx.arc(0, 0, size, 0, Math.PI * 2);
+      ctx.fillStyle = '#f0f9ff';
+    }
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 export function drawStickmanCharacter(
   ctx: CanvasRenderingContext2D,
   opts: StickmanDrawOptions
@@ -381,6 +426,7 @@ export function drawStickmanCharacter(
     colorwayId = 'classic_lofi',
     customColors,
     hatId = 'hat_goggles',
+    trailId = playerTrail,
     scarfId = 'scarf_lofi',
     outfitId = 'outfit_hoodie',
     customStroke = '#f97316',
@@ -404,6 +450,7 @@ export function drawStickmanCharacter(
     hideNameplate = false,
     footing = 'planted',
   } = opts;
+  if (isLofiYeti && pose === 'run' && opts.footing !== 'airborne') drawTrail(ctx, trailId, x, y, facing, scale, animTime);
   const own = held === 'hero' ? getHeroWeapon(characterId) : null;
   const weapon = own ? (own.kind === 'blade' ? 'sword' : 'blaster') : held;
   const upperOnly =
@@ -977,7 +1024,7 @@ export function drawStickmanCharacter(
     const bladeLook = own?.kind === 'blade' ? own.look : 'sword';
     drawBlade(ctx, own?.color ?? (look ? accentColor : '#fb7185'), bladeLook);
     ctx.restore();
-    if (bladeLook === 'daggers') {
+    if (bladeLook === 'daggers' || bladeLook === 'sickles') {
       ctx.save();
       ctx.translate(leftArm.c.x, leftArm.c.y);
       ctx.rotate(cutting ? Math.PI - (lUpperArm + lForearm) + lag : 0.95);

@@ -12,6 +12,8 @@ type Ctx = CanvasRenderingContext2D;
 export interface MirrorCar { side: -1 | 1; gap: number; color: string; name: string }
 
 export interface CockpitLook {
+  /** Snow Plow fitted to the nose. */
+  plow?: boolean;
   characterId: CharacterId;
   customColors?: CustomCharacterColors;
   paint: string;
@@ -180,6 +182,23 @@ export function drawCockpit(ctx: Ctx, look: CockpitLook): void {
   }
 
   ctx.translate(0, jitter);
+
+  if (look.plow) {
+    // The Snow Plow's blade stands just ahead of the hood
+    ctx.beginPath();
+    ctx.moveTo(330, 540);
+    ctx.quadraticCurveTo(600, 446, 870, 540);
+    ctx.lineTo(842, 580);
+    ctx.quadraticCurveTo(600, 500, 358, 580);
+    ctx.closePath();
+    ctx.fillStyle = '#facc15';
+    ctx.fill();
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = INK;
+    ctx.stroke();
+    ctx.fillStyle = INK;
+    for (let i = -3; i <= 3; i++) ctx.fillRect(592 + i * 66, 506 + i * i * 4, 16, 20);
+  }
 
   // Hood
   ctx.save();

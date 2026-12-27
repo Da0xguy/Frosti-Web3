@@ -1,5 +1,5 @@
 import { getHeroWeapon } from '../data/weapons';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FlipHorizontal2 } from 'lucide-react';
 import type { CharacterId, CustomCharacterColors, YetiColorId } from '../types';
 import { getCharacterSpec } from '../data/gameCatalog';
@@ -15,11 +15,14 @@ interface HeroPreviewProps {
   hatId: string;
   scarfId: string;
   outfitId?: string;
+  trailId?: string;
+  /** Shows a move off whenever `key` changes. */
+  demo?: { move: Move; key: string };
   heightClass?: string;
   roleLabel?: string;
 }
 
-type Move = 'idle' | 'run' | 'jump' | 'attack' | 'cheer';
+export type Move = 'idle' | 'run' | 'jump' | 'attack' | 'cheer';
 
 const MOVES: { id: Move; label: string }[] = [
   { id: 'idle', label: 'Idle' },
@@ -62,6 +65,8 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
   hatId,
   scarfId,
   outfitId = 'outfit_hoodie',
+  trailId,
+  demo,
   heightClass = 'h-64',
   roleLabel,
 }) => {
@@ -70,6 +75,13 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
   const animKey = useRef({}).current;
   const moveStart = useRef<number | null>(null);
   const spec = getCharacterSpec(characterId);
+  const shownOff = useRef(demo?.key);
+  useEffect(() => {
+    if (!demo || shownOff.current === demo.key) return;
+    shownOff.current = demo.key;
+    moveStart.current = null;
+    setMove(demo.move);
+  }, [demo]);
   const { accentHex } = getRosterCharacter(characterId).colors;
 
   const canvasRef = useCanvasLoop((ctx, w, h, t) => {
@@ -134,6 +146,7 @@ export const HeroPreview: React.FC<HeroPreviewProps> = ({
       hatId,
       scarfId,
       outfitId,
+      trailId,
       hp: 1,
       maxHp: 1,
       hideNameplate: true,

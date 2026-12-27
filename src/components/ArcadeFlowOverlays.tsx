@@ -11,9 +11,10 @@ import {
   Timer,
   X,
 } from 'lucide-react';
-import type { CharacterId, GameModeId, LevelConfig, PowerUp2DKind } from '../types';
+import type { CharacterId, GameModeId, LevelConfig } from '../types';
 import { MysticYetiIcon } from './MysticYetiIcon';
 import { getControls, getHeroWeapon } from '../data/weapons';
+import { POWER_UPS } from '../data/powerUps';
 import { getGameModeSpec } from '../data/gameCatalog';
 
 const TUTORIAL_STORAGE_KEY = 'lofi_2d_tutorials_seen_v1';
@@ -48,20 +49,6 @@ export interface TutorialPromptItem {
   hint: string;
   accentHex?: string;
 }
-
-export const POWERUP_META: Record<
-  PowerUp2DKind,
-  { label: string; gives: string; colorClass: string }
-> = {
-  shield: { label: 'Glacier Yeti', gives: 'Frost shield', colorClass: 'text-sky-200 border-sky-400/40 bg-sky-500/10' },
-  rage: { label: 'Ember Yeti', gives: 'Hits harder', colorClass: 'text-orange-200 border-orange-400/40 bg-orange-500/10' },
-  magnet: { label: 'Midas Yeti', gives: 'Pulls in coins', colorClass: 'text-amber-200 border-amber-400/40 bg-amber-500/10' },
-  heal: { label: 'Blossom Yeti', gives: 'Restores health', colorClass: 'text-emerald-200 border-emerald-400/40 bg-emerald-500/10' },
-  slow_mo: { label: 'Dream Yeti', gives: 'Slows time', colorClass: 'text-violet-200 border-violet-300/50 bg-violet-500/15' },
-  mega_shot: { label: 'Storm Yeti', gives: 'Mega blast', colorClass: 'text-yellow-200 border-yellow-400/50 bg-yellow-500/15' },
-  frost_blade: { label: 'Ronin Yeti', gives: 'Weapon boost', colorClass: 'text-lime-200 border-lime-300/50 bg-lime-500/15' },
-  triple_shot: { label: 'Tide Yeti', gives: 'Weapon boost', colorClass: 'text-sky-200 border-sky-300/50 bg-sky-500/15' },
-};
 
 interface ArcadeBriefingOverlayProps {
   mode: GameModeId;
@@ -181,19 +168,20 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
         {uniquePowerUps.length > 0 && (
           <div className="space-y-1.5">
             <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Mystic yetis on this level
+              Power-ups on this level
             </span>
             <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
               {uniquePowerUps.map((pu) => {
-                const meta = POWERUP_META[pu.kind];
+                const meta = POWER_UPS[pu.kind];
                 return (
                   <div
                     key={pu.kind}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${meta.colorClass}`}
+                    className="inline-flex items-center gap-1.5 rounded-lg border bg-slate-900/60 px-2.5 py-1.5 text-xs font-semibold"
+                    style={{ color: meta.color, borderColor: `${meta.color}66` }}
                   >
                     <MysticYetiIcon kind={pu.kind} className="-my-1 h-9 w-9 shrink-0" />
                     <span className="leading-tight">
-                      {meta.label}
+                      {meta.name}
                       <span className="block text-[11px] font-medium opacity-80">{meta.gives}</span>
                     </span>
                   </div>

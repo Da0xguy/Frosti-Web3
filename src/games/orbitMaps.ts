@@ -5,7 +5,7 @@ import { VIEW_W } from './engine';
 
 export type OrbitGoal = 'gate' | 'hunt' | 'coins' | 'boss';
 export type OrbitFoeKind = 'drone' | 'weaver' | 'turret' | 'sniper' | 'bomber' | 'ram' | 'carrier';
-export type OrbitPower = 'shield' | 'rage' | 'magnet' | 'heal' | 'slow_mo' | 'mega_shot' | 'triple_shot';
+export type OrbitPower = 'drones' | 'spread' | 'field' | 'nova' | 'bot' | 'tractor';
 
 /** How a crew gate changes the number of wingmen. */
 export interface CrewPick { op: 'add' | 'mul'; value: number }
@@ -135,7 +135,7 @@ export function buildOrbitMap(level: number, calm = false): OrbitMap {
   const size = Math.floor(n / 7);
   const spawns: OrbitSpawn[] = [];
   const foe = (at: number, y: number, kind: OrbitFoeKind, phase = 0) => spawns.push({ at, y, kind: 'foe', foe: kind, phase });
-  const POWERS: OrbitPower[] = ['shield', 'triple_shot', 'magnet', 'rage', 'mega_shot', 'slow_mo'];
+  const POWERS: OrbitPower[] = ['drones', 'spread', 'nova', 'field'];
   let gate = 0;
 
   beats.forEach((b, i) => {
@@ -176,7 +176,7 @@ export function buildOrbitMap(level: number, calm = false): OrbitMap {
       const gap = 215 - t * 30 - late * 25;
       spawns.push({ at: at + beat * 0.3, y: Math.max(SKY_TOP + gap / 2, Math.min(SKY_BOTTOM - gap / 2, y)), kind: 'laser', gap, sway: n >= 24 ? 34 : 0 });
     } else if (b === 'g') spawns.push({ at: at + beat * 0.3, y: MID + (i % 2 ? 90 : -90), kind: 'well' });
-    else if (b === 'u') spawns.push({ at: at + 120, y, kind: 'power', power: calm ? 'magnet' : isBossLevel(n) ? 'heal' : POWERS[n % POWERS.length] });
+    else if (b === 'u') spawns.push({ at: at + 120, y, kind: 'power', power: calm ? 'tractor' : isBossLevel(n) ? 'bot' : POWERS[n % POWERS.length] });
     else if (b === 'x') {
       const pair = gate === 0 ? PICKS[0] : PICKS[(n + gate * 2) % PICKS.length];
       const flip = rand() > 0.5;
@@ -187,7 +187,7 @@ export function buildOrbitMap(level: number, calm = false): OrbitMap {
     }
   });
   // A heal waits near the end of long flights
-  if (!calm && n >= 6) spawns.push({ at: 700 + Math.floor(beats.length * 0.72) * beat, y: MID, kind: 'power', power: 'heal' });
+  if (!calm && n >= 6) spawns.push({ at: 700 + Math.floor(beats.length * 0.72) * beat, y: MID, kind: 'power', power: 'bot' });
   spawns.sort((a, b) => a.at - b.at);
 
   const length = 700 + beats.length * beat + VIEW_W * 0.5;

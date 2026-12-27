@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, Loader2, LogOut, RefreshCw, Wallet } from 'lucide-react';
+import { Check, ChevronDown, CloudUpload, Copy, Loader2, LogOut, RefreshCw, Wallet } from 'lucide-react';
 
 const short = (address: string): string => `${address.slice(0, 6)}…${address.slice(-4)}`;
 
@@ -12,10 +12,12 @@ interface WalletMenuProps {
   /** Set until this device has signed in and shares the wallet's save. */
   onSync?: () => void;
   syncing?: boolean;
+  /** Set once the player has a hero to keep on Sui. */
+  onSaveToSui?: () => void;
 }
 
 /** The connected wallet in the header, with a disconnect button that fits every screen. */
-export const WalletMenu: React.FC<WalletMenuProps> = ({ address, accounts, onSwitch, onDisconnect, onSync, syncing = false }) => {
+export const WalletMenu: React.FC<WalletMenuProps> = ({ address, accounts, onSwitch, onDisconnect, onSync, syncing = false, onSaveToSui }) => {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -93,6 +95,19 @@ export const WalletMenu: React.FC<WalletMenuProps> = ({ address, accounts, onSwi
             {copied ? <Check className="h-4 w-4 text-emerald-300" aria-hidden="true" /> : <Copy className="h-4 w-4 text-sky-300" aria-hidden="true" />}
             {copied ? 'Copied' : 'Copy address'}
           </button>
+          {onSaveToSui && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onSaveToSui();
+              }}
+              className={`${row} text-slate-100 hover:bg-white/10`}
+            >
+              <CloudUpload className="h-4 w-4 text-sky-300" aria-hidden="true" />
+              Save hero to Sui
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
