@@ -79,6 +79,8 @@ import {
 } from '../lib/stickmanRenderer';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
 import { GameScene } from './GameScene';
+import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverlays';
+import { Cinema } from '../lib/cinema';
 import { LevelSelectOverlay } from './LevelSelectOverlay';
 import { LevelCompleteOverlay } from './LevelCompleteOverlay';
 import { SaveStatusBadge } from './SaveStatusBadge';
@@ -839,8 +841,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   autoFireRef.current = mobilePrefs.autoFire;
 
   useEffect(() => {
-    onPlayingStateChange?.(phase === 'PLAYING' || phase === 'PAUSED' || (isMobileDevice && phase !== 'MENU'));
-  }, [isMobileDevice, phase, onPlayingStateChange]);
+    onPlayingStateChange?.(!onMenu);
+  }, [onMenu, onPlayingStateChange]);
 
   useEffect(() => {
     return () => {
@@ -910,7 +912,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
       }
       setPhase('PLAYING');
-    }, 1000);
+    }, 650);
     return () => window.clearInterval(timerId);
   }, [phase]);
 
@@ -1197,7 +1199,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       };
 
       soundEngine.playBell(1);
-      showBanner(
+      if (immediate) showBanner(
         lvl.title.toUpperCase(),
         lvl.objective,
         lvl.themeTintHex || '#2dd4bf',
@@ -4517,6 +4519,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
     };
 
+    const lens = new Cinema(selectedGameMode === 'stickman_brawl');
     const drawScene = (nowMs: number) => {
       const st = stateRef.current;
       const mode = st ? st.mode : selectedGameMode;
@@ -4524,6 +4527,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const footing = (f: FighterEntity): 'planted' | 'running' | 'airborne' =>
         !f.grounded ? 'airborne' : mode === 'stickman_run' || Math.abs(f.vx) > 40 ? 'running' : 'planted';
 
+      ctx.setTransform(canvas.width / CANVAS_W, 0, 0, canvas.height / CANVAS_H, 0, 0);
       ctx.save();
       ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
@@ -5290,6 +5294,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       for (let i = 0; i < steps; i++) stepPhysics(dt / steps);
       if (stateRef.current?.phase === 'PLAYING') fxRef.current?.update(dt);
       drawScene(ts);
+      if (stateRef.current && stateRef.current.phase !== 'MENU') lens.draw(ctx, activeLevelRef.current?.theme, CANVAS_W, CANVAS_H, ts / 1000);
 
       hudSyncAcc += dt;
       if (hudSyncAcc >= 0.08 && stateRef.current) {
@@ -5448,7 +5453,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
     >
       {/* === DEDICATED MOBILE STATUS STRIP ABOVE CANVAS (hidden when using clean mobile in-game overlay) === */}
-      {dockControlsBelow && phase !== 'MENU' && !isMobileInGame && (
+      {dockControlsBelow && phase !== 'MENU' && phase !== 'BRIEFING' && !isMobileInGame && (
         <div className="space-y-1.5">
           <div className="arcade-hud rounded-xl px-2.5 py-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -5577,7 +5582,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             : 'min-h-[460px] sm:min-h-0 sm:aspect-[16/9] rounded-2xl border border-slate-800'
         }`}
         // The whole frame stays on screen while playing
-        style={!activeFullscreen && !isMobileInGame && !isTouchUI && phase !== 'MENU' ? { maxWidth: 'max(640px, calc((100dvh - 170px) * 16 / 9))', marginInline: 'auto' } : undefined}
+        style={!activeFullscreen && !isMobileInGame && !isTouchUI && phase !== 'MENU' ? { maxWidth: 'max(640px, calc((100dvh - 96px) * 16 / 9))', marginInline: 'auto' } : undefined}
       >
         {phase === 'PLAYING' && (
           <div className="pointer-events-none absolute inset-x-0 bottom-3 z-20 flex justify-center">
@@ -5586,8 +5591,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         )}
         <canvas
           ref={canvasRef}
-          width={CANVAS_W}
-          height={CANVAS_H}
+          width={isMobileDevice ? CANVAS_W : CANVAS_W * 1.5}
+          height={isMobileDevice ? CANVAS_H : Math.round(CANVAS_H * 1.5)}
           onPointerDown={(e) => {
             if (!isTouchUI || phase !== 'PLAYING' || selectedGameMode !== 'stickman_run') return;
             try {
@@ -5630,11 +5635,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               releaseJumpCut();
             }
           }}
-          className={`absolute inset-0 h-full w-full object-contain touch-none ${phase === 'MENU' ? 'hidden' : 'block'}`}
+          className={`stage-lens absolute inset-0 h-full w-full object-contain touch-none ${phase === 'BRIEFING' ? 'is-opening' : ''} ${phase === 'MENU' ? 'hidden' : 'block'}`}
         />
 
         {/* === MOBILE IN-GAME MINIMAL CORNER HUD (single ☰ menu button + compact stats) === */}
-        {phase !== 'MENU' && isMobileInGame && (
+        {phase !== 'MENU' && phase !== 'BRIEFING' && isMobileInGame && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))]">
             <div className="flex items-center gap-2 rounded-xl border border-sky-400/30 bg-[#061224]/75 px-2.5 py-1.5 text-[11px] font-bold tabular-nums">
               {activeLevelRef.current && (
@@ -5775,7 +5780,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         )}
 
         {/* === IN-GAME ARCADE MINI-HUD (Desktop Only) === */}
-        {phase !== 'MENU' && !dockControlsBelow && !isMobileInGame && (
+        {phase !== 'MENU' && phase !== 'BRIEFING' && !dockControlsBelow && !isMobileInGame && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 p-2 sm:p-4 bg-gradient-to-b from-[#040c18]/85 via-[#040c18]/35 to-transparent">
             {/* Left: Player HP & Mode Progress */}
             <div className="pointer-events-auto min-w-[170px] sm:min-w-[225px] arcade-hud px-2.5 sm:px-3 py-1.5 sm:py-2 space-y-1">
@@ -6000,76 +6005,27 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           />
         )}
         {phase === 'BRIEFING' && activeLevelRef.current && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#040B16]/90 p-3 sm:p-5">
-            <div
-              className="w-full max-w-lg arcade-panel rounded-2xl p-5 sm:p-7 space-y-4"
-              style={{ borderColor: `${activeLevelRef.current.themeTintHex}88` }}
-              role="dialog"
-              aria-modal="true"
-              aria-label="Level briefing"
-            >
-              <div className="text-center space-y-1.5">
-                <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px] font-bold uppercase tracking-wider">
-                  <span className="text-slate-300">
-                    {activeLevelRef.current.kind === 'boss'
-                      ? 'Boss briefing'
-                      : activeLevelRef.current.kind === 'bonus'
-                      ? 'Bonus · No penalty'
-                      : activeLevelRef.current.kind === 'daily'
-                      ? 'Daily challenge'
-                      : `Level ${activeLevelRef.current.id}`}
-                  </span>
-                  {activeLevelRef.current.theme?.name && (
-                    <span className="rounded border border-sky-400/40 bg-sky-500/15 px-2 py-0.5 text-sky-200">
-                      {activeLevelRef.current.theme.name}
-                    </span>
-                  )}
-                </div>
-                <h2 className="title-3d-game-sm mt-1 text-2xl sm:text-3xl">
-                  {activeLevelRef.current.title}
-                </h2>
-                <p className="text-sm text-slate-100">{activeLevelRef.current.objective}</p>
-                {activeLevelRef.current.introTip && (
-                  <p className="text-sm text-slate-300">
-                    {activeLevelRef.current.introTip}
-                  </p>
-                )}
-              </div>
-              {activeLevelRef.current.reward.label && (
-                <p className="text-center text-xs font-semibold text-amber-200">
-                  Clear reward: {activeLevelRef.current.reward.label}
-                </p>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (stateRef.current) stateRef.current.phase = 'COUNTDOWN';
-                  setPhase('COUNTDOWN');
-                }}
-                className="arcade-btn-primary inline-flex min-h-[48px] w-full items-center justify-center rounded-xl px-5 text-sm font-bold uppercase tracking-wider cursor-pointer"
-              >
-                Start
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  if (stateRef.current) stateRef.current.phase = 'MENU';
-                  setPhase('MENU');
-                }}
-                className="inline-flex min-h-[44px] w-full items-center justify-center rounded-xl border border-slate-600 text-sm font-bold text-slate-100 hover:border-sky-400 cursor-pointer"
-              >
-                Levels
-              </button>
-            </div>
-          </div>
+          <ArcadeBriefingOverlay
+            mode={selectedGameMode}
+            heroId={activeCharacterId}
+            stageName={activeLevelRef.current.theme?.name ?? getMapSpec(getMapIdForTheme(activeLevelRef.current.theme?.id)).name}
+            level={activeLevelRef.current}
+            isTouchUI={isTouchUI}
+            moveControl={mobilePrefs.moveControl}
+            onControls={() => setTogglesOpen(true)}
+            onStart={() => {
+              if (stateRef.current) stateRef.current.phase = 'COUNTDOWN';
+              setPhase('COUNTDOWN');
+            }}
+            onBack={() => {
+              if (stateRef.current) stateRef.current.phase = 'MENU';
+              setPhase('MENU');
+            }}
+          />
         )}
 
-        {phase === 'COUNTDOWN' && (
-          <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#040B16]/65" aria-live="assertive">
-            <span className="font-display text-8xl font-black text-white drop-shadow-[0_0_24px_rgba(56,189,248,0.8)] animate-pulse">
-              {countdown}
-            </span>
-          </div>
+        {phase === 'COUNTDOWN' && activeLevelRef.current && (
+          <ArcadeCountdownOverlay value={countdown as 1 | 2 | 3} levelTitle={activeLevelRef.current.title} accentHex={activeLevelRef.current.themeTintHex} />
         )}
 
         {/* === PAUSE OVERLAY === */}

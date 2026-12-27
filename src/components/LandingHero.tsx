@@ -13,6 +13,7 @@ import { TapeShelf } from './FrostTape';
 import { HeroPortrait } from './HeroPortrait';
 import { ProfileSection } from './PlayerProfile';
 import { FlightScene } from './landing/FlightScene';
+import { HushScene } from './landing/HushScene';
 import { HeroStage } from './landing/HeroStage';
 import { Curtain, Reveal, useScrollProgress } from './landing/motion';
 
@@ -141,6 +142,8 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
           ))}
         </div>
       </div>
+
+      <HushScene lead={lead} colorway={selectedColorway} onPlay={onPlayNow} />
 
       <FlightScene lead={lead} colorway={selectedColorway} />
 

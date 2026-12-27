@@ -19,6 +19,7 @@ import { DashRun } from '../games/dashRun';
 import { FrostwellQuest } from '../games/frostwellQuest';
 import { StarPilot } from '../games/starPilot';
 import { VIEW_H, VIEW_W, type HeldInput, type RaceView, type StageButton, type StageEngine, type StageEngineFactory, type StageHud } from '../games/engine';
+import { Cinema } from '../lib/cinema';
 import { soundEngine } from '../lib/sound';
 import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverlays';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
@@ -113,6 +114,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const [togglesOpen, setTogglesOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const { isPortrait, isMobileDevice, isLandscapeMobile, showTouchControls, prefs, updatePrefs } = useMobileViewportPrefs();
+  const lens = useRef<Cinema | null>(null);
   const autoFire = useRef(false);
   autoFire.current = prefs.autoFire && showTouchControls;
 
@@ -129,8 +131,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const askRotate = isMobileDevice && isPortrait && prefs.requireLandscape && inGame;
 
   useEffect(() => {
-    onPlayingStateChange?.(inGame || fills);
-  }, [fills, inGame, onPlayingStateChange]);
+    onPlayingStateChange?.(!onMenu);
+  }, [onMenu, onPlayingStateChange]);
 
   useEffect(() => () => {
     engineRef.current?.dispose();
@@ -243,8 +245,9 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
 
   const openLevel = useCallback((lvl: LevelConfig) => {
     if (isMobileDevice) void requestLandscapeOrientation(frameRef.current);
-    prepare(lvl, 'BRIEFING');
-  }, [isMobileDevice, prepare]);
+    // The opening scene is for the first visit; after that it's straight in
+    prepare(lvl, (doc.progress[gameKey]?.levels?.[lvl.id]?.stars ?? 0) > 0 ? 'COUNTDOWN' : 'BRIEFING');
+  }, [doc.progress, gameKey, isMobileDevice, prepare]);
 
   const toMenu = useCallback(() => {
     engineRef.current?.dispose();
@@ -369,6 +372,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     const ctx = canvas?.getContext('2d');
     if (!canvas || !ctx || phase === 'MENU' || !level) return;
     const scale = canvas.width / VIEW_W;
+    lens.current ??= new Cinema();
     let failed = false;
     let raf = 0;
     let last = performance.now();
@@ -397,6 +401,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
         try {
           engine.draw(ctx, now / 1000);
+          ctx.setTransform(scale, 0, 0, scale, 0, 0);
+          lens.current?.draw(ctx, level.theme, VIEW_W, VIEW_H, now / 1000);
         } catch (error) {
           // One bad frame must not end the run; resizing clears whatever it left set
           canvas.width = canvas.width;
@@ -493,16 +499,16 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
             : phase === 'MENU' ? '' : 'mx-auto aspect-[16/9] rounded-2xl border border-slate-800 shadow-2xl'
         }`}
         // The whole frame stays on screen while playing
-        style={!immersive && !docked && phase !== 'MENU' ? { maxWidth: 'max(640px, calc((100dvh - 170px) * 16 / 9))' } : undefined}
+        style={!immersive && !docked && phase !== 'MENU' ? { maxWidth: 'max(640px, calc((100dvh - 96px) * 16 / 9))' } : undefined}
       >
         <canvas
           ref={canvasRef}
-          width={isMobileDevice ? VIEW_W : VIEW_W * 1.4}
-          height={isMobileDevice ? VIEW_H : VIEW_H * 1.4}
+          width={isMobileDevice ? VIEW_W : VIEW_W * 1.5}
+          height={isMobileDevice ? VIEW_H : Math.round(VIEW_H * 1.5)}
           aria-label={`${gameSpec.name} game view`}
           onPointerDown={mode === 'stickman_run' ? (e) => { flick.current = { id: e.pointerId, x: e.clientX, y: e.clientY }; } : undefined}
           onPointerMove={mode === 'stickman_run' ? onFlick : undefined}
-          className={`absolute inset-0 h-full w-full touch-none object-contain ${phase === 'MENU' ? 'hidden' : 'block'}`}
+          className={`stage-lens absolute inset-0 h-full w-full touch-none object-contain ${phase === 'BRIEFING' ? 'is-opening' : ''} ${phase === 'MENU' ? 'hidden' : 'block'}`}
         />
 
         {hud && inGame && (

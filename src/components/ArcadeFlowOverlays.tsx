@@ -4,17 +4,14 @@ import {
   ArrowLeft,
   SlidersHorizontal,
   Coins,
-  Compass,
   Play,
-  Sparkles,
-  Star,
-  Timer,
   X,
 } from 'lucide-react';
 import type { CharacterId, GameModeId, LevelConfig } from '../types';
 import { MysticYetiIcon } from './MysticYetiIcon';
-import { getControls, getHeroWeapon } from '../data/weapons';
+import { getHeroWeapon } from '../data/weapons';
 import { POWER_UPS } from '../data/powerUps';
+import { openingLine } from '../data/story';
 import { getGameModeSpec } from '../data/gameCatalog';
 
 const TUTORIAL_STORAGE_KEY = 'lofi_2d_tutorials_seen_v1';
@@ -79,7 +76,7 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
   );
   const kindLabel =
     level.kind === 'boss'
-      ? `Boss · Level ${level.id}`
+      ? `Boss level ${level.id}`
       : level.kind === 'bonus'
       ? 'Bonus Stage'
       : level.kind === 'daily'
@@ -88,152 +85,59 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
       ? 'Endless Mode'
       : `Level ${level.id}`;
 
+  const touchTip = mode === 'car_racing'
+    ? `${moveControl === 'arrows' ? 'Press left or right to steer and down to brake.' : 'Push the stick left or right to steer and pull it down to brake.'} Tap Hop in the air to flip.`
+    : mode === 'frostwell_quest'
+    ? `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. ${weapon.kind === 'blade' ? `Tap ${weapon.short} three times for a combo` : `Hold ${weapon.short} to keep firing`}, and use ${weapon.moveShort} when it glows.`
+    : mode === 'stickman_run'
+    ? `Swipe left or right to change lane, up to jump and down to slide. The ${moveControl === 'arrows' ? 'arrows' : 'stick'} and buttons work too.`
+    : mode === 'shooting'
+    ? `Fly with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. Your ship fires by itself. Tap Roll to pass through fire.`
+    : mode === 'stickman_brawl'
+    ? `Use the ${moveControl === 'arrows' ? 'arrows' : 'stick'} to move and climb ladders. Tap Scan near clues and Radar to locate the next objective.`
+    : `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'} and tap Jump. Use ${weapon.short}, Dive and ${weapon.moveShort} to clear the stage.`;
+  const bar = 'opening-bar absolute inset-x-0 h-[9%] bg-black';
+  const side = 'inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-[#061224]/75 px-4 text-sm font-bold text-white hover:border-white whitespace-nowrap cursor-pointer';
+
   return (
-    <div
-      className="absolute inset-0 z-30 flex items-center justify-center bg-[#040B16]/86 backdrop-blur-sm p-2.5 sm:p-5 overflow-y-auto"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="briefing-title"
-    >
-      <div
-        className="w-full max-w-lg arcade-panel rounded-2xl p-4 sm:p-6 space-y-3.5"
-        style={{ borderColor: `${level.themeTintHex}77` }}
-      >
-        <div className="flex items-start justify-between gap-3 border-b border-sky-400/15 pb-3">
-          <div className="space-y-1 min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-300">
-              <span style={{ color: level.themeTintHex }}>{kindLabel}</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span>{getGameModeSpec(mode).name}</span>
-              <span aria-hidden="true" className="text-slate-600">·</span>
-              <span className="truncate">{stageName}</span>
-            </div>
-            <h3
-              id="briefing-title"
-              className="title-3d-game-sm text-2xl sm:text-3xl leading-tight"
-            >
-              {level.title}
-            </h3>
-          </div>
-          <div className="text-right shrink-0 tabular-nums">
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 block">
-              Reward
-            </span>
-            <span className="inline-flex items-center gap-1 font-mono text-base font-bold text-amber-300">
-              <Coins className="h-4 w-4" />+{level.reward.coins}
-            </span>
-          </div>
-        </div>
-
-        {/* Objective */}
-        <div className="rounded-xl border border-slate-700/80 bg-[#061224]/90 p-3 space-y-1.5">
-          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-sky-300">
-            <Compass className="h-3.5 w-3.5" />
-            Objective
-          </div>
-          <p className="text-sm font-medium text-slate-100 leading-snug">
-            {level.objective}
+    <div className="absolute inset-0 z-30 overflow-hidden" role="dialog" aria-modal="true" aria-labelledby="briefing-title">
+      <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(3,8,20,0.3),rgba(3,8,20,0)_30%,rgba(3,8,20,0.55)_58%,rgba(3,8,20,0.94))] [@media(max-height:480px)]:bg-[#030814]/60" />
+      <div aria-hidden="true" className={`${bar} top-0 origin-top`} />
+      <div aria-hidden="true" className={`${bar} bottom-0 origin-bottom`} />
+      <div className="absolute inset-0 overflow-y-auto">
+        <div className="flex min-h-full flex-col items-center justify-end gap-2.5 px-4 pb-[max(1rem,4.5%)] pt-14 text-center sm:gap-3.5 [@media(max-height:480px)]:gap-2 [@media(max-height:480px)]:pt-3">
+          <p className="opening-in rounded-lg bg-[#030814]/75 px-3 py-1 text-sm font-bold text-white sm:text-base">
+            {getGameModeSpec(mode).name}, {kindLabel.toLowerCase()}. {stageName}
           </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px] font-semibold text-slate-300 tabular-nums">
-            <span className="inline-flex items-center gap-1">
-              <Timer className="h-3.5 w-3.5 text-sky-400" />
-              Par: {level.parTimeSec}s
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Star className="h-3.5 w-3.5 text-amber-300" />
-              Collect: {level.targetCollectibles}
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <Sparkles className="h-3.5 w-3.5 text-emerald-300" />
-              Time Limit: {level.timeLimitSec}s
-            </span>
+          <h3 id="briefing-title" className="opening-in title-3d-game text-balance text-4xl leading-none sm:text-6xl [@media(max-height:480px)]:text-4xl" style={{ animationDelay: '120ms' }}>
+            {level.title}
+          </h3>
+          <p className="opening-in max-w-xl text-balance text-base font-medium text-sky-100 [text-shadow:0_2px_10px_#030814] sm:text-lg" style={{ animationDelay: '320ms' }}>
+            {openingLine(level, mode)}
+          </p>
+          <div className="opening-in flex max-w-2xl flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-sm font-bold text-white" style={{ animationDelay: '520ms' }}>
+            <span>{level.objective}</span>
+            <span className="inline-flex items-center gap-1 tabular-nums text-amber-300"><Coins className="h-4 w-4" aria-hidden="true" />+{level.reward.coins}</span>
           </div>
-        </div>
-
-        {/* Newly introduced mechanic & safe practice cue */}
-        {level.mechanicIntroduced && (
-          <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 space-y-0.5">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-300 block">
-              New: {level.mechanicIntroduced}
-            </span>
-            {level.practiceSection && (
-              <p className="text-[11px] font-medium text-amber-100/90 leading-snug">
-                Safe practice section included at the start of this level.
-              </p>
-            )}
+          {level.mechanicIntroduced && <p className="opening-in text-sm font-bold text-amber-200 [@media(max-height:480px)]:hidden" style={{ animationDelay: '600ms' }}>New here: {level.mechanicIntroduced}</p>}
+          {uniquePowerUps.length > 0 && (
+            <ul className="opening-in hidden flex-wrap justify-center gap-x-4 gap-y-1 sm:flex [@media(max-height:480px)]:hidden" style={{ animationDelay: '600ms' }}>
+              {uniquePowerUps.map(({ kind }) => (
+                <li key={kind} className="inline-flex items-center gap-1 text-sm font-bold" style={{ color: POWER_UPS[kind].color }} title={POWER_UPS[kind].gives}>
+                  <MysticYetiIcon kind={kind} className="h-9 w-9 shrink-0" />
+                  {POWER_UPS[kind].name}
+                </li>
+              ))}
+            </ul>
+          )}
+          {isTouchUI && Number(level.id) <= 3 && <p className="opening-in max-w-xl text-sm text-slate-200" style={{ animationDelay: '640ms' }}>{touchTip}</p>}
+          <div className="opening-in flex w-full flex-wrap items-center justify-center gap-2.5" style={{ animationDelay: '700ms' }}>
+            <button type="button" onClick={onBack} className={side}><ArrowLeft className="h-4 w-4" /> Levels</button>
+            <button type="button" autoFocus onClick={onStart} className="arcade-btn-primary inline-flex min-h-[54px] min-w-[11rem] items-center justify-center gap-2 rounded-xl px-8 text-lg font-bold cursor-pointer">
+              <Play className="h-5 w-5 fill-current" /> Start
+            </button>
+            <button type="button" onClick={onControls} className={side}><SlidersHorizontal className="h-4 w-4" /> Controls</button>
           </div>
-        )}
-
-        {/* Available Power-ups */}
-        {uniquePowerUps.length > 0 && (
-          <div className="space-y-1.5">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
-              Power-ups on this level
-            </span>
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
-              {uniquePowerUps.map((pu) => {
-                const meta = POWER_UPS[pu.kind];
-                return (
-                  <div
-                    key={pu.kind}
-                    className="inline-flex items-center gap-1.5 rounded-lg border bg-slate-900/60 px-2.5 py-1.5 text-xs font-semibold"
-                    style={{ color: meta.color, borderColor: `${meta.color}66` }}
-                  >
-                    <MysticYetiIcon kind={pu.kind} className="-my-1 h-9 w-9 shrink-0" />
-                    <span className="leading-tight">
-                      {meta.name}
-                      <span className="block text-[11px] font-medium opacity-80">{meta.gives}</span>
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Controls Quick Tip (non-blocking single line) */}
-        <p className="text-[11px] font-medium text-slate-400">
-          {isTouchUI
-            ? mode === 'car_racing'
-              ? `${moveControl === 'arrows' ? 'Press left or right to steer and down to brake.' : 'Push the stick left or right to steer and pull it down to brake.'} Tap Hop in the air to flip.`
-              : mode === 'frostwell_quest'
-              ? `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. ${weapon.kind === 'blade' ? `Tap ${weapon.short} three times for a combo` : `Hold ${weapon.short} to keep firing`}, and use ${weapon.moveShort} when it glows.`
-              : mode === 'stickman_run'
-              ? `Swipe left or right to change lane, up to jump and down to slide. The ${moveControl === 'arrows' ? 'arrows' : 'stick'} and buttons work too.`
-              : mode === 'shooting'
-              ? `Fly with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. Your ship fires by itself. Tap Roll to pass through fire.`
-              : mode === 'stickman_brawl'
-              ? `Use the ${moveControl === 'arrows' ? 'arrows' : 'stick'} to move and climb ladders. Tap Scan near clues and Radar to locate the next objective.`
-              : `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'} and tap Jump. Use ${weapon.short}, Dive and ${weapon.moveShort} to clear the stage.`
-            : getControls(mode, heroId).map(([k, what]) => `${k} ${what}`).join(' · ')}
-        </p>
-
-        <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
-          <button
-            type="button"
-            onClick={onBack}
-            className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 text-xs sm:text-sm font-bold text-slate-200 hover:border-sky-400 hover:text-white whitespace-nowrap cursor-pointer"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Levels
-          </button>
-          <button
-            type="button"
-            onClick={onControls}
-            className="inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-xl border border-slate-700 bg-slate-900 px-4 text-xs sm:text-sm font-bold text-slate-200 hover:border-sky-400 hover:text-white whitespace-nowrap cursor-pointer sm:mr-auto"
-          >
-            <SlidersHorizontal className="h-4 w-4" />
-            Controls
-          </button>
-
-          <button
-            type="button"
-            onClick={onStart}
-            className="arcade-btn-primary inline-flex min-h-[48px] flex-1 sm:flex-initial items-center justify-center gap-2 rounded-xl px-7 text-sm font-bold uppercase tracking-wider whitespace-nowrap cursor-pointer"
-          >
-            <Play className="h-4 w-4 fill-current" />
-            Start
-          </button>
         </div>
       </div>
     </div>

@@ -672,6 +672,8 @@ export default function App() {
   }, [activeTab]);
 
   const hideMobileChrome = activeTab === 'arena' && isGamePlaying && isMobileDevice;
+  // On a computer the game takes the whole window until the player leaves the level
+  const theater = activeTab === 'arena' && isGamePlaying && !isMobileDevice;
 
   const persistBlockchainSnapshot = useCallback(
     async (targetYeti: YetiObject, interactiveWalletSign: boolean) => {
@@ -965,7 +967,7 @@ export default function App() {
       }`}
     >
       {/* Top Bar: Mobile shows ONLY logo + compact Connect Wallet; Desktop keeps 3-zone header */}
-      {!hideMobileChrome && (
+      {!hideMobileChrome && !theater && (
         <header
           className={`z-30 transition-colors duration-200 ${
             activeTab === 'home'
@@ -1099,6 +1101,8 @@ export default function App() {
           className={
             hideMobileChrome
               ? 'w-full flex-1 min-h-0 p-0 overflow-hidden flex flex-col'
+              : theater
+              ? 'flex w-full flex-1 flex-col justify-center p-3'
               : 'mx-auto w-full max-w-[1200px] flex-1 px-2.5 sm:px-6 py-2.5 sm:py-5 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-5'
           }
         >
@@ -1243,14 +1247,14 @@ export default function App() {
       )}
 
       {/* Quiet Footer (hidden on mobile during gameplay) */}
-      {!hideMobileChrome && (
+      {!hideMobileChrome && !theater && (
         <footer className="border-t border-slate-800/80 py-5 px-6 pb-[calc(5.25rem+env(safe-area-inset-bottom))] md:pb-5 text-center text-xs text-slate-500">
           Frosti · Fan-made, not affiliated with Sui or referenced projects.
         </footer>
       )}
 
       {/* Fixed Bottom Tab Bar on Mobile (hidden while in-game) */}
-      {!hideMobileChrome && (
+      {!hideMobileChrome && !theater && (
         <nav
           aria-label="Mobile navigation"
           className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-sky-400/20 bg-[#071324]/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]"

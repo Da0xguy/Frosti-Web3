@@ -365,3 +365,15 @@ button, a {
   .marquee-run { animation: none; }
   .cloud-drift { animation: none; transform: translate3d(30vw, 0, 0); }
 }
+
+/* A level opens like a film scene over the live game */
+.stage-lens { transition: transform 900ms cubic-bezier(0.22, 1, 0.36, 1); }
+.stage-lens.is-opening { transform: scale(1.1); }
+@keyframes opening-bar { from { transform: scaleY(0); } }
+@keyframes opening-in { from { opacity: 0; transform: translate3d(0, 18px, 0); } }
+.opening-bar { animation: opening-bar 700ms cubic-bezier(0.22, 1, 0.36, 1); }
+.opening-in { animation: opening-in 650ms cubic-bezier(0.22, 1, 0.36, 1) backwards; }
+@media (prefers-reduced-motion: reduce) {
+  .stage-lens, .stage-lens.is-opening { transition: none; transform: none; }
+  .opening-bar, .opening-in { animation: none; }
+}

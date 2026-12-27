@@ -117,6 +117,7 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
               />
             ))}
           </div>
+          {level.kind === 'boss' && <p className="mt-1.5 text-sm font-semibold text-emerald-200">A stolen song is free again.</p>}
           {hint && <p className="mt-1.5 text-sm font-semibold text-amber-200">{hint}</p>}
           <RecordLine />
         </div>
