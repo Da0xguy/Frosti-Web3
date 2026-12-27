@@ -1,4 +1,5 @@
 import type { LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
+import type { BossView } from '../lib/bossShow';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { POWER_UPS } from '../data/powerUps';
 import { getHeroWeapon, type HeroWeapon } from '../data/weapons';
@@ -50,7 +51,7 @@ export class StarPilot implements StageEngine {
   private readonly calm: boolean;
   private readonly endless: boolean;
   private readonly fx = new StrikeFx();
-  private readonly banner = new Banner();
+  readonly banner = new Banner();
   private readonly power: number;
   private readonly toughness: number;
   private readonly agility: number;
@@ -535,6 +536,16 @@ export class StarPilot implements StageEngine {
     this.foes = this.foes.filter((f) => !f.dead);
   }
 
+  bossView(): BossView | null {
+    const f = this.boss;
+    if (!f) return null;
+    const b = this.level.boss;
+    return {
+      x: f.x, y: f.y, r: 120, name: b?.name ?? 'Big ship', title: b?.title ?? '', accentHex: b?.accentHex ?? '#f43f5e', dead: f.dead,
+      ready: f.x < 1030, tell: f.tell > 0 ? 1 - f.tell / 0.6 : 0,
+    };
+  }
+
   private callBoss(): void {
     const b = this.level.boss;
     const hp = b?.maxHp ?? 1500;
@@ -542,8 +553,6 @@ export class StarPilot implements StageEngine {
       kind: 'boss', x: VIEW_W + 220, y: 350, homeY: 350, hp, maxHp: hp, r: 104, age: 0, fire: 2.4, tell: 0, aim: 0, phase: 1, flash: 0, charging: false, dead: false,
     };
     this.foes.push(this.boss);
-    this.banner.show(b?.name ?? 'Big ship', b?.title ?? '', b?.accentHex ?? '#f43f5e', 2.2);
-    soundEngine.playGrowl();
     this.fx.shake = 12;
   }
 

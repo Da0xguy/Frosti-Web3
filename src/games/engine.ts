@@ -1,4 +1,5 @@
 import type { StoredPower } from '../data/powerUps';
+import type { BossView } from '../lib/bossShow';
 import type { Gear } from '../data/journey';
 import type { CharacterId, CustomCharacterColors, LevelConfig, PowerUp2DKind, YetiColorId } from '../types';
 
@@ -91,6 +92,9 @@ export interface StageEngine {
   /** Racing only. */
   setView?(view: RaceView): void;
   hud(): StageHud;
+  /** Set while a boss is about, and once more when it falls. */
+  bossView?(): BossView | null;
+  readonly banner?: Banner;
   dispose(): void;
 }
 
@@ -105,6 +109,10 @@ export class Banner {
   private color = '#ffffff';
   private age = 9;
   private dur = 1;
+  /** Hidden while a boss has the stage. */
+  muted = false;
+  /** Set lower while a boss bar takes up the top. */
+  top = 214;
 
   show(text: string, sub = '', color = '#7dd3fc', dur = 1.4): void {
     this.text = text;
@@ -119,12 +127,12 @@ export class Banner {
   }
 
   draw(ctx: CanvasRenderingContext2D): void {
-    if (this.age >= this.dur) return;
+    if (this.muted || this.age >= this.dur) return;
     const a = Math.min(1, this.age * 9, (this.dur - this.age) * 5);
     const pop = 1 + Math.max(0, 0.14 - this.age) * 2.4;
     ctx.save();
     ctx.globalAlpha = a;
-    ctx.translate(VIEW_W / 2, 214);
+    ctx.translate(VIEW_W / 2, this.top);
     ctx.scale(pop, pop);
     ctx.textAlign = 'center';
     ctx.lineJoin = 'round';

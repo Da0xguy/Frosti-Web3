@@ -1,3 +1,4 @@
+import type { BossView } from '../lib/bossShow';
 import { softLevel } from '../data/levelCount';
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind, YetiColorId } from '../types';
 import { CHARACTER_ROSTER, getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
@@ -84,6 +85,9 @@ interface Mine { s: number; lane: number; y: number; life: number }
 
 const HELD_NONE: HeldInput = { left: false, right: false, up: false, down: false, attack: false };
 
+/** Seconds between the red lanes and the blast. */
+const BLAST_TELL = 1;
+
 export class DriftRace implements StageEngine {
   result: StageResult | null = null;
 
@@ -100,8 +104,11 @@ export class DriftRace implements StageEngine {
   private readonly racers: Racer[] = [];
   private readonly me: Racer;
   private readonly boss: Racer | null = null;
+  private blast: { left: number; lanes: number[] } | null = null;
+  private blastCd = 5;
+  private furious = false;
   private readonly fx = new RoadFx((s, lane, up) => this.view.onLane(s, lane, up));
-  private readonly banner = new Banner();
+  readonly banner = new Banner();
   private readonly gone = new Map<RaceFeature, number>();
   private readonly coinLap = new Map<RaceFeature, number>();
   /** Lap on which each pair of number gates was last taken, by position. */
@@ -527,6 +534,7 @@ export class DriftRace implements StageEngine {
     for (const r of this.racers) if (!r.out) this.touchFeatures(r);
     this.stepShots(dt);
     this.stepMines(dt);
+    this.stepBlast(dt);
     this.countLaps();
 
     const me = this.me;
@@ -858,6 +866,50 @@ export class DriftRace implements StageEngine {
       to.pose = 'hurt';
       to.act = to.actDur = 0.35;
     }
+  }
+
+  bossView(): BossView | null {
+    const r = this.boss;
+    const spec = this.level.boss;
+    if (!r || !spec) return null;
+    const p = this.view.onLane(r.s, r.lane, r.y + 50);
+    return {
+      x: p?.x ?? VIEW_W / 2, y: p?.y ?? 340, r: clamp(110 * (p?.k ?? 0.5), 34, 130), name: r.name, title: spec.title, accentHex: spec.accentHex, dead: r.out,
+      ready: this.time > 0.05, tell: this.blast ? Math.max(0.01, 1 - this.blast.left / BLAST_TELL) : 0,
+    };
+  }
+
+  /** The boss paints lanes red, then burns them. Change lane or hop. */
+  private stepBlast(dt: number): void {
+    const r = this.boss;
+    if (!r) return;
+    const weak = r.hp < r.maxHp * 0.5;
+    if (weak && !this.furious) {
+      this.furious = true;
+      this.banner.show('It is furious', this.level.boss?.attackPatterns[1] ?? '', '#fda4af', 1.4);
+      soundEngine.playGrowl();
+    }
+    if (this.blast) {
+      this.blast.left -= dt;
+      if (r.out) this.blast = null;
+      else if (this.blast.left <= 0) {
+        const { lanes } = this.blast;
+        this.blast = null;
+        const { me } = this;
+        const ground = roadAt(this.track, this.lapX(me.s)).h;
+        for (const lane of lanes) for (const d of [40, 260, 480]) this.fx.ring(me.s + d, lane, ground + 20, 90, '#fda4af', 0.4);
+        soundEngine.playExplosion();
+        this.fx.shake = Math.max(this.fx.shake, 12);
+        if (lanes.some((l) => Math.abs(l - me.lane) < 0.6) && me.y - ground < 26) this.crash(me, 11, 0.6);
+      }
+      return;
+    }
+    const ahead = r.s - this.me.s;
+    this.blastCd -= dt;
+    if (r.out || this.blastCd > 0 || ahead < 60 || ahead > 1500 || this.ending > 0) return;
+    this.blastCd = (weak ? 4.6 : 7) - softLevel(this.track.spec.level) * 0.05;
+    const mine = clamp(Math.round(this.me.lane), 0, LANES - 1);
+    this.blast = { left: BLAST_TELL, lanes: weak ? [mine, clamp(mine + (mine >= LANES / 2 ? -1 : 1), 0, LANES - 1)] : [mine] };
   }
 
   private runOverdrive(dt: number): void {
@@ -1303,6 +1355,7 @@ export class DriftRace implements StageEngine {
 
     ctx.save();
     ctx.translate((Math.random() - 0.5) * shake, (Math.random() - 0.5) * shake);
+    this.view.hot = this.blast ? { lanes: this.blast.lanes, to: me.s + 900, heat: 1 - this.blast.left / BLAST_TELL } : null;
     this.view.render(ctx, t, this.lapOf(me.s), items);
     this.fx.draw(ctx);
     drawBolts(ctx, this.bolts, '#22d3ee');

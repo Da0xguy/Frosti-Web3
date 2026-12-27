@@ -82,6 +82,8 @@ import { GameScene } from './GameScene';
 import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverlays';
 import { SongMeter } from './SongMeter';
 import { Cinema } from '../lib/cinema';
+import { BossShow, type BossView } from '../lib/bossShow';
+import { BossBar } from './BossBar';
 import { LevelSelectOverlay } from './LevelSelectOverlay';
 import { LevelCompleteOverlay } from './LevelCompleteOverlay';
 import { SaveStatusBadge } from './SaveStatusBadge';
@@ -712,6 +714,9 @@ const RUN_HAZARDS: Record<RunHazardKind, { w: number; h: number; hp: number; lif
   sludge: { w: 92, h: 14, hp: 99, lift: 0 },
 };
 
+/** Seconds of warning before a boss leaps or fires a volley. */
+const BOSS_TELL = 0.7;
+
 export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   yeti,
   playerName,
@@ -744,6 +749,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const chainLaser2DRef = useRef<Array<{ points: Array<{ x: number; y: number }>; expiresAt: number }>>([]);
 
   const [phase, setPhase] = useState<ArcadePhase>('MENU');
+  const [show] = useState(() => new BossShow());
+  const showFor = useRef<unknown>(null);
+  const [entrance, setEntrance] = useState(false);
   const [countdown, setCountdown] = useState(3);
   // A menu taller than the screen must not leave the game half scrolled away
   const onMenu = phase === 'MENU';
@@ -1848,6 +1856,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
 
       if (stateRef.current?.phase !== 'PLAYING') return;
+      if (show.entering) {
+        show.skip();
+        return;
+      }
 
       if (k === 'w' || k === 'arrowup') triggerAction('jump');
       else if (k === 'j' || k === 'u') triggerAction('attack');
@@ -2088,7 +2100,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
       e.pose = e.hp <= 0 ? 'down' : 'hurt';
       e.aiState = e.hp <= 0 ? 'dead' : 'stunned';
-      e.windupTimer = 0;
+      // A boss swings through your hits, so the warning has to be respected
+      if (!e.isBoss || e.hp <= 0) e.windupTimer = 0;
       e.actionTimer = 0.24;
       e.actionDuration = 0.24;
 
@@ -2833,7 +2846,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   strategic: true,
                 });
               }
-              showBanner('GATE BOSS DEFEATED!', 'EXTRACTION EXIT UNLOCKED!', '#34d399', 2000);
+              showBanner(`${e.name || 'Boss'} is down`, 'The exit is open', '#34d399', 2000);
             }
             st.enemies.splice(i, 1);
             continue;
@@ -2852,7 +2865,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
           if (e.isBoss && bossPhase >= 2 && !e.summonedHalf) {
             e.summonedHalf = true;
-            showBanner('BOSS PHASE 2!', 'Reinforcements & Cryo Mines Deployed!', '#f43f5e', 1700);
+            showBanner('It is furious', 'Backup and cryo mines incoming', '#f43f5e', 1700);
             for (let si = 0; si < 2; si++) {
               const sx = Math.max(st.levelEndX - 650, Math.min(st.levelEndX - 130, e.x + (si === 0 ? -150 : 120)));
               const addArch: EnemyArchetype = si === 0 ? 'flanker' : 'support';
@@ -3000,11 +3013,11 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               e.bossPhaseCd = Math.max(1.5, 3.0 - bossPhase * 0.35 - st.waveOrBout * 0.2);
               const roll = Math.random();
               if (roll < 0.4) {
-                e.windupTimer = 0.48;
+                e.windupTimer = BOSS_TELL;
                 e.windupKind = 'leap';
                 e.aiState = 'attack';
               } else if (roll < 0.78) {
-                e.windupTimer = 0.44;
+                e.windupTimer = BOSS_TELL;
                 e.windupKind = 'volley';
                 e.aiState = 'attack';
               } else {
@@ -3386,7 +3399,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   strategic: true,
                 });
               }
-              showBanner('AIRLOCK WARDEN DEFEATED!', 'ESCAPE SHUTTLE READY!', '#34d399', 2200);
+              showBanner(`${imp.name || 'Boss'} is down`, 'The shuttle is ready', '#34d399', 2200);
             } else if (st.stationHazards.length < 18 && Math.random() < 0.55) {
               const dropDeck = findNearestStationDeckFloor(imp.y);
               st.stationHazards.push({
@@ -3426,7 +3439,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             const bossActive = allCluesCollected || playerRoom.id === 'airlock';
             if (imp.hp <= imp.maxHp * 0.5 && !imp.summonedHalf && bossActive) {
               imp.summonedHalf = true;
-              showBanner('AIRLOCK BOSS ENRAGED!', 'Reinforcements & Sabotage Mines Deployed!', '#f43f5e', 1800);
+              showBanner('It is furious', 'Backup and mines incoming', '#f43f5e', 1800);
               for (const mx of [1960, 2340]) {
                 st.enemies.push({
                   x: mx,
@@ -3489,13 +3502,24 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               } else {
                 imp.vx = 0;
               }
-              if ((imp.aiCooldown || 0) <= 0 && dist < 540 && hasLoS) {
-                imp.aiCooldown = Math.max(1.05, 1.7 - st.waveOrBout * 0.18);
+              if ((imp.windupTimer ?? 0) > 0) {
+                imp.vx = 0;
+                imp.windupTimer = (imp.windupTimer ?? 0) - dt;
+              } else if ((imp.aiCooldown || 0) <= 0 && dist < 540 && hasLoS && !imp.windupKind) {
+                imp.windupTimer = BOSS_TELL;
+                imp.windupKind = 'volley';
+                imp.vx = 0;
+              }
+              if (imp.windupKind && (imp.windupTimer ?? 0) <= 0) {
+                imp.windupKind = undefined;
+                // Hurt bosses fire faster and wider
+                const angry = imp.hp <= imp.maxHp * 0.5;
+                imp.aiCooldown = Math.max(0.8, 1.5 - st.waveOrBout * 0.18 - (angry ? 0.35 : 0));
                 imp.pose = 'jab';
                 imp.actionTimer = 0.24;
                 imp.actionDuration = 0.24;
                 imp.facing = p.x >= imp.x ? 1 : -1;
-                for (const vySpread of st.waveOrBout >= 8 ? [-135, -60, 0, 60, 135] : [-100, 0, 100]) {
+                for (const vySpread of st.waveOrBout >= 8 || angry ? [-135, -60, 0, 60, 135] : [-100, 0, 100]) {
                   st.projectiles.push({
                     x: imp.x + imp.facing * 24,
                     y: imp.y - 44,
@@ -4534,6 +4558,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       ctx.setTransform(canvas.width / CANVAS_W, 0, 0, canvas.height / CANVAS_H, 0, 0);
       ctx.save();
       ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
+      if (st?.phase === 'PLAYING' || st?.phase === 'PAUSED') show.frame(ctx, CANVAS_W, CANVAS_H);
 
       if (st && st.shake > 0.5) {
         ctx.translate(
@@ -4917,7 +4942,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         // === SIDE-VIEW CUTAWAY MINI-MAP ===
-        if (st) {
+        if (st && !show.staged) {
           const compactMm = overlayTouchModeRef.current;
           const mmW = compactMm ? 176 : 220;
           const mmH = compactMm ? 106 : 132;
@@ -5270,7 +5295,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         drawGust(ctx, windGust(st.elapsed) * st.physics.windStrength, CANVAS_W, CANVAS_H, nowMs * 0.001);
       }
 
-      if (st && st.banner && nowMs < st.banner.until) {
+      if (st && st.banner && nowMs < st.banner.until && !show.staged) {
+        // Below the boss's health bar
+        if (show.met && st.enemies.some((e) => e.isBoss)) ctx.translate(0, 46);
         ctx.save();
         ctx.textAlign = 'center';
         ctx.font = '700 26px "Pixel Forge", Oxanium, sans-serif';
@@ -5289,17 +5316,41 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       ctx.restore();
     };
 
+    const bossOnScreen = (st: NonNullable<typeof stateRef.current>): BossView | null => {
+      const e = st.enemies.find((o) => o.isBoss && o.hp > 0);
+      if (!e) return null;
+      const station = st.mode === 'stickman_brawl';
+      const spec = activeLevelRef.current?.boss;
+      const x = e.x - st.cameraX;
+      const y = e.y - 60 - (station ? st.cameraY : 0);
+      const big = (e.windupTimer ?? 0) > 0 && e.windupKind !== 'shot';
+      const seen = x > 110 && x < CANVAS_W - 90 && y > 60 && y < CANVAS_H - 40;
+      return {
+        x, y, r: 78, name: e.name || spec?.name || 'Boss', title: spec?.title ?? '', accentHex: spec?.accentHex ?? '#f43f5e', dead: false,
+        ready: seen && (!station || st.escapeClues.every((c) => c.collected) || getStationRoomAt(st.player.x, st.player.y).id === 'airlock'),
+        tell: big ? Math.max(0.01, 1 - (e.windupTimer ?? 0) / BOSS_TELL) : 0,
+      };
+    };
+
     let songHp = 0;
     const loop = (ts: number) => {
       const dt = Math.min(0.05, (ts - lastTs) / 1000);
       lastTs = ts;
 
       // Small fixed-size steps keep collisions identical at any frame rate
-      const steps = Math.max(1, Math.ceil(dt / 0.0172));
-      for (let i = 0; i < steps; i++) stepPhysics(dt / steps);
-      if (stateRef.current?.phase === 'PLAYING') fxRef.current?.update(dt);
+      const live = stateRef.current;
+      let pace = 1;
+      if (live !== showFor.current) {
+        showFor.current = live;
+        show.reset();
+      }
+      if (live?.phase === 'PLAYING') pace = show.update(dt, bossOnScreen(live));
+      const steps = pace > 0 ? Math.max(1, Math.ceil((dt * pace) / 0.0172)) : 0;
+      for (let i = 0; i < steps; i++) stepPhysics((dt * pace) / steps);
+      if (live?.phase === 'PLAYING') fxRef.current?.update(dt * pace);
       drawScene(ts);
       if (stateRef.current && stateRef.current.phase !== 'MENU') lens.draw(ctx, activeLevelRef.current?.theme, CANVAS_W, CANVAS_H, ts / 1000);
+      if (live?.phase === 'PLAYING') show.overlay(ctx, CANVAS_W, CANVAS_H, ts / 1000);
 
       hudSyncAcc += dt;
       if (hudSyncAcc >= 0.08 && stateRef.current) {
@@ -5325,6 +5376,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           (c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85
         );
 
+        setEntrance(st.phase === 'PLAYING' && show.entering);
         setHud({
           hp: Math.round(p.hp),
           maxHp: p.maxHp,
@@ -5396,7 +5448,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
   const hpPct = Math.max(0, Math.min(100, (hud.hp / Math.max(1, hud.maxHp)) * 100));
   const hpStateLabel = hud.hp > 50 ? 'STABLE' : hud.hp > 25 ? 'LOW' : 'CRITICAL';
-  const enemyHpPct = Math.max(0, Math.min(100, (hud.enemyHp / Math.max(1, hud.enemyMaxHp)) * 100));
 
   const renderTouchControls = (overlayMode: boolean) => {
     const isBrawl = selectedGameMode === 'stickman_brawl';
@@ -5560,19 +5611,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             </div>
           </div>
 
-          {(hud.enemyName || (selectedGameMode === 'stickman_brawl' && hud.nearClueLabel)) && (
+          {selectedGameMode === 'stickman_brawl' && hud.nearClueLabel && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-800 bg-[#081529]/95 px-2.5 py-1.5 text-[11px] font-bold">
-              {hud.enemyName && (
-                <div className="flex items-center gap-2 flex-1 min-w-[150px] tabular-nums">
-                  <span className="text-rose-300 truncate">{hud.enemyName}</span>
-                  <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-950">
-                    <div
-                      className="h-full bg-rose-500 transition-all duration-150"
-                      style={{ width: `${enemyHpPct}%` }}
-                    />
-                  </div>
-                </div>
-              )}
               {selectedGameMode === 'stickman_brawl' && hud.nearClueLabel && (
                 <span className="text-amber-300">
                   Clue ready: {hud.nearClueLabel} (tap Scan Clue)
@@ -5597,7 +5637,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         // The whole frame stays on screen while playing
         style={!activeFullscreen && !isMobileInGame && !isTouchUI && phase !== 'MENU' ? { maxWidth: 'max(640px, calc((100dvh - 96px) * 16 / 9))', marginInline: 'auto' } : undefined}
       >
-        {phase === 'PLAYING' && (
+        {phase === 'PLAYING' && hud.enemyName && show.met && !entrance && (
+          <div className="pointer-events-none absolute inset-x-0 top-[12%] z-20">
+            <BossBar name={hud.enemyName} hp={hud.enemyHp} maxHp={hud.enemyMaxHp} phases={selectedGameMode === 'stickman_brawl' ? 2 : 3} accentHex={currentLevel?.boss?.accentHex ?? '#f43f5e'} />
+          </div>
+        )}
+        {phase === 'PLAYING' && !entrance && (
           <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex flex-col items-center gap-1.5">
             <RecordWatch score={hud.score} best={bestToBeat} mode={selectedGameMode} level={selectedLevelId} />
             <SongMeter />
@@ -5608,6 +5653,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           width={isMobileDevice ? CANVAS_W : CANVAS_W * 1.5}
           height={isMobileDevice ? CANVAS_H : Math.round(CANVAS_H * 1.5)}
           onPointerDown={(e) => {
+            if (phase === 'PLAYING') show.skip();
             if (!isTouchUI || phase !== 'PLAYING' || selectedGameMode !== 'stickman_run') return;
             try {
               e.currentTarget.setPointerCapture(e.pointerId);
@@ -5653,7 +5699,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         />
 
         {/* === MOBILE IN-GAME MINIMAL CORNER HUD (single ☰ menu button + compact stats) === */}
-        {phase !== 'MENU' && phase !== 'BRIEFING' && isMobileInGame && (
+        {phase !== 'MENU' && phase !== 'BRIEFING' && !entrance && isMobileInGame && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 pl-[max(0.5rem,env(safe-area-inset-left))] pr-[max(0.5rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))]">
             <div className="flex items-center gap-2 rounded-xl border border-sky-400/30 bg-[#061224]/75 px-2.5 py-1.5 text-[11px] font-bold tabular-nums">
               {activeLevelRef.current && (
@@ -5794,7 +5840,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         )}
 
         {/* === IN-GAME ARCADE MINI-HUD (Desktop Only) === */}
-        {phase !== 'MENU' && phase !== 'BRIEFING' && !dockControlsBelow && !isMobileInGame && (
+        {phase !== 'MENU' && phase !== 'BRIEFING' && !entrance && !dockControlsBelow && !isMobileInGame && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start justify-between gap-2 p-2 sm:p-4 bg-gradient-to-b from-[#040c18]/85 via-[#040c18]/35 to-transparent">
             {/* Left: Player HP & Mode Progress */}
             <div className="pointer-events-auto min-w-[170px] sm:min-w-[225px] arcade-hud px-2.5 sm:px-3 py-1.5 sm:py-2 space-y-1">
@@ -5973,22 +6019,6 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 </button>
               </div>
 
-              {hud.enemyName && (
-                <div className="min-w-[165px] sm:min-w-[205px] arcade-hud border-rose-500/45 px-2.5 sm:px-3 py-1 sm:py-1.5 space-y-1">
-                  <div className="flex items-center justify-between text-[10px] sm:text-[11px] font-bold tabular-nums">
-                    <span className="text-orange-200 truncate">{hud.enemyName}</span>
-                    <span className="font-mono text-slate-300">
-                      {hud.enemyHp}/{hud.enemyMaxHp}
-                    </span>
-                  </div>
-                  <div className="h-1.5 sm:h-2 w-full overflow-hidden rounded-full bg-slate-950">
-                    <div
-                      className="h-full bg-rose-500 transition-all duration-150"
-                      style={{ width: `${enemyHpPct}%` }}
-                    />
-                  </div>
-                </div>
-              )}
 
               {selectedGameMode === 'stickman_brawl' && hud.nearClueLabel && (
                 <div className="arcade-hud border-amber-400/60 px-2.5 py-1 text-[10px] sm:text-[11px] font-bold text-amber-200">
@@ -6000,7 +6030,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         )}
 
         {/* === TRANSLUCENT TOUCH OVERLAY FOR MOBILE / FULLSCREEN === */}
-        {phase === 'PLAYING' && isTouchUI && !dockControlsBelow && renderTouchControls(true)}
+        {phase === 'PLAYING' && isTouchUI && !dockControlsBelow && !entrance && renderTouchControls(true)}
 
         {/* === GAMISH 2D LAUNCHER & LEVEL SELECT OVERLAY === */}
         {phase === 'MENU' && (

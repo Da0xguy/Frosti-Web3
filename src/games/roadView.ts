@@ -60,6 +60,9 @@ export class RoadView {
     this.accent = rgb(theme.accentHex);
   }
 
+  /** Lanes about to be hit, up to `to` along the road; heat runs 0..1. */
+  hot: { lanes: number[]; to: number; heat: number } | null = null;
+
   /** Moves the camera at once, without a swoop through the driver. */
   use(cam: RaceView): void {
     if (this.cam === cam) return;
@@ -242,6 +245,17 @@ export class RoadView {
           if (crack) for (let c = 0; c < 5; c++) {
             const cx = -this.half + 40 + c * (this.half * 0.4) + Math.sin(i * 2.1 + c * 5) * 22;
             quad(a, b, cx - 5, cx + 5, fill([6, 16, 34], fog, 0.85));
+          }
+          if (this.hot && s0 > this.s + 10 && s0 < this.hot.to) {
+            // Danger lanes: the stripes run towards the player, faster as the blow gets close
+            const { lanes, heat } = this.hot;
+            const stripe = Math.sin(i * 0.9 + t * (10 + heat * 16)) * 0.12;
+            for (const lane of lanes) {
+              const m = (lane - (this.shape.lanes - 1) / 2) * this.shape.laneW;
+              const w = this.shape.laneW * 0.46;
+              quad(a, b, m - w, m + w, `rgba(255,38,72,${0.42 + heat * 0.28 + stripe})`);
+              for (const e of [-1, 1]) quad(a, b, m + e * w - 5, m + e * w + 5, 'rgba(255,214,222,0.95)');
+            }
           }
           if (x1 < x0 || Math.floor(this.lapX(s0) / SEG) === 10) this.drawGrid(ctx, a, b);
         }

@@ -30,6 +30,8 @@ import { LevelSelectOverlay } from './LevelSelectOverlay';
 import {
   MobileRotateOverlay, MobileTogglesDrawer, requestLandscapeOrientation, useMobileViewportPrefs,
 } from './MobilePlayGate';
+import { BossBar } from './BossBar';
+import { BossShow } from '../lib/bossShow';
 import { SongMeter } from './SongMeter';
 import { RecordWatch } from './RunRewards';
 import { getBestScore, masteryCharge, readJourney } from '../data/journey';
@@ -116,6 +118,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const [fullscreen, setFullscreen] = useState(false);
   const { isPortrait, isMobileDevice, isLandscapeMobile, showTouchControls, prefs, updatePrefs } = useMobileViewportPrefs();
   const lens = useRef<Cinema | null>(null);
+  const [show] = useState(() => new BossShow());
+  const [entrance, setEntrance] = useState(false);
   const autoFire = useRef(false);
   autoFire.current = prefs.autoFire && showTouchControls;
 
@@ -227,6 +231,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     keys.current.clear();
     fireHeld.current = false;
     soundEngine.hushSong();
+    show.reset();
+    setEntrance(false);
     setLevel(lvl);
     setLevelId(lvl.id);
     setHud(engineRef.current.hud());
@@ -235,7 +241,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     setBest(getBestScore(doc, gameKey, lvl.id, getTodayUtcDateString()));
     clearReport();
     setPhase(next);
-  }, [clearReport, doc, gameKey, hero, mode]);
+  }, [clearReport, doc, gameKey, hero, mode, show]);
 
   // "Play now", missions and challenge links skip the menus
   useEffect(() => {
@@ -353,6 +359,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
         switchView();
         return;
       }
+      if (phase === 'PLAYING') show.skip();
       keys.current.add(k);
       if (phase === 'PLAYING' && map[k]) engineRef.current?.press(map[k]);
     };
@@ -367,7 +374,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
       window.removeEventListener('keydown', down);
       window.removeEventListener('keyup', up);
     };
-  }, [inGame, mode, phase, switchView]);
+  }, [inGame, mode, phase, show, switchView]);
 
   // Game loop
   useEffect(() => {
@@ -399,14 +406,20 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
       last = now;
       if (engine) {
         if (phase === 'PLAYING') {
-          const steps = Math.max(1, Math.ceil(dt * 100));
-          for (let i = 0; i < steps && !engine.result; i++) engine.step(dt / steps, held());
+          const pace = show.update(dt, engine.bossView?.() ?? null);
+          const steps = pace > 0 ? Math.max(1, Math.ceil(dt * pace * 100)) : 0;
+          for (let i = 0; i < steps && !engine.result; i++) engine.step((dt * pace) / steps, held());
         }
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
         try {
+          ctx.save();
+          if (engine.banner) Object.assign(engine.banner, { muted: show.staged, top: show.met ? 272 : 214 });
+          show.frame(ctx, VIEW_W, VIEW_H);
           engine.draw(ctx, now / 1000);
+          ctx.restore();
           ctx.setTransform(scale, 0, 0, scale, 0, 0);
           lens.current?.draw(ctx, level.theme, VIEW_W, VIEW_H, now / 1000);
+          show.overlay(ctx, VIEW_W, VIEW_H, now / 1000);
         } catch (error) {
           // One bad frame must not end the run; resizing clears whatever it left set
           canvas.width = canvas.width;
@@ -420,6 +433,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
             if (now.hp < hp) soundEngine.loseSongPart();
             soundEngine.leadSong(now.progress, sync);
           }
+          setEntrance(show.entering);
           hp = now.hp;
           sync = 0;
           setHud(now);
@@ -433,7 +447,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [finish, level, phase]);
+  }, [finish, level, phase, show]);
 
   // One flick changes lane, jumps or slides, anywhere on the picture
   const flick = useRef<{ id: number; x: number; y: number } | null>(null);
@@ -503,6 +517,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     <div className={fills ? 'mobile-game-lock flex min-h-0 flex-1 flex-col overflow-hidden bg-[#040c18]' : 'space-y-3 sm:space-y-4'}>
       <div
         ref={frameRef}
+        onPointerDown={() => show.skip()}
         className={`relative w-full select-none ${phase === 'MENU' ? (immersive ? 'overflow-y-auto p-4' : '') : 'overflow-hidden bg-[#061224]'} ${
           immersive
             ? 'mobile-game-lock min-h-0 flex-1'
@@ -521,7 +536,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
           className={`stage-lens absolute inset-0 h-full w-full touch-none object-contain ${phase === 'BRIEFING' ? 'is-opening' : ''} ${phase === 'MENU' ? 'hidden' : 'block'}`}
         />
 
-        {hud && inGame && (
+        {hud && inGame && !entrance && (
           <div className="pointer-events-none absolute inset-x-0 top-0 z-20 space-y-1.5 bg-gradient-to-b from-[#040c18]/75 to-transparent pb-4 pl-[max(0.6rem,env(safe-area-inset-left))] pr-[max(0.6rem,env(safe-area-inset-right))] pt-[max(0.5rem,env(safe-area-inset-top))]">
             <div className="flex items-start justify-between gap-2">
               <div className="arcade-hud w-[172px] space-y-1.5 px-2.5 py-2 sm:w-[230px]">
@@ -592,6 +607,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
               <span className="absolute -top-1 h-3.5 w-3.5 -translate-x-1/2 rounded-full border-2 border-white bg-sky-400" style={{ left: `${hud.progress * 100}%` }} />
             </div>
 
+            {hud.boss && level?.boss && <BossBar {...hud.boss} phases={mode === 'car_racing' ? 2 : level.boss.phases} accentHex={level.boss.accentHex} />}
+
             <div className="flex items-start justify-between gap-2">
               <div className="flex flex-wrap gap-1.5">
                 {hud.effects.map((e) => {
@@ -613,17 +630,6 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
                   </span>
                 )}
               </div>
-              {hud.boss && (
-                <div className="arcade-hud w-[190px] space-y-1 px-2.5 py-1.5 sm:w-[260px]">
-                  <div className="flex justify-between text-[11px] font-bold tabular-nums text-rose-200">
-                    <span className="truncate">{hud.boss.name}</span>
-                    <span>{hud.boss.hp}/{hud.boss.maxHp}</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-slate-950">
-                    <div className="h-full bg-rose-500 transition-[width] duration-150" style={{ width: `${(hud.boss.hp / hud.boss.maxHp) * 100}%` }} />
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )}
@@ -632,7 +638,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
           <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-20 flex justify-center"><SongMeter /></div>
         )}
 
-        {phase === 'PLAYING' && showTouchControls && !docked && touchPad}
+        {phase === 'PLAYING' && showTouchControls && !docked && !entrance && touchPad}
 
         {phase === 'MENU' && (
           <LevelSelectOverlay

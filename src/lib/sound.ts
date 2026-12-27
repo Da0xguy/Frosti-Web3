@@ -734,6 +734,18 @@ class ArcticSoundEngine {
     if (this.returned < goal) this.setReturned(Math.min(goal, this.returned + dt * (final ? 0.14 : 0.03)));
   }
 
+  /** The fight gets its own score, with whatever parts are already back. */
+  public bossMusic(): void {
+    if (this.song) Object.assign(this.song, { score: SCORES.boss_finale, step: 0 });
+  }
+
+  /** Two short notes just before a boss strikes. */
+  public playWarning(): void {
+    const ctx = this.ensureCtx();
+    if (!ctx) return;
+    for (const i of [0, 1]) this.tone(ctx, ctx.currentTime + i * 0.13, 'square', 740, 740, 0.09, 0.06);
+  }
+
   /** A win lets the finished song play on under the results. */
   public resolveSong(): void {
     if (!this.song) return;

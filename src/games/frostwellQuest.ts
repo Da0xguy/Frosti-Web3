@@ -1,4 +1,5 @@
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
+import type { BossView } from '../lib/bossShow';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { POWER_UPS } from '../data/powerUps';
 import { getHeroWeapon, type GunWeapon } from '../data/weapons';
@@ -93,7 +94,7 @@ export class FrostwellQuest implements StageEngine {
   private readonly speed: number;
   private readonly color: string;
   private readonly fx = new StrikeFx();
-  private readonly banner = new Banner();
+  readonly banner = new Banner();
   private readonly platforms: Platform[];
   private readonly decor: { kind: SceneryKind; x: number; y: number; size: number; depth: number; flip: boolean }[] = [];
   private readonly goals: QuestGoal[];
@@ -627,6 +628,17 @@ export class FrostwellQuest implements StageEngine {
       }
     }
     return best;
+  }
+
+  bossView(): BossView | null {
+    const f = this.boss;
+    const b = this.level.boss;
+    if (!f || !b) return null;
+    const x = f.x - this.camX;
+    return {
+      x, y: f.y - 105 - this.camY, r: 95, name: b.name, title: b.title, accentHex: b.accentHex, dead: f.state === 'dead', marked: true,
+      ready: x > 90 && x < VIEW_W - 90, tell: f.state === 'tell' ? 1 - f.t / Math.max(0.01, f.tell) : 0,
+    };
   }
 
   // --- simulation -----------------------------------------------------------
@@ -1514,10 +1526,7 @@ export class FrostwellQuest implements StageEngine {
       this.boss = this.spawn('boss', arena.x1 - 190, arena.y);
       this.boss.state = 'rest';
       this.boss.t = 1.6;
-      this.banner.show(this.level.boss.name, this.level.boss.title, this.level.boss.accentHex, 2.4);
       this.fx.shake = 14;
-      soundEngine.playGrowl();
-      soundEngine.playExplosion();
       soundEngine.setMusicIntensity(1);
     }
   }

@@ -1,4 +1,5 @@
 import type { LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
+import type { BossView } from '../lib/bossShow';
 import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } from '../data/characterRoster';
 import { POWER_UPS } from '../data/powerUps';
 import { drawBoard, drawJets } from '../lib/powerArt';
@@ -39,7 +40,7 @@ export class DashRun implements StageEngine {
   private readonly track: RaceTrack;
   private readonly view: RoadView;
   private readonly fx: RoadFx;
-  private readonly banner = new Banner();
+  readonly banner = new Banner();
   private readonly weapon: HeroWeapon;
   private readonly color: string;
   private readonly colors: StageHero['customColors'];
@@ -630,6 +631,18 @@ export class DashRun implements StageEngine {
 
   // --- boss -----------------------------------------------------------------
 
+  bossView(): BossView | null {
+    const b = this.boss;
+    const spec = this.level.boss;
+    if (!b || !spec) return null;
+    const s = this.s + b.gap;
+    const p = this.view.onLane(s, b.lane, this.ground(s) + 110);
+    return {
+      x: p?.x ?? VIEW_W / 2, y: p?.y ?? 300, r: Math.max(50, 130 * (p?.k ?? 0.4)), name: spec.name, title: spec.title, accentHex: spec.accentHex, dead: b.dead,
+      ready: b.gap < 900, tell: b.tell > 0 ? 1 - b.tell / 0.75 : 0,
+    };
+  }
+
   private hurtBoss(damage: number): void {
     const b = this.boss;
     if (!b || b.dead) return;
@@ -660,8 +673,6 @@ export class DashRun implements StageEngine {
       if (this.s < this.course.finishS * 0.45) return;
       this.course.roomy = 1.4;
       this.boss = { hp: spec.maxHp, maxHp: spec.maxHp, lane: 1, want: 1, gap: 2300, think: 2, attack: 2.6, tell: 0, aim: [], phase: 1, flash: 0, dead: false };
-      this.banner.show(spec.name, spec.title, spec.accentHex, 2);
-      soundEngine.playGrowl();
       return;
     }
     const b = this.boss;
@@ -822,6 +833,8 @@ export class DashRun implements StageEngine {
     }
     if (Number.isFinite(this.finishS) && (!this.hasBoss || this.boss?.dead)) this.pushFinish(list, t);
     this.pushRunner(list, t);
+    const b = this.boss;
+    view.hot = b && !b.dead && b.tell > 0 ? { lanes: b.aim, to: this.s + b.gap, heat: 1 - b.tell / 0.75 } : null;
 
     ctx.save();
     if (this.fx.shake > 0) ctx.translate((Math.random() - 0.5) * this.fx.shake, (Math.random() - 0.5) * this.fx.shake);
@@ -841,25 +854,6 @@ export class DashRun implements StageEngine {
     const b = this.boss;
     if (!b || b.dead) return;
     const s = this.s + b.gap;
-    // Red lanes warn where the next throw lands
-    if (b.tell > 0) for (const lane of b.aim) {
-      list.push({
-        s: s - 60, lane, up: this.ground(s - 60),
-        draw: (g) => {
-          const p = this.view.onLane(this.s + 60, lane, this.ground(this.s + 60));
-          const q = this.view.onLane(s - 60, lane, this.ground(s - 60));
-          if (!p || !q) return;
-          const w = LANE_W * 0.45;
-          g.fillStyle = `rgba(244,63,94,${0.25 + Math.sin(t * 26) * 0.13})`;
-          g.beginPath();
-          g.moveTo(p.x - w * p.k, p.y);
-          g.lineTo(p.x + w * p.k, p.y);
-          g.lineTo(q.x + w * q.k, q.y);
-          g.lineTo(q.x - w * q.k, q.y);
-          g.fill();
-        },
-      });
-    }
     list.push({
       s, lane: b.lane, up: this.ground(s),
       draw: (g, p) => {
