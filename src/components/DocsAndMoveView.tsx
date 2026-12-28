@@ -11,6 +11,7 @@ import { MysticYetiIcon } from './MysticYetiIcon';
 const SAVES = [
   { title: 'Game progress', body: 'Your player card, levels, coins, missions, upgrades and kept songs save to the Frosti database after every run. No wallet or fee needed.' },
   { title: 'The same save everywhere', body: 'Connect your wallet and sign one free message on each phone or computer you use. After that your progress, heroes, weapons, colours and control settings stay in step by themselves.' },
+  { title: 'Badges you own', body: 'Beat bosses, collect stars and keep your streak to earn badges. With a wallet connected you can mint each one as an NFT, and it shows on your player card.' },
 ];
 
 export const DocsAndMoveView: React.FC<{ characterId: CharacterId }> = ({ characterId }) => {

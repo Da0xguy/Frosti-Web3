@@ -4,6 +4,7 @@ import type { CharacterId, GameModeId, LevelId, RosterCharacterId, YetiColorId, 
 import { PLAYABLE_GAME_MODES, getGameModeSpec } from '../data/gameCatalog';
 import { CHARACTER_ROSTER, toRosterCharacterId } from '../data/characterRoster';
 import { getHeroWeapon } from '../data/weapons';
+import type { OwnedBadge } from '../data/badges';
 import { masteryLevel } from '../data/journey';
 import { useJourney } from '../lib/journeyContext';
 import { COMING_SOON } from '../data/comingSoon';
@@ -31,6 +32,7 @@ interface LandingHeroProps {
   onLaunchMode: (gameMode: GameModeId) => void;
   onOpenHeroes: () => void;
   onConnectWallet: () => void;
+  badges?: OwnedBadge[] | null;
   onEditProfile: () => void;
 }
 
@@ -90,6 +92,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
   onLaunchMode,
   onOpenHeroes,
   onConnectWallet,
+  badges,
   onEditProfile,
 }) => {
   const { doc, challenge } = useJourney();
@@ -220,7 +223,7 @@ export const LandingHero: React.FC<LandingHeroProps> = ({
         </div>
       </section>
 
-      <ProfileSection doc={doc} hero={lead} onEdit={onEditProfile} />
+      <ProfileSection doc={doc} hero={lead} badges={badges} onEdit={onEditProfile} />
 
       <TapeShelf onPlay={onPlayNow} />
 

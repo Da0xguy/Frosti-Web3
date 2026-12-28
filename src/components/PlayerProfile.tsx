@@ -7,12 +7,14 @@ import { toProgressionGameKey } from '../data/levelConfigs';
 import {
   BIO_MAX, NAME_MAX, NAME_MIN, PROFILE_COLORS, TITLES, cleanPlayerName, profileColor, profileStats, randomName, titleName, type ProfileDraft,
 } from '../data/profile';
+import { BADGES, type OwnedBadge } from '../data/badges';
 import { HeroPortrait } from './HeroPortrait';
 
 const GAMES = PLAYABLE_GAME_MODES.map((g) => ({ key: toProgressionGameKey(g.id), name: g.name }));
 
 /** The player's card as it looks right now. */
-export const PlayerCard: React.FC<{ profile: ProfileDraft; doc: PlayerProgressDoc }> = ({ profile, doc }) => {
+export const PlayerCard: React.FC<{ profile: ProfileDraft; doc: PlayerProgressDoc; badges?: OwnedBadge[] | null }> = ({ profile, doc, badges }) => {
+  const minted = BADGES.filter((b) => badges?.some((o) => o.kind === b.id));
   const { levels, stars, streak } = profileStats(doc);
   const game = GAMES.find((g) => g.key === profile.game)?.name;
   return (
@@ -32,13 +34,18 @@ export const PlayerCard: React.FC<{ profile: ProfileDraft; doc: PlayerProgressDo
           <span>Best streak {streak}</span>
         </p>
         {game && <p className="mt-1 text-sm text-slate-300">Favourite game: {game}</p>}
+        {minted.length > 0 && (
+          <ul aria-label="Minted badges" className="mt-3 flex flex-wrap gap-1.5">
+            {minted.map((b) => <li key={b.id}><img src={`/badges/${b.id}.jpg`} alt={b.name} title={b.name} width={44} height={44} className="h-11 w-11 rounded-lg border-2 border-amber-300" /></li>)}
+          </ul>
+        )}
       </div>
     </div>
   );
 };
 
 /** The player's card on the home page, or an invitation to make one. */
-export const ProfileSection: React.FC<{ doc: PlayerProgressDoc; hero: RosterCharacterId; onEdit: () => void }> = ({ doc, hero, onEdit }) => {
+export const ProfileSection: React.FC<{ doc: PlayerProgressDoc; hero: RosterCharacterId; badges?: OwnedBadge[] | null; onEdit: () => void }> = ({ doc, hero, badges, onEdit }) => {
   const saved = doc.journey?.profile;
   return (
     <section aria-labelledby="player-card" className="ice-grain relative bg-[linear-gradient(#2b2f7a,#1b2a5c)] text-white">
@@ -53,7 +60,7 @@ export const ProfileSection: React.FC<{ doc: PlayerProgressDoc; hero: RosterChar
             {saved ? 'Edit profile' : 'Make your player card'}
           </button>
         </div>
-        <PlayerCard doc={doc} profile={saved ?? { name: '', picture: hero, color: 'sky', title: 'fresh', game: '', bio: '' }} />
+        <PlayerCard doc={doc} badges={badges} profile={saved ?? { name: '', picture: hero, color: 'sky', title: 'fresh', game: '', bio: '' }} />
       </div>
     </section>
   );
@@ -66,13 +73,14 @@ const field = 'mt-1.5 min-h-[48px] w-full rounded-xl border border-slate-500 bg-
 export const ProfilePanel: React.FC<{
   doc: PlayerProgressDoc;
   start: { name: string; picture: RosterCharacterId };
+  badges?: OwnedBadge[] | null;
   editing: boolean;
   onEdit: () => void;
   onSave: (draft: ProfileDraft) => Promise<boolean>;
   onClose: () => void;
-}> = ({ doc, start, editing, onEdit, onSave, onClose }) => {
+}> = ({ doc, start, badges, editing, onEdit, onSave, onClose }) => {
   const saved = doc.journey?.profile;
-  if (editing) return <ProfileEditor doc={doc} start={start} onSave={onSave} onClose={onClose} />;
+  if (editing) return <ProfileEditor doc={doc} badges={badges} start={start} onSave={onSave} onClose={onClose} />;
   return (
     <section aria-labelledby="my-card" className="grid items-center gap-4 rounded-2xl border border-slate-600 bg-[#13305f] p-4 text-white sm:gap-8 sm:p-6 md:grid-cols-[1fr_22rem]">
       <div>
@@ -83,19 +91,20 @@ export const ProfilePanel: React.FC<{
           {saved ? 'Edit profile' : 'Make your player card'}
         </button>
       </div>
-      <PlayerCard doc={doc} profile={saved ?? { name: '', picture: start.picture, color: 'sky', title: 'fresh', game: '', bio: '' }} />
+      <PlayerCard doc={doc} badges={badges} profile={saved ?? { name: '', picture: start.picture, color: 'sky', title: 'fresh', game: '', bio: '' }} />
     </section>
   );
 };
 
 const ProfileEditor: React.FC<{
   doc: PlayerProgressDoc;
+  badges?: OwnedBadge[] | null;
   /** Name and picture to start from when there is no profile yet. */
   start: { name: string; picture: RosterCharacterId };
   /** False when it could not be saved. */
   onSave: (draft: ProfileDraft) => Promise<boolean>;
   onClose: () => void;
-}> = ({ doc, start, onSave, onClose }) => {
+}> = ({ doc, badges, start, onSave, onClose }) => {
   const [draft, setDraft] = useState<ProfileDraft>(() => {
     const p = doc.journey?.profile;
     return p
@@ -138,7 +147,7 @@ const ProfileEditor: React.FC<{
           <button type="button" onClick={onClose} aria-label="Close" className="-mr-2 grid h-11 w-11 place-items-center rounded-lg hover:bg-white/10 cursor-pointer"><X className="h-5 w-5" /></button>
         </div>
         <div className="grid gap-6 px-4 py-4 sm:px-6 md:grid-cols-[17rem_1fr]">
-          <div className="md:sticky md:top-24 md:self-start"><PlayerCard doc={doc} profile={{ ...draft, name: cleanPlayerName(draft.name) }} /></div>
+          <div className="md:sticky md:top-24 md:self-start"><PlayerCard doc={doc} badges={badges} profile={{ ...draft, name: cleanPlayerName(draft.name) }} /></div>
           <div className="min-w-0 space-y-5">
             <div>
               <label htmlFor="profile-name" className={label}>Player name</label>

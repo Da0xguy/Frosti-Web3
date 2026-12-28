@@ -121,7 +121,7 @@ export async function restoreSession(walletAddress: string): Promise<PlayerProgr
 }
 
 /** Calls the backend as the signed-in wallet, renewing an expired session once. */
-async function authedFetch(url: string, body?: unknown): Promise<Response> {
+export async function authedFetch(url: string, body?: unknown): Promise<Response> {
   const send = () => fetch(url, {
     method: body === undefined ? 'GET' : 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${inMemorySessionToken}` },

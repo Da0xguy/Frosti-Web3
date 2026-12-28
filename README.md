@@ -64,6 +64,7 @@ Every run in every game becomes a **Frost Tape**: a lofi track made from what ha
 - **Wallet optional:** all six games are free to play without one.
 - **Challenge links:** send a friend your score and dare them to beat it.
 - **Player card:** pick a name, picture, colour and favourite game on the Heroes page, and earn titles by playing.
+- **Badges to own:** thirteen achievements, from beating a first boss to winning back all 36 songs, that players can mint as NFTs for their wallet and player card.
 - **One save on every device:** sign once with the same wallet on a phone and a computer, and progress, heroes, weapons and settings stay in step by themselves.
 
 ## How it uses Sui
@@ -71,6 +72,7 @@ Every run in every game becomes a **Frost Tape**: a lofi track made from what ha
 | Part | What it does |
 | --- | --- |
 | **Move contract** | Each saved hero is a `PlayerProfile` object owned by the player's wallet |
+| **Achievement badges** | A player mints a `Badge` NFT once the server confirms it was earned. One per wallet, and it can't be sold or sent on |
 | **Wallet sign-in** | One free signed message links game progress to a wallet; the server checks the signature |
 | **Reading the chain** | The backend loads a wallet's profile from Sui and rebuilds the hero from it |
 | **Walrus** | A copy of the hero's data goes to Walrus testnet, and the profile stores its link |
@@ -107,7 +109,7 @@ All of these are optional.
 | `SUI_RPC_URL` | Sui node the server reads | Sui's public Devnet node |
 | `MONGODB_URI` | MongoDB connection link for saves. Keep it secret | Saves go to a file in `DATA_DIR` |
 | `DATA_DIR` | Folder for the save file when MongoDB isn't used | `data` |
-| `JWT_SECRET` | Long random text that signs player sessions | Created on first start |
+| `JWT_SECRET` | Long random text that signs player sessions and badge approvals | Created on first start |
 | `PORT` | Port the server listens on | `3000` |
 
 ### Commands
@@ -131,6 +133,16 @@ sui client publish contracts/yeti_flurry_rush
 
 Copy the **PackageID** from the output into `PLAYER_PROFILE_PACKAGE_ID`. Devnet is wiped from time to time. After a wipe, put the new chain ID from `sui client chain-identifier` into `Move.toml` and publish again.
 
+### Turn on badges
+
+With the backend online, run this once, then commit and push `src/data/badgeContract.json`:
+
+```bash
+node scripts/publish-badges.mjs
+```
+
+Run it again after a Devnet wipe or a change of `JWT_SECRET`.
+
 ## Put it online
 
 [`render.yaml`](render.yaml) sets up the website and backend on [Render](https://render.com):
@@ -146,6 +158,7 @@ Both free plans are enough. Without `MONGODB_URI`, saves go to a file, which Ren
 
 ```
 contracts/yeti_flurry_rush/   Move contract and its published address
+contracts/frosti_badges/      Badge contract
 server.ts                     Web server and hero API
 server/                       Database, sign-in, progress and Sui reading
 src/games/                    Frosti Drift, Orbit, Dash and Quest engines

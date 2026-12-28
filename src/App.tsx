@@ -59,6 +59,9 @@ import { GamesHub } from './components/GamesHub';
 import { ProfilePanel } from './components/PlayerProfile';
 import { HeroPortrait } from './components/HeroPortrait';
 import { profileColor, type ProfileDraft } from './data/profile';
+import { BADGES, badgeEarned, earnedBadges, type OwnedBadge } from './data/badges';
+import { loadBadges, mintBadge } from './lib/badgeMint';
+import { BadgeShelf } from './components/BadgeShelf';
 import { currentStreak, readJourney, type RunReport, type RunStats } from './data/journey';
 import { toRosterCharacterId } from './data/characterRoster';
 import {
@@ -112,6 +115,14 @@ function writeReminder(change: Partial<{ at: number; runs: number }>): void {
 /** Each page has its own address, so Back moves through the site instead of leaving it. */
 const PAGES: Record<NavTab, string> = { home: '', games: '#games', arena: '#play', yeti: '#heroes', docs: '#guide' };
 const tabFromAddress = (): NavTab => (Object.keys(PAGES) as NavTab[]).find((tab) => PAGES[tab] === window.location.hash) ?? 'home';
+
+/** What to tell the player when progress has just earned a badge. */
+function newBadges(before: PlayerProgressDoc, after: PlayerProgressDoc): string | null {
+  const had = earnedBadges(before);
+  const fresh = BADGES.filter((b) => !had.includes(b.id) && badgeEarned(b, after));
+  if (fresh.length === 0) return null;
+  return `Badge earned: ${fresh.map((b) => b.name).join(', ')}. Mint it on the Heroes page.`;
+}
 
 export default function App() {
   const dAppKit = useDAppKit();
@@ -260,6 +271,7 @@ export default function App() {
         ...metrics,
         playerName,
       });
+      const fresh = newBadges(progressDocRef.current, result.player);
       progressDocRef.current = result.player;
       setProgressDoc(result.player);
       if (result.syncedToCloud) {
@@ -269,13 +281,32 @@ export default function App() {
         if (!getSessionWallet()) setWalletSignedIn(false);
         setSaveStatus(result.offlineQueued ? 'offline' : 'guest');
       }
-      if (result.newAchievements.length > 0) {
-        showToast(`Achievement unlocked: ${result.newAchievements[0]}!`);
-      }
+      if (fresh) showToast(fresh);
       return { coinsEarned: result.coinsEarned, unlockedNext: result.unlockedNext };
     },
     [playerName, showToast]
   );
+
+  // Badges the connected wallet holds; null until they are read
+  const badgeOwner = walletConnection.account?.address;
+  const [badges, setBadges] = useState<{ owner?: string; list: OwnedBadge[] | null; failed: boolean }>({ list: null, failed: false });
+  const reloadBadges = useCallback(() => {
+    if (!badgeOwner) return;
+    setBadges((b) => ({ ...(b.owner === badgeOwner ? b : { owner: badgeOwner, list: null }), failed: false }));
+    loadBadges(badgeOwner).then(
+      // A badge minted a moment ago may not be readable yet, so what is known stays
+      (list) => setBadges((b) => (b.owner === badgeOwner ? { ...b, list: [...list, ...(b.list ?? []).filter((o) => !list.some((n) => n.kind === o.kind))] } : b)),
+      () => setBadges((b) => (b.owner === badgeOwner ? { ...b, failed: true } : b))
+    );
+  }, [badgeOwner]);
+  useEffect(reloadBadges, [reloadBadges]);
+  const ownedBadges = badges.owner === badgeOwner ? badges.list : null;
+  const handleMintBadge = useCallback(async (id: string) => {
+    await mintBadge(id, dAppKit);
+    setBadges((b) => (b.owner === badgeOwner ? { ...b, list: [...(b.list ?? []), { kind: id, objectId: '', number: 0, mintedAtMs: Date.now() }] } : b));
+    showToast(`${BADGES.find((b) => b.id === id)?.name} is in your wallet and on your player card.`);
+    window.setTimeout(reloadBadges, 2500);
+  }, [badgeOwner, dAppKit, reloadBadges, showToast]);
 
   const [profileOpen, setProfileOpen] = useState(false);
   const closeProfile = useCallback(() => setProfileOpen(false), []);
@@ -308,6 +339,8 @@ export default function App() {
       setResultReminder(runs % REMINDER_RUNS === 0);
     }
     void submitRun(progressDocRef.current, { ...run, hero: toRosterCharacterId(heroRef.current) }).then(({ player, report }) => {
+      const fresh = newBadges(progressDocRef.current, player);
+      if (fresh) showToast(fresh);
       progressDocRef.current = player;
       setProgressDoc(player);
       setRunReport(report);
@@ -1093,6 +1126,7 @@ export default function App() {
             onLaunchMode={(gm) => launchArena('choose_map', gm)}
             onOpenHeroes={() => setActiveTab('yeti')}
             onConnectWallet={openWallets}
+            badges={ownedBadges}
             onEditProfile={editProfile}
           />
         </main>
@@ -1181,11 +1215,24 @@ export default function App() {
             <div className="space-y-4 sm:space-y-6">
             <ProfilePanel
               doc={progressDoc}
+              badges={ownedBadges}
               start={{ name: yeti?.name ?? '', picture: toRosterCharacterId(activeHero) }}
               editing={profileOpen}
               onEdit={editProfile}
               onSave={handleSaveProfile}
               onClose={closeProfile}
+            />
+            <BadgeShelf
+              doc={progressDoc}
+              owned={ownedBadges}
+              failed={badges.failed}
+              onReload={reloadBadges}
+              walletAddress={walletConnection.account?.address}
+              signedIn={walletSignedIn}
+              authBusy={authBusy || profileLoading}
+              onConnect={openWallets}
+              onSignIn={() => void handleSignCloudSave()}
+              onMint={handleMintBadge}
             />
             <MyYetiView
               yeti={yeti}

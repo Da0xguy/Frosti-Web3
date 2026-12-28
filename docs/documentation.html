@@ -212,7 +212,22 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td>Challenge links</td><td>A link that carries a score and opens the same level for a friend.</td></tr>
     <tr><td>Player card</td><td>A name, picture, colour, favourite game and short bio, plus seven titles, six of them earned by playing. It sits at the top of the Heroes page, and friends see the name on shared songs and challenges.</td></tr>
     <tr><td>Frost Tapes</td><td>A song from every run, won or lost. Players can keep 12.</td></tr>
+    <tr><td>Badges</td><td>Thirteen achievements that a player with a wallet can mint as NFTs.</td></tr>
   </table>
+  <h3>Badges</h3>
+  <p>Anyone can earn a badge. Minting it needs a connected, signed-in wallet and a little free Devnet SUI for the network fee. The badge goes to that wallet and appears on the player card. Each wallet can mint each badge once, and badges can't be sold or sent to anyone else.</p>
+  <table class="keys">
+    <thead><tr><th>Badge</th><th>How to earn it</th></tr></thead>
+    <tr><td>First Song Home</td><td>Beat any boss</td></tr>
+    <tr><td>All-Rounder</td><td>Win a level in all six games</td></tr>
+    <tr><td>Seven Warm Days</td><td>Play seven days in a row</td></tr>
+    <tr><td>Perfect Ten</td><td>Get 3 stars on 10 levels</td></tr>
+    <tr><td>Star Keeper</td><td>Collect 100 stars</td></tr>
+    <tr><td>True Friend</td><td>Take one hero to mastery 10</td></tr>
+    <tr><td>Drift, Orbit, Dash, Quest, Strike and Station Legend</td><td>Beat the last boss of that game, on level 30. One badge for each game</td></tr>
+    <tr><td>The Hush Is Over</td><td>Win back all 36 songs by beating every boss</td></tr>
+  </table>
+  <figure style="width:92%"><img src="images/badges.jpg" alt="Ten of the thirteen badge pictures"><figcaption>Ten of the thirteen badges</figcaption></figure>
   <figure style="width:80%"><img src="images/levels.jpg" alt="The level screen with levels, stars and bosses"><figcaption>The level screen</figcaption></figure>
 </section>
 
@@ -268,6 +283,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
   <table class="keys">
     <thead><tr><th>Path</th><th>What it holds</th></tr></thead>
     <tr><td><code>contracts/yeti_flurry_rush/</code></td><td>Move contract and its published address</td></tr>
+    <tr><td><code>contracts/frosti_badges/</code></td><td>Badge contract</td></tr>
     <tr><td><code>server.ts</code></td><td>Web server and hero API</td></tr>
     <tr><td><code>server/progressionStore.ts</code></td><td>Sign-in, sessions and progress</td></tr>
     <tr><td><code>server/chainProfile.ts</code></td><td>Reads profiles from Sui and rebuilds heroes</td></tr>
@@ -326,6 +342,14 @@ if (high_score > profile.high_score) {
     <li>The player approves it in their wallet and pays the network fee in free Devnet SUI.</li>
     <li>The next time that wallet connects, the backend can read the profile from Sui and rebuild the hero.</li>
   </ol>
+  <h3>Badge contract</h3>
+  <p>Badges have their own contract, <code>frosti_badges::badge</code>, published separately so existing profiles are untouched. Its addresses are kept in <code>src/data/badgeContract.json</code>.</p>
+  <ol>
+    <li>The player asks to mint. The backend checks their saved progress against the badge's rule.</li>
+    <li>If it was earned, the backend signs an approval for that wallet and that badge, good for ten minutes.</li>
+    <li>The player's wallet sends the approval to <code>mint</code>. The contract checks the signature, the time and that this wallet doesn't have the badge yet.</li>
+    <li>The contract creates a <code>Badge</code> and gives it to the player. It has no <code>store</code> ability, so it can't be transferred.</li>
+  </ol>
 </section>
 
 <section id="saving">
@@ -374,6 +398,9 @@ if (high_score > profile.high_score) {
     <tr><td><code>POST /progress/upgrade</code></td><td>Buys an upgrade with coins</td></tr>
     <tr><td><code>POST /progress/tape</code></td><td>Keeps or removes a song</td></tr>
     <tr><td><code>POST /progress/profile</code></td><td>Saves the player card</td></tr>
+    <tr><td><code>POST /progress/badge</code></td><td>Checks that a badge was earned and signs the approval to mint it</td></tr>
+    <tr><td><code>GET /api/badges</code></td><td>Says whether minting is open, and gives the public key that approvals are signed with</td></tr>
+    <tr><td><code>GET /api/badges/:address</code></td><td>Reads a wallet's badges from Sui</td></tr>
     <tr><td><code>POST /progress/prefs</code></td><td>Saves weapons, colours and control settings; the newest wins</td></tr>
     <tr><td><code>POST /progress/select-yeti</code></td><td>Changes the active hero</td></tr>
     <tr><td><code>POST /progress/unlock-character</code></td><td>Unlocks a hero</td></tr>
@@ -399,6 +426,7 @@ if (high_score > profile.high_score) {
     <li>Session tokens are kept in memory, and the cookies can't be read by page scripts.</li>
     <li>The server rejects locked levels, impossible scores and finish times that are too short.</li>
     <li>The contract only lets the wallet that created a profile update it.</li>
+    <li>A badge can only be minted with the server's signed approval, by the wallet that earned it, once.</li>
     <li>Values read from Sui are limited to sensible ranges before the game uses them.</li>
     <li>Song links are checked before they play, and a link that isn't a real song is ignored.</li>
   </ul>
@@ -406,7 +434,8 @@ if (high_score > profile.high_score) {
   <p>Frosti is a hackathon build on Devnet and hasn't had a security audit.</p>
   <table class="keys">
     <thead><tr><th>Limit</th><th>What it means</th></tr></thead>
-    <tr><td>Scores come from the browser</td><td>A technical player could send a fake but believable score. Scores shouldn't decide prizes until runs are checked on the server.</td></tr>
+    <tr><td>Scores come from the browser</td><td>A technical player could send a fake but believable score. Badges rely on the same saved progress. Neither should decide prizes until runs are checked on the server.</td></tr>
+    <tr><td>Devnet is wiped from time to time</td><td>Minted badges disappear with it. Players keep their progress, so they can mint again once the contract is published again.</td></tr>
     <tr><td>Hero routes have no owner check</td><td>The <code>/api/yeti</code> and <code>/api/runs</code> routes don't yet confirm who is calling, so someone could change another player's server copy of a hero. The hero on Sui is not affected.</td></tr>
     <tr><td>Profile values are self-reported</td><td>The contract proves who wrote a profile, not that its level or score was earned.</td></tr>
     <tr><td>Collection passes are placeholders</td><td>The code has a stand-in for unlocking heroes with NFTs. It doesn't check real collections.</td></tr>
@@ -435,7 +464,7 @@ pnpm dev</pre>
     <tr><td><code>SUI_RPC_URL</code></td><td>Sui node the server reads</td><td>Sui's public Devnet node</td></tr>
     <tr><td><code>MONGODB_URI</code></td><td>MongoDB connection link for saves. Keep it secret</td><td>Saves go to a file</td></tr>
     <tr><td><code>DATA_DIR</code></td><td>Folder for the save file when MongoDB isn't used</td><td><code>data</code></td></tr>
-    <tr><td><code>JWT_SECRET</code></td><td>Long random text that signs sessions</td><td>Created on first start</td></tr>
+    <tr><td><code>JWT_SECRET</code></td><td>Long random text that signs sessions and badge approvals</td><td>Created on first start</td></tr>
     <tr><td><code>PORT</code></td><td>Port the server listens on</td><td><code>3000</code></td></tr>
   </table>
   <h3>Publish the contract</h3>
@@ -443,6 +472,9 @@ pnpm dev</pre>
 sui client faucet
 sui client publish contracts/yeti_flurry_rush</pre>
   <p>Copy the PackageID from the output into <code>PLAYER_PROFILE_PACKAGE_ID</code>. After a Devnet wipe, put the new chain ID from <code>sui client chain-identifier</code> into <code>Move.toml</code> and publish again.</p>
+  <h3>Turn on badges</h3>
+  <p>With the backend online, run this once, then commit and push <code>src/data/badgeContract.json</code>. Run it again after a Devnet wipe or a change of <code>JWT_SECRET</code>.</p>
+  <pre>node scripts/publish-badges.mjs</pre>
   <h3>Host it</h3>
   <p>The online version uses Vercel for the website and Render for the backend and MongoDB Atlas for saves. <code>vercel.json</code> passes every save and sign-in on to Render. To host your own copy, <code>render.yaml</code> sets up everything on Render:</p>
   <ol>
@@ -467,6 +499,7 @@ sui client publish contracts/yeti_flurry_rush</pre>
     <tr><td>Saving</td><td>30 levels saved in a row, then loaded after a refresh and moved to a second device with a throwaway wallet</td></tr>
     <tr><td>Two devices</td><td>One wallet signed in on two separate browsers with real signatures: both ended on the same levels and coins</td></tr>
     <tr><td>Automatic sync</td><td>A weapon changed on one device appeared on the other, including a change made while the backend could not be reached</td></tr>
+    <tr><td>Badges</td><td>On a private Sui network: an earned badge minted and read back. Unearned, repeated, borrowed and altered requests were all refused, and so was sending a badge away</td></tr>
     <tr><td>Power-ups</td><td>All 33 collected in their own games and used, with no errors</td></tr>
     <tr><td>Older browsers</td><td>The built site with newer browser features removed and storage blocked, at computer and phone sizes. This is a simulation, not a real old phone</td></tr>
     <tr><td>Frost Tapes</td><td>Notes recorded from real play in all six games, songs made for all eight heroes, and one kept, shared and opened from its link</td></tr>

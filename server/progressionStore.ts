@@ -1,3 +1,4 @@
+import { registerBadgeRoutes } from './badges';
 import { readLeaderboard, readOldFile, readPlayer, readState, refreshPlayer, removePlayer, transaction, writeLeaderboard, writePlayer, writeState } from './db';
 import { REGULAR_LEVELS, clampLevel } from '../src/data/levelCount';
 import { DATA_DIR } from './env';
@@ -647,6 +648,7 @@ async function keepSavesCurrent(req: Request, res: Response, next: NextFunction)
 
 export function registerProgressionRoutes(app: express.Express): void {
   if (usesMongo) app.use(['/auth', '/progress'], keepSavesCurrent);
+  registerBadgeRoutes(app, JWT_SECRET, requireWalletAuth, (req: AuthedRequest) => getOrCreatePlayer(req.walletAddress!));
 
   // 1. POST /auth/nonce — issue single-use Sui signature challenge
   app.post('/auth/nonce', (req, res) => {
