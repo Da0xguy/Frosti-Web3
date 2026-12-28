@@ -23,6 +23,7 @@ import { RoadFx } from './roadFx';
 import { drawMine, drawPlow, drawSlick, drawRoadFeature } from './roadProps';
 import { drawCockpit } from './cockpit';
 import { LANE_W, RoadView, type RoadItem, type Spot } from './roadView';
+import type { RoadWorld } from '../solid/road';
 
 const TOP_SPEED = 620;
 const GRAVITY = 1500;
@@ -1303,7 +1304,36 @@ export class DriftRace implements StageEngine {
     };
   }
 
+  world: RoadWorld | null = null;
+  private left = false;
+
+  async enter(front: HTMLCanvasElement): Promise<void> {
+    const { RoadWorld: World } = await import('../solid/road');
+    if (!this.left) this.world = this.view.world = new World(front, this.theme);
+  }
+
+  /** The buggy as a solid body; what floats over it is painted afterwards. */
+  private standRacer(w: RoadWorld, r: Racer, t: number): boolean {
+    if (!r.isPlayer && this.me.s - r.s > 55) return false;
+    const act = r.actDur ? 1 - r.act / r.actDur : 0;
+    const armed = r.pose.startsWith('slash') || r.pose === 'spin' || r.pose === 'shoot';
+    const { hero } = this;
+    w.buggy(r.isPlayer ? 'me' : `${r.name}:${r.color}`, {
+      paint: r.color, boss: r.boss, wheel: r.wheel, steer: clamp(r.laneV / 3.2, -1, 1), boost: r.boost > 0, brake: r.isPlayer && this.held.down,
+      plow: r.plowT > 0, slide: r.spin > 0 ? Math.sin(r.spin * 22) * 0.24 : 0, flip: r.flip, squash: r.squash, hurt: r.pose === 'hurt',
+    }, r.s, r.lane, r.y, roadAt(this.track, this.lapX(r.s)).h, this.zoneAt(r.s, this.lapOf(r.s)) !== 'gap', 0.84 * (r.boss ? 1.28 : 1), {
+      x: 0, y: 0, facing: 1, pose: r.pose === 'idle' || r.pose === 'run' ? 'guard' : r.pose, animTime: t, actionProgress: act, footing: 'planted', animKey: r,
+      isLofiYeti: true, characterId: r.characterId, colorwayId: r.colorway, customColors: r.isPlayer ? hero.customColors : undefined,
+      hatId: r.isPlayer ? hero.hatId : 'hat_none', scarfId: r.isPlayer ? hero.scarfId : 'scarf_lofi', outfitId: r.isPlayer ? hero.outfitId : 'outfit_none',
+      hp: 1, maxHp: 1, hideNameplate: true, arms: armed ? r.weapon : undefined,
+    });
+    return false;
+  }
+
   dispose(): void {
+    this.left = true;
+    this.world?.dispose();
+    this.world = null;
     soundEngine.stopEngine();
   }
 
@@ -1355,17 +1385,25 @@ export class DriftRace implements StageEngine {
         const up = roadAt(this.track, f.x).h + (f.kind === 'coin' ? f.z : 0);
         items.push({
           s, lane: this.laneOf(f), up,
+          solid: (w) => {
+            const lane = this.laneOf(f);
+            if (f.kind === 'coin') w.coin(s, lane, up);
+            else if (f.kind === 'power' && f.power) w.power(f.power, s, lane, up);
+            else if (f.kind === 'pick') w.pick(pickLabel(f), (f.value ?? 0) > 0, s, lane, up);
+            else w.block(f.kind === 'barrel' && f.roam ? 'roller' : f.kind, s, lane, up, { roll: f.roam ? this.time * f.roam * 1.6 : 0, live: f.kind === 'vent' && this.ventLive(f) });
+            return true;
+          },
           draw: (c, p) => drawRoadFeature(c, f, p, t, theme, f.kind === 'vent' && this.ventLive(f), f.roam ? this.time * f.roam * 1.6 : 0),
         });
       }
     }
-    for (const k of this.slicks) items.push({ s: k.s, lane: k.lane, up: k.y, draw: (c, p) => drawSlick(c, p, t) });
-    for (const mn of this.mines) items.push({ s: mn.s, lane: mn.lane, up: mn.y, draw: (c, p) => drawMine(c, p, t) });
+    for (const k of this.slicks) items.push({ s: k.s, lane: k.lane, up: k.y, solid: (w) => (w.block('slick', k.s, k.lane, k.y), true), draw: (c, p) => drawSlick(c, p, t) });
+    for (const mn of this.mines) items.push({ s: mn.s, lane: mn.lane, up: mn.y, solid: (w) => (w.block('mine', mn.s, mn.lane, mn.y), true), draw: (c, p) => drawMine(c, p, t) });
     for (const q of this.shots) items.push({ s: q.s, lane: q.lane, up: q.y, draw: (c, p) => this.drawShot(c, q, p) });
     const inside = this.view.cam === 'inside';
     for (const r of this.racers) {
       if (inside && r.isPlayer) continue;
-      if (!r.out && r.s > from && r.s < to) items.push({ s: r.s, lane: r.lane, up: r.y, draw: (c, p) => this.drawRacer(c, r, p, t) });
+      if (!r.out && r.s > from && r.s < to) items.push({ s: r.s, lane: r.lane, up: r.y, solid: (w) => this.standRacer(w, r, t), draw: (c, p) => this.drawRacer(c, r, p, t) });
     }
     for (let i = 0; i < this.decoys; i++) {
       const twin = { ...me, lane: me.lane + (i ? 1 : -1) };
@@ -1381,7 +1419,7 @@ export class DriftRace implements StageEngine {
     }
     if (this.tide) {
       const { s } = this.tide;
-      items.push({ s, lane: 1.5, up: roadAt(this.track, this.lapX(s)).h, draw: (c, p) => this.drawTide(c, p, t) });
+      items.push({ s, lane: 1.5, up: roadAt(this.track, this.lapX(s)).h, solid: (w) => (w.tide(s, roadAt(this.track, this.lapX(s)).h, LANE_W * LANES * 0.56), true), draw: (c, p) => this.drawTide(c, p, t) });
     }
 
     ctx.save();
@@ -1410,7 +1448,8 @@ export class DriftRace implements StageEngine {
 
   private drawRacer(ctx: CanvasRenderingContext2D, r: Racer, p: Spot, t: number): void {
     const road = roadAt(this.track, this.lapX(r.s)).h;
-    if (this.zoneAt(r.s, this.lapOf(r.s)) !== 'gap') {
+    const solid = Boolean(this.world?.ok) && (r.isPlayer ? r === this.me : this.me.s - r.s <= 55);
+    if (!solid && this.zoneAt(r.s, this.lapOf(r.s)) !== 'gap') {
       const q = this.view.onLane(r.s, r.lane, road);
       const lift = clamp(1 - (r.y - road) / 260, 0.25, 1);
       if (q) {
@@ -1438,8 +1477,8 @@ export class DriftRace implements StageEngine {
     ctx.rotate(slide + clamp(r.laneV * 0.035, -0.13, 0.13));
     ctx.scale(1 + r.squash * 0.5, 1 - r.squash);
     ctx.translate(0, 34);
-    if (r.plowT > 0) drawPlow(ctx);
-    drawRearBuggy(ctx, {
+    if (!solid && r.plowT > 0) drawPlow(ctx);
+    if (!solid) drawRearBuggy(ctx, {
       weapon: r.weapon,
       characterId: r.characterId,
       customColors: r.isPlayer && this.hero.customColors ? this.hero.customColors

@@ -82,7 +82,17 @@ export interface StageResult {
 }
 
 /** A 2D game without any React: the stage steps it, draws it and reads its state. */
+/** A solid picture of the world under the game's own canvas. */
+export interface SolidView {
+  readonly ok: boolean;
+  tooSlow(ms: number): boolean;
+  dispose(): void;
+}
+
 export interface StageEngine {
+  /** Set once the solid world is ready; without it everything is painted. */
+  world?: SolidView | null;
+  enter?(front: HTMLCanvasElement): Promise<void>;
   readonly result: StageResult | null;
   step(dt: number, held: HeldInput): void;
   press(button: StageButton): void;

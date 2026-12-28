@@ -116,10 +116,10 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <figure><img src="images/shadow-bean.jpg" alt="Frosti Strike gameplay"><figcaption>Frosti Strike</figcaption></figure>
   </div>
   <h3>Frosti Station</h3>
-  <p>Search a frozen station for clues, unlock the doors and reach the airlock before the imposters catch up. Its twelve rooms are fully furnished and go back behind the action, from the cryo pods to the reactor, each lit by its own lamps and colour. Heroes and imposters are smooth, softly lit figures with a clean outline.</p>
+  <p>Search a frozen station for clues and reach the airlock before the imposters catch up. Each room stays locked, with red barriers across its doors and ladders, until you find the clue inside it. Once you have all the clues the level asks for, every door opens and you can run for the airlock. The small map shows the locked room in red and cleared rooms in green. Its twelve rooms are fully furnished and go back behind the action, from the cryo pods to the reactor, each lit by its own lamps and colour.</p>
   <figure style="width:62%"><img src="images/frost-station.jpg" alt="Frosti Station gameplay"><figcaption>Frosti Station</figcaption></figure>
   <h3>The look</h3>
-  <p>Every world has rocky mountains, drifting clouds and northern lights, with light, shadows and reflections that match its sky. Villagers, guards and monsters move and breathe, and a crowd in winter clothes cheers at the start and finish of each race. <strong>Controls</strong> has a Graphics setting: Auto lowers the detail on slower devices, Full keeps everything on, and Light suits older phones.</p>
+  <p>All six games share one style: solid scenery that runs back to the horizon, lit by the colours of each world's sky, with heroes and enemies as smooth, softly lit figures with a clean outline. Quest and Strike have hills, forests and buildings behind the path. Drift and Dash have roads that climb and bend past villages, ice arches and caves. Orbit flies over a small moon beneath a ringed planet. Villagers, guards and monsters move and breathe, and a crowd in winter clothes cheers at the start and finish of each race. <strong>Controls</strong> has a Graphics setting: Auto lowers the detail on slower devices, Full keeps everything on, and Light uses a simpler drawn look for older phones. On Auto, a device that can't keep up switches to that look by itself.</p>
   <h3>Boss fights</h3>
   <p>Each boss makes an entrance, warns before its big attacks and gets tougher in the second half of the fight. The last hit plays in slow motion.</p>
   <h3>The story</h3>
@@ -276,7 +276,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td><code>src/data/</code></td><td>Levels, heroes, weapons and rewards</td></tr>
     <tr><td><code>src/data/tapes.ts</code></td><td>Turns a run into a song and a song into a short code</td></tr>
     <tr><td><code>src/lib/tapePlayer.ts</code></td><td>Listens to runs, plays songs and makes the sound files</td></tr>
-    <tr><td><code>src/solid/</code></td><td>Frosti Station's rooms, heroes and imposters</td></tr>
+    <tr><td><code>src/solid/</code></td><td>The worlds, heroes, enemies and vehicles in all six games</td></tr>
     <tr><td><code>src/lib/finisher.ts</code></td><td>Each hero's finishing move</td></tr>
     <tr><td><code>src/data/profile.ts</code></td><td>Player cards and the titles players can earn</td></tr>
     <tr><td><code>src/components/GamesHub.tsx</code></td><td>The page with all six games</td></tr>
@@ -458,6 +458,7 @@ sui client publish contracts/yeti_flurry_rush</pre>
   <table class="keys">
     <thead><tr><th>Area</th><th>What was checked</th></tr></thead>
     <tr><td>Levels</td><td>An automatic check of goals, clues and jumps that can't be reached</td></tr>
+    <tr><td>The look of all six games</td><td>Low and high levels of each game, a race at phone size, and the Light setting in three games</td></tr>
     <tr><td>Frosti Station's look</td><td>All eight heroes and the imposters in several poses, every deck across eight levels, a phone-sized screen, and a browser without WebGL, which gets a simpler drawn station</td></tr>
     <tr><td>Orbit and Dash balance</td><td>All 30 levels of both games played by a computer player</td></tr>
     <tr><td>Racing balance</td><td>Simulated races with careful and careless drivers on the later tracks</td></tr>

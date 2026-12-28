@@ -17,6 +17,7 @@ import { drawAvalanche, drawDashBoss, drawDashThing, drawPit, drawRunner, drawSl
 import { hillAt, type RaceTrack } from './raceTracks';
 import { RoadFx } from './roadFx';
 import { RoadView, type RoadItem } from './roadView';
+import type { RoadWorld } from '../solid/road';
 
 const LANE_W = 118;
 const START = 300;
@@ -776,7 +777,20 @@ export class DashRun implements StageEngine {
     };
   }
 
-  dispose(): void {}
+  world: RoadWorld | null = null;
+  private left = false;
+  private readonly bodyKey = {};
+
+  async enter(front: HTMLCanvasElement): Promise<void> {
+    const { RoadWorld: World } = await import('../solid/road');
+    if (!this.left) this.world = this.view.world = new World(front, this.theme);
+  }
+
+  dispose(): void {
+    this.left = true;
+    this.world?.dispose();
+    this.world = null;
+  }
 
   hud(): StageHud {
     const { buffs } = this;
@@ -813,6 +827,12 @@ export class DashRun implements StageEngine {
         const order = i.kind === 'pit' ? Math.max(z, this.s + 2) : front < this.s + 2 ? this.s + 2 : front;
         list.push({
           s: order, lane: i.lane, up: this.ground(order),
+          solid: (w) => {
+            const g = (s: number) => this.ground(s);
+            if (i.kind === 'pit') w.pit(front, front + i.len, i.lane, g);
+            else w.sled(front, front + i.len, i.lane, g, i.kind === 'express', i.ramp ? RAMP : 0, ROOF);
+            return true;
+          },
           draw: (g) => {
             const p = view.onLane(a, i.lane, this.ground(a));
             const q = view.onLane(z, i.lane, this.ground(z));
@@ -828,6 +848,14 @@ export class DashRun implements StageEngine {
       const float = i.kind === 'coin' ? i.z : i.kind === 'power' ? 34 : 0;
       list.push({
         s: front, lane: i.lane, up: this.ground(front) + float,
+        solid: (w) => {
+          const h = this.ground(front) + float;
+          if (i.kind === 'coin') w.coin(front, i.lane, h);
+          else if (i.kind === 'power') w.power(i.power ?? 'board', front, i.lane, h - 26);
+          else if (i.kind === 'wolf') w.wolf(front, i.lane, h);
+          else w.block(i.kind, front, i.lane, h);
+          return true;
+        },
         draw: (g, p) => {
           g.save();
           g.translate(p.x, p.y);
@@ -838,11 +866,12 @@ export class DashRun implements StageEngine {
       });
     }
     this.pushBoss(list, t);
-    for (const q of this.shots) list.push({ s: q.s, lane: q.lane, up: this.ground(q.s) + q.z, draw: (g, p) => this.drawShot(g, q, p) });
+    for (const q of this.shots) list.push({ s: q.s, lane: q.lane, up: this.ground(q.s) + q.z, solid: (w) => (w.bolt(q.s, q.lane, this.ground(q.s) + q.z, q.color, q.mega ? 42 : this.weapon.kind === 'blade' ? 15 : this.weapon.radius), !q.mega && this.weapon.kind !== 'blade'), draw: (g, p) => this.drawShot(g, q, p) });
     if (this.tide) {
       const s = this.tide.s;
       list.push({
         s, lane: 1, up: this.ground(s),
+        solid: (w) => (w.tide(s, this.ground(s), LANE_W * 2.1), true),
         draw: (g, p) => {
           const h = 210 * p.k;
           const w = LANE_W * 2.1 * p.k;
@@ -884,6 +913,7 @@ export class DashRun implements StageEngine {
     const s = this.s + b.gap;
     list.push({
       s, lane: b.lane, up: this.ground(s),
+      solid: (w) => (w.beast(this.level.boss!.accentHex, Math.floor((this.level.specLevel ?? 5) / 5), s, b.lane, this.ground(s), b.tell > 0 ? 1 - b.tell / 0.75 : 0, b.phase), true),
       draw: (g, p) => {
         g.save();
         g.translate(p.x, p.y);
@@ -899,6 +929,7 @@ export class DashRun implements StageEngine {
     if (s > this.s + AHEAD || s < this.s - 100) return;
     list.push({
       s, lane: 1, up: this.ground(s),
+      solid: (w) => (w.finishLine(s, this.ground(s), LANE_W * 1.75), true),
       draw: (g, p) => {
         const w = LANE_W * 1.75;
         g.save();
@@ -919,6 +950,19 @@ export class DashRun implements StageEngine {
     });
   }
 
+  private standRunner(w: RoadWorld, look: { pose: string; act: number; swing: number; flip: number; lean: number }, lane: number, z: number, t: number, blink: boolean): void {
+    if (blink) return;
+    const { hero } = this;
+    const striking = look.act >= 0;
+    const pose = striking ? (this.weapon.kind === 'gun' ? 'shoot' as const : look.swing % 2 ? 'slash2' as const : 'slash1' as const)
+      : look.pose === 'cheer' ? 'victory' as const : look.pose as 'run' | 'jump' | 'slide' | 'fall';
+    w.runner('me', {
+      x: 0, y: 0, facing: 1, pose, animTime: t, runPhase: this.stride, actionProgress: striking ? look.act : 0, animKey: this.bodyKey,
+      footing: look.pose === 'run' ? 'running' : 'airborne', isLofiYeti: true, characterId: hero.characterId, colorwayId: hero.colorwayId, customColors: hero.customColors,
+      hatId: hero.hatId, scarfId: hero.scarfId, outfitId: hero.outfitId, hp: 1, maxHp: 1, hideNameplate: true, arms: this.weapon,
+    }, this.s, lane, this.ground(this.s) + z, this.ground(this.s) + this.floorAt(), 1, { lean: look.lean, flip: look.flip, board: this.buffs.board > 0, jet: this.buffs.jetpack > 0 });
+  }
+
   private pushRunner(list: RoadItem[], t: number): void {
     if (!this.won && this.ending > 0 && this.snow > 1.2) return;
     const blink = this.invuln > 0 && !this.safe && this.time > 1.2 && Math.sin(t * 38) > 0.2 && this.ending <= 0;
@@ -929,10 +973,15 @@ export class DashRun implements StageEngine {
     };
     const put = (lane: number, z: number, ghost: boolean) => list.push({
       s: this.s, lane, up: this.ground(this.s) + z,
+      solid: (w) => {
+        if (!ghost) this.standRunner(w, look, lane, z, t, blink);
+        return false;
+      },
       draw: (g, p) => {
         const floor = this.view.onLane(this.s, lane, this.ground(this.s) + (ghost ? 0 : this.floorAt()));
         g.save();
-        if (floor) {
+        const solid = Boolean(this.world?.ok) && !ghost;
+        if (floor && !solid) {
           const u = clamp(1 - (z - this.floorAt()) / 220, 0.3, 1);
           g.fillStyle = `rgba(2,8,23,${0.4 * u})`;
           g.beginPath();
@@ -942,9 +991,9 @@ export class DashRun implements StageEngine {
         g.translate(p.x, p.y);
         g.scale(p.k * 0.8, p.k * 0.8);
         if (ghost || blink) g.globalAlpha *= 0.45;
-        if (!ghost && this.buffs.board > 0) drawBoard(g, t);
-        drawRunner(g, look);
-        if (!ghost && this.buffs.jetpack > 0) drawJets(g, t);
+        if (!ghost && !solid && this.buffs.board > 0) drawBoard(g, t);
+        if (!solid) drawRunner(g, look);
+        if (!ghost && !solid && this.buffs.jetpack > 0) drawJets(g, t);
         const bubble = ghost ? null : this.guard > 0 ? '#fde68a' : null;
         if (bubble) {
           g.strokeStyle = bubble;

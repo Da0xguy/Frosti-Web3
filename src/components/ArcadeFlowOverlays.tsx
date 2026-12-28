@@ -94,7 +94,7 @@ export const ArcadeBriefingOverlay: React.FC<ArcadeBriefingOverlayProps> = ({
     : mode === 'shooting'
     ? `Fly with the ${moveControl === 'arrows' ? 'arrows' : 'stick'}. Your ship fires by itself. Tap Roll to pass through fire.`
     : mode === 'stickman_brawl'
-    ? `Use the ${moveControl === 'arrows' ? 'arrows' : 'stick'} to move and climb ladders. Tap Scan near clues and Radar to locate the next objective.`
+    ? `Use the ${moveControl === 'arrows' ? 'arrows' : 'stick'} to move and climb ladders. Each room stays locked until you find its clue. Tap Scan near it, or Radar to see where it is.`
     : `Move with the ${moveControl === 'arrows' ? 'arrows' : 'stick'} and tap Jump. Use ${weapon.short}, Dive and ${weapon.moveShort} to clear the stage.`;
   const bar = 'opening-bar absolute inset-x-0 h-[9%] bg-black';
   const side = 'inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl border border-white/25 bg-[#061224]/75 px-4 text-sm font-bold text-white hover:border-white whitespace-nowrap cursor-pointer';

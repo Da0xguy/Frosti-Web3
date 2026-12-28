@@ -23,7 +23,7 @@ export const ROOM_ESCAPE_2D_CONFIG = {
   },
   presentation: { hitStopMs: 50, landingSeconds: 0.15, runDustInterval: 0.32, dustColor: '#7dd3fc' },
   tutorials: {
-    1: 'Move with A/D, climb ladders with W/S, and press E near a clue.',
+    1: 'Each room locks behind you. Find its clue to open the doors: walk up to it or press E.',
     2: 'Use J to fire, K for a heavy stun, and L to reveal the next clue.',
   } as Record<number, string>,
   levelOverrides: {

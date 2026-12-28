@@ -85,6 +85,8 @@ import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverl
 import { SongMeter } from './SongMeter';
 import { Cinema, graphicsChoice } from '../lib/cinema';
 import type { StationView } from '../solid/station';
+import type { SideWorld } from '../solid/side';
+import type { LevelThemeSpec } from '../types';
 import { BossShow, type BossView } from '../lib/bossShow';
 import { FINISH_AT, FinisherShow, getFinisher, type CutIn } from '../lib/finisher';
 import { BossBar, FinishPrompt } from './BossBar';
@@ -281,6 +283,71 @@ const STATION_ROOMS: StationRoom[] = [
 /** Ladders, ledges, walls and routes of the station map currently in play. */
 let stationMap: StationMap = buildStationMap(1);
 
+/** The raiders' compound: paved ground, sheds and containers behind it, and the gatehouse at the end. */
+function buildYard(side: typeof import('../solid/side'), canvas: HTMLCanvasElement, theme: LevelThemeSpec, endX: number): SideWorld {
+  const stands = [];
+  for (let x = 540; x < endX; x += 540) stands.push({ kind: 'lamp', x, y: RAID_FLOOR, z: -132, size: 1.25 });
+  return new side.SideWorld(canvas, theme, {
+    x0: -700, x1: endX + 1300, ground: () => RAID_FLOOR, blocks: [{ x: -700, w: endX + 2000, y: RAID_FLOOR }], stands, paved: true,
+    build: (m) => {
+      const f = -RAID_FLOOR;
+      const wall = ['#46586f', '#5a4a52', '#3f5f62'];
+      for (let i = 0, x = 120; x < endX - 260; i++, x += 620) {
+        const w = 300 + ((i * 67) % 90);
+        const h = 170 + ((i * 53) % 70);
+        // A shed with ribs, a rolling door, lit windows and snow on its roof
+        m.box(w, h, 190, wall[i % 3], 0, x, f - 6, -360);
+        for (let q = 0; q < w / 22; q++) m.box(5, h - 6, 5, wall[i % 3], 0, x - w / 2 + 11 + q * 22, f - 6, -264);
+        m.box(w + 16, 12, 210, '#28323f', 0, x, f + h - 6, -360).box(w + 10, 11, 204, '#eef5fd', 1, x, f + h + 4, -360);
+        m.box(98, 104, 6, '#2a3442', 0, x - w * 0.2, f - 6, -262);
+        for (let q = 0; q < 8; q++) m.box(94, 3, 4, '#52627a', 0, x - w * 0.2, f + 3 + q * 12, -257);
+        for (let q = 0; q < 2; q++) m.box(38, 26, 4, '#ffd58a', 3, x + w * 0.16 + q * 52, f + 84, -262);
+        m.box(w * 0.5, 5, 5, theme.accentHex, 3, x + w * 0.1, f + h - 26, -260);
+        // Stacked containers between the sheds
+        const c = ['#b5532f', '#2f73a8', '#3f8a5c', '#c08a2c'];
+        for (let q = 0; q < 2 + (i % 2); q++) {
+          const y = f + (q > 1 ? 62 : 0);
+          const cx = x + 268 + (q > 1 ? 24 : q * 62 - 24);
+          const z = -196 - (q === 1 ? 76 : 0);
+          m.box(128, 60, 58, c[(i + q) % 4], 0, cx, y, z);
+          for (let k = 0; k < 9; k++) m.box(4, 52, 3, c[(i + q) % 4], 0, cx - 56 + k * 14, y + 4, z + 30);
+          m.box(130, 5, 60, '#eef5fd', 1, cx, y + 59, z);
+        }
+      }
+      for (let x = -500; x < endX + 900; x += 74) m.box(6, 84, 6, '#5a6a80', 0, x, f, -236).box(74, 3, 3, '#7e8ea4', 0, x + 37, f + 70, -236).box(74, 3, 3, '#7e8ea4', 0, x + 37, f + 34, -236);
+      // The gatehouse
+      m.box(230, 216, 150, '#53647c', 2, endX, f, -190).box(262, 24, 180, '#33415a', 0, endX, f + 214, -190).box(258, 10, 176, '#f1f7fe', 1, endX, f + 237, -190);
+      m.box(112, 160, 8, '#1b2536', 0, endX, f, -112).box(92, 148, 4, '#0f3a38', 3, endX, f, -107);
+      for (const s of [-1, 1]) m.box(8, 160, 14, theme.accentHex, 3, endX + s * 58, f, -108).box(34, 190, 40, '#3a4a62', 0, endX + s * 112, f, -108).ball(12, 12, 12, '#ffcf7a', 3, endX + s * 112, f + 198, -100);
+    },
+  });
+}
+
+/** Catwalks, crates, mines and barrels as they are right now. */
+function placeYard(w: SideWorld, decks: RaidPlatform[], things: { x: number; y: number; w: number; h: number; kind: string }[], barrels: { x: number; y: number }[], accent: string): void {
+  decks.forEach((d) => w.part(`deck${d.w}:${d.y}:${d.x}`, (m) => {
+    const drop = RAID_FLOOR - d.y;
+    const mid = d.w / 2;
+    m.box(d.w, 12, 116, '#5d6f88', 0, mid, -12, -40).box(d.w + 2, 4, 3, accent, 3, mid, -9, 19).box(d.w, 2, 40, '#eef5fd', 1, mid, -1.6, -76);
+    for (let x = 14; x < d.w - 6; x += 20) m.box(3, 1.6, 108, '#8496b0', 0, x, -0.4, -40);
+    for (const x of [14, d.w - 14]) for (const z of [-88, 6]) m.box(9, drop, 9, '#3d4d66', 0, x, -drop, z);
+    for (const z of [-88, 6]) m.box(Math.hypot(d.w - 28, drop - 14), 5, 5, '#4f617c', 0, mid, -drop / 2 - 8, z, [0, 0, Math.atan2(drop - 14, d.w - 28)]);
+    for (let x = 6; x <= d.w; x += (d.w - 12) / Math.max(1, Math.round(d.w / 60))) m.box(4, 34, 4, '#93a4bc', 0, x, 0, -92);
+    m.box(d.w, 4, 4, '#c3cfde', 0, mid, 33, -92);
+  }, d.x, d.y));
+  things.forEach((o, i) => {
+    if (o.kind === 'airdrop_crate') w.part(`crate${i}:${o.w}`, (m) => {
+      m.box(o.w, o.h, 52, '#b0773f', 5, 0, 0, -22).box(o.w + 4, 6, 56, '#6d4524', 5, 0, 0, -22).box(o.w + 4, 6, 56, '#6d4524', 5, 0, o.h - 6, -22).box(6, o.h, 56, '#6d4524', 5, 0, 0, -22);
+      m.box(o.w * 0.4, 12, 2, '#fde047', 3, 0, o.h * 0.42, 6);
+    }, o.x, o.y);
+    else if (o.kind === 'cryo_mine') w.part(`mine${i}`, (m) => m.tube(o.w * 0.5, 7, '#263247', 0, 0, 0, -14, o.w * 0.42, 18).ball(o.w * 0.32, o.h * 0.5, o.w * 0.32, '#7fd8ff', 4, 0, 8, -14).ball(4, 4, 4, '#ff5d6c', 3, 0, o.h * 0.6 + 6, -14), o.x, o.y);
+  });
+  barrels.forEach((b, i) => w.part(`barrel${i}`, (m) => {
+    m.tube(16, 48, '#d63b32', 0, 0, 0, -10, 16, 20).tube(16.6, 9, '#ffd23f', 0, 0, 20, -10, 16.6, 20);
+    for (const y of [0, 14, 33, 44]) m.tube(17, 3, '#8f1f1c', 0, 0, y, -10, 17, 20);
+  }, b.x, b.y));
+}
+
 /** Set when this device cannot draw Station's solid rooms, so the painted ones stay. */
 let solidRetired = false;
 
@@ -309,6 +376,16 @@ function getStationRoomAt(x: number, y: number): StationRoom {
     }
   }
   return best;
+}
+
+/** Clues the airlock asks for. Once it opens, only the found ones are kept. */
+const clueGoal = (clues: { collected: boolean }[]): number => Math.min(stationMap.needed, clues.length);
+
+/** The room holding the player until its clue is found, or null when they are free to leave. */
+function lockedRoomAt(x: number, y: number, clues: { roomId: string; collected: boolean }[]): StationRoom | null {
+  if (!clues.length || clues.every((c) => c.collected)) return null;
+  const r = STATION_ROOMS.find((q) => x >= q.x + 26 && x <= q.x + q.w - 26 && y >= q.y + 70 && y <= q.floorY + 2);
+  return r && clues.some((c) => c.roomId === r.id && !c.collected) ? r : null;
 }
 
 function getNextStationWaypoint(
@@ -471,6 +548,7 @@ interface RaidObstacle {
 
 interface EscapeClue {
   id: string;
+  roomId: string;
   x: number;
   y: number;
   room: string;
@@ -1295,7 +1373,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         st.mode === 'stickman_run'
           ? `${Math.round(st.runnerScroll / 16)}m`
           : st.mode === 'stickman_brawl'
-          ? `${st.escapeClues.filter((c) => c.collected).length}/${st.escapeClues.length}`
+          ? `${st.escapeClues.filter((c) => c.collected).length}/${clueGoal(st.escapeClues)}`
           : lvl?.title || `Stage ${st.waveOrBout}`,
     };
     setSummary(runSum);
@@ -1450,7 +1528,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     spawnParticles(clue.x, clue.y - 20, '#fde047', 16, 220);
 
     const found = st.escapeClues.filter((c) => c.collected).length;
-    const total = st.escapeClues.length;
+    const total = clueGoal(st.escapeClues);
+    // The rest no longer matter once the airlock opens, so every room opens with it
+    if (found >= total) st.escapeClues = st.escapeClues.filter((c) => c.collected);
     if (found === WING_B_CLUES_REQUIRED && total > WING_B_CLUES_REQUIRED) {
       soundEngine.playBoost();
       showBanner(
@@ -1463,7 +1543,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       soundEngine.playBell(2);
       showBanner('ALL CLUES FOUND!', 'AIRLOCK ESCAPE DOOR OPEN! DEFEAT WARDEN & ESCAPE!', '#34d399', 2600);
     } else {
-      showBanner(`CLUE ${found}/${total} FOUND!`, `${clue.label} uploaded`, '#fde047', 1500);
+      soundEngine.playBell(1);
+      showBanner(`CLUE ${found}/${total} · ROOM OPEN`, 'The doors are unlocked. Pick your next room.', '#fde047', 1700);
     }
     if (found % ROOM_ESCAPE_2D_CONFIG.checkpointClues === 0) {
       st.checkpoint = { x: st.player.x, y: st.player.y, runnerScroll: st.runnerScroll };
@@ -1518,7 +1599,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       const action = wanted === 'attack' && weapon.kind === 'blade' ? 'blade' : wanted;
 
       if (st.mode === 'stickman_brawl' && (wanted === 'attack' || wanted === 'interact')) {
-        const nearClue = st.escapeClues.find((c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85);
+        const here = getStationRoomAt(p.x, p.y).id;
+        const nearClue = st.escapeClues.find((c) => !c.collected && c.roomId === here && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85);
         if (nearClue) {
           p.pose = 'jab';
           p.actionTimer = 0.22;
@@ -2540,7 +2622,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       return null;
     };
 
-    const stepSideViewStationEntity = (
+    const moveStationEntity = (
       ent: FighterEntity,
       dxStep: number,
       dyStep: number,
@@ -2642,6 +2724,30 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       }
 
       return { blockedX, hitFloor };
+    };
+
+    let shutNoteAt = 0;
+    const stepSideViewStationEntity = (...args: Parameters<typeof moveStationEntity>): ReturnType<typeof moveStationEntity> => {
+      const [ent, dxStep, , , climbing, drop, st] = args;
+      const room = ent === st.player ? lockedRoomAt(ent.x, ent.y, st.escapeClues) : null;
+      const res = moveStationEntity(...args);
+      if (!room) return res;
+      // Doors and hatches hold until this room's clue is found
+      const x = Math.max(room.x + 26, Math.min(room.x + room.w - 26, ent.x));
+      const y = Math.max(room.y + 70, Math.min(room.floorY, ent.y));
+      const side = x !== ent.x;
+      if (!side && y === ent.y) return res;
+      const floor = ent.y > room.floorY;
+      ent.x = x;
+      if (y !== ent.y) ent.vy = 0;
+      ent.y = y;
+      const now = performance.now();
+      if (now > shutNoteAt && ((side && Math.abs(dxStep) > 0.5) || climbing || drop)) {
+        shutNoteAt = now + 2400;
+        soundEngine.playHit();
+        showBanner('ROOM LOCKED', 'Find the clue in this room to open the doors.', '#fb7185', 1500);
+      }
+      return { blockedX: res.blockedX || side, hitFloor: res.hitFloor || floor };
     };
 
     const stepPhysics = (dt: number) => {
@@ -3459,9 +3565,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
         // Quick Proximity Scan on Clues (auto-scans within 58px OR instant on E/J)
         for (const clue of st.escapeClues) {
-          if (clue.collected) continue;
+          if (clue.collected || clue.roomId !== playerRoom.id) continue;
           const dist = Math.hypot(clue.x - p.x, clue.y - (p.y - 34));
-          if (dist < (now < st.scanUntil ? 330 : 58)) {
+          if (dist < (now < st.scanUntil ? 330 : 84)) {
             clue.scanProgress = Math.min(1, clue.scanProgress + dt * 1.65);
             if (clue.scanProgress >= 1) {
               collectEscapeClue(clue);
@@ -4663,6 +4769,19 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           solidRetired = true;
         });
     }
+    // Strike stands in a solid compound; it is built once the stage is known
+    let sideMod: typeof import('../solid/side') | null = null;
+    let yard: SideWorld | null = null;
+    let yardFor = '';
+    if (selectedGameMode === 'stickman_wrestling' && graphicsChoice() !== 'light' && !solidRetired) {
+      import('../solid/side')
+        .then((m) => {
+          if (!left) sideMod = m;
+        })
+        .catch(() => {
+          solidRetired = true;
+        });
+    }
     const drawScene = (nowMs: number) => {
       const st = stateRef.current;
       const mode = st ? st.mode : selectedGameMode;
@@ -4694,12 +4813,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         ctx.save();
         ctx.translate(-camX, -camY);
 
+        const shutRoom = st ? lockedRoomAt(st.player.x, st.player.y, st.escapeClues) : null;
         const clueCount = st ? st.escapeClues.filter((c) => c.collected).length : 0;
         const built = Boolean(
           solid?.draw(ctx, stationMap, { accent: lvlTheme.accentHex, sky: lvlTheme.skyBotHex }, {
             deck2: DECK2_FLOOR,
             wingOpen: clueCount >= WING_B_CLUES_REQUIRED,
             lockOpen: clueCount >= (st ? st.escapeClues.length : 5),
+            shut: shutRoom,
             time: nowMs * 0.001,
           })
         );
@@ -4777,7 +4898,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         const cluesFound = st ? st.escapeClues.filter((c) => c.collected).length : 0;
-        const totalClues = st ? st.escapeClues.length : 5;
+        const totalClues = st ? clueGoal(st.escapeClues) : 5;
         const wingBOpen = cluesFound >= WING_B_CLUES_REQUIRED;
         const airlockOpen = cluesFound >= totalClues;
         const podX = AIRLOCK_POD_X;
@@ -4892,6 +5013,17 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               ctx.stroke();
             }
           });
+        }
+
+        if (shutRoom && !built) {
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.7)';
+          if (shutRoom.x > 80) ctx.fillRect(shutRoom.x - 16, shutRoom.floorY - 160, 12, 160);
+          if (shutRoom.x + shutRoom.w < 2440) ctx.fillRect(shutRoom.x + shutRoom.w + 4, shutRoom.floorY - 160, 12, 160);
+          for (const l of stationMap.ladders) {
+            if (l.x < shutRoom.x || l.x > shutRoom.x + shutRoom.w) continue;
+            if (ladderCrosses(l, shutRoom.floorY)) ctx.fillRect(l.x - 55, shutRoom.floorY, 110, 10);
+            if (l.topY < shutRoom.y) ctx.fillRect(l.x - 55, shutRoom.y - 6, 110, 10);
+          }
         }
 
         if (st) {
@@ -5018,7 +5150,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                   let bestD = Infinity;
                   for (const c of st.escapeClues) {
                     if (c.collected) continue;
-                    const d = Math.hypot(c.x - p.x, c.y - (p.y - 34));
+                    // This room's own clue first
+                    const d = Math.hypot(c.x - p.x, c.y - (p.y - 34)) + (c.roomId === getStationRoomAt(p.x, p.y).id ? 0 : 5000);
                     if (d < bestD) {
                       bestD = d;
                       best = c;
@@ -5120,7 +5253,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           ctx.stroke();
 
           for (const r of STATION_ROOMS) {
-            ctx.fillStyle = 'rgba(30, 58, 95, 0.55)';
+            const done = st.escapeClues.some((c) => c.roomId === r.id && c.collected);
+            ctx.fillStyle = r === shutRoom ? 'rgba(244, 63, 94, 0.5)' : done ? 'rgba(52, 211, 153, 0.42)' : 'rgba(30, 58, 95, 0.55)';
             ctx.strokeStyle = r.accent;
             ctx.lineWidth = 1;
             ctx.fillRect(mmX + r.x * sx, mmY + r.y * sy, r.w * sx, r.h * sy);
@@ -5164,7 +5298,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         // === SIDE-SCROLLING BACKDROP (themed per level) ===
         const camX = st ? st.cameraX : 0;
         const scrollRef = st ? (mode === 'stickman_run' ? st.runnerScroll : camX) : nowMs * 0.04;
-        drawStageBackdrop(
+        if (mode === 'stickman_wrestling' && sideMod && st && !solidRetired) {
+          const want = `${lvlTheme.id}:${st.levelEndX}`;
+          if (yardFor !== want) {
+            yard?.dispose();
+            yardFor = want;
+            yard = buildYard(sideMod, canvas, lvlTheme, st.levelEndX);
+          }
+        }
+        const open = mode === 'stickman_wrestling' && st && yard?.ok ? yard : null;
+        if (!open) drawStageBackdrop(
           ctx, lvlTheme, scrollRef, CANVAS_W, CANVAS_H,
           mode === 'stickman_run' ? 590 : RAID_FLOOR, nowMs * 0.001
         );
@@ -5185,26 +5328,30 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           ctx.translate(-camX, 0);
           const endX = st ? st.levelEndX : 4150;
           const firstLamp = Math.max(1, Math.floor((camX - 200) / 540));
-          for (let bx = firstLamp * 540; bx < Math.min(endX, camX + CANVAS_W + 100); bx += 540) {
+          if (open && st) {
+            open.draw(ctx, nowMs * 0.001);
+            placeYard(open, st.raidPlatforms, st.raidObstacles, st.raidBarrels, lvlTheme.accentHex);
+          }
+          if (!open) for (let bx = firstLamp * 540; bx < Math.min(endX, camX + CANVAS_W + 100); bx += 540) {
             drawLampPost(ctx, bx, RAID_FLOOR, lvlTheme.accentHex);
           }
-          drawRaidGround(ctx, lvlTheme, Math.max(-40, camX - 40), Math.min(endX + 400, camX + CANVAS_W + 40), RAID_FLOOR, CANVAS_H + 20);
+          if (!open) drawRaidGround(ctx, lvlTheme, Math.max(-40, camX - 40), Math.min(endX + 400, camX + CANVAS_W + 40), RAID_FLOOR, CANVAS_H + 20);
 
           if (st) {
             // Elevated Steel Catwalks with Truss Supports & Shipping Containers
-            drawRaidPlatformSupports(ctx, st.raidPlatforms, RAID_FLOOR, lvlTheme.accentHex);
+            if (!open) drawRaidPlatformSupports(ctx, st.raidPlatforms, RAID_FLOOR, lvlTheme.accentHex);
 
             // Dropped Raid Obstacles (Laser Barriers, Airdrop Crates, Cryo Mines)
             for (const obs of st.raidObstacles) {
               const powered =
                 obs.kind !== 'laser_barrier' || !st.physics.pulsingLasers || isLaserLive(st.elapsed, obs.x);
               ctx.globalAlpha = powered ? 1 : 0.22;
-              drawRaidObstacle2D(ctx, obs, nowMs * 0.001);
+              if (!open || obs.kind === 'laser_barrier' || obs.falling) drawRaidObstacle2D(ctx, open && obs.falling && obs.kind !== 'laser_barrier' ? { ...obs, y: -900 } : obs, nowMs * 0.001);
               ctx.globalAlpha = 1;
             }
 
             // Explosive Barrels
-            for (const br of st.raidBarrels) {
+            if (!open) for (const br of st.raidBarrels) {
               ctx.fillStyle = '#dc2626';
               ctx.strokeStyle = '#fca5a5';
               ctx.lineWidth = 2.5;
@@ -5276,6 +5423,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
                 label: e.name,
                 flashHit: e.flashTimer > 0,
                 weapon: 'pistols',
+                figure: open?.figures,
               });
             }
 
@@ -5311,8 +5459,17 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
               label: playerName,
               flashHit: p.flashTimer > 0,
               weapon: 'hero',
+              figure: open?.figures,
             });
             ctx.restore();
+            open?.finish();
+            const waited = nowMs - solidAt;
+            solidAt = nowMs;
+            if (open && waited < 400 && graphicsChoice() !== 'full' && open.tooSlow(waited)) {
+              solidRetired = true;
+              open.dispose();
+              yard = null;
+            }
 
             drawHeroMove(st, nowMs);
           for (const pr of st.projectiles) drawTracer(ctx, pr);
@@ -5455,7 +5612,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (st && st.phase !== 'MENU') {
         shot.pan = Math.max(-1, Math.min(1, st.player.vx / 12)) * 0.4;
         const floors = mode === 'stickman_wrestling' ? [RAID_FLOOR] : mode === 'stickman_brawl' ? [DECK1_FLOOR, DECK2_FLOOR, DECK3_FLOOR].map((y) => y - st.cameraY) : [];
-        if (!solid) mirrorFloors(ctx, floors.map((y) => ({ x: 0, w: CANVAS_W, y })), mode === 'stickman_brawl' ? 0.3 : shine(lvlTheme), nowMs * 0.001);
+        if (!solid && !yard) mirrorFloors(ctx, floors.map((y) => ({ x: 0, w: CANVAS_W, y })), mode === 'stickman_brawl' ? 0.3 : shine(lvlTheme), nowMs * 0.001);
       }
 
       if (st && mode !== 'stickman_brawl') {
@@ -5533,7 +5690,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       for (let i = 0; i < steps; i++) stepPhysics((dt * pace) / steps);
       if (live?.phase === 'PLAYING') fxRef.current?.update(dt * pace);
       drawScene(ts);
-      if (!solid && stateRef.current && stateRef.current.phase !== 'MENU') lens.draw(ctx, activeLevelRef.current?.theme, CANVAS_W, CANVAS_H, ts / 1000);
+      if (!solid && !yard && stateRef.current && stateRef.current.phase !== 'MENU') lens.draw(ctx, activeLevelRef.current?.theme, CANVAS_W, CANVAS_H, ts / 1000);
       if (live?.phase === 'PLAYING') {
         show.overlay(ctx, CANVAS_W, CANVAS_H, ts / 1000);
         finisher.draw(ctx, CANVAS_W, CANVAS_H, ts / 1000);
@@ -5550,14 +5707,14 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         if (st.phase === 'PLAYING') {
           if (p.hp < songHp) soundEngine.loseSongPart();
           soundEngine.leadSong(
-            st.mode === 'stickman_brawl' ? st.escapeClues.filter((c) => c.collected).length / Math.max(1, st.escapeClues.length) * 0.9 : p.x / Math.max(1, st.levelEndX),
+            st.mode === 'stickman_brawl' ? st.escapeClues.filter((c) => c.collected).length / Math.max(1, clueGoal(st.escapeClues)) * 0.9 : p.x / Math.max(1, st.levelEndX),
             0.08
           );
         }
         songHp = p.hp;
         if (st.phase === 'PLAYING') soundEngine.setMusicIntensity(boss && foesNear ? 1 : foesNear ? 0.55 : 0.2);
         const cluesFound = st.escapeClues.filter((c) => c.collected).length;
-        const cluesTotal = st.escapeClues.length;
+        const cluesTotal = clueGoal(st.escapeClues);
         const room = getStationRoomAt(p.x, p.y).name;
         const nearClue = st.escapeClues.find(
           (c) => !c.collected && Math.hypot(c.x - p.x, c.y - (p.y - 34)) < 85
@@ -5608,6 +5765,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       left = true;
       solid?.dispose();
       solid = null;
+      yard?.dispose();
+      yard = null;
     };
   }, [activeCharacterId, activeCustomColors, activeOutfitId, collectEscapeClue, finishMatch, playerName, selectedColorway, selectedGameMode, yeti?.equipped.hat, yeti?.equipped.scarf]);
 

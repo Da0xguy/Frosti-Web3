@@ -88,7 +88,7 @@ export interface StickmanDrawOptions {
   animKey?: object;
   hideNameplate?: boolean;
   /** Paints the body some other way; returns false to have it drawn as usual. */
-  figure?: { draw(ctx: CanvasRenderingContext2D, rig: CharacterRig, spec: { look?: HeroLook | null; foe?: { body: string; accent: string; boss: boolean; seed: number } }): boolean } | null;
+  figure?: { draw(ctx: CanvasRenderingContext2D, rig: CharacterRig, spec: { look?: HeroLook | null; foe?: { body: string; accent: string; boss: boolean; seed: number; role?: FoeRole } }): boolean } | null;
 }
 
 let nextSeed = 1;
@@ -975,7 +975,7 @@ export function drawStickmanCharacter(
     flash: flashHit,
   };
 
-  if (opts.figure?.draw(ctx, rig, look ? { look } : { foe: { body: customStroke, accent: customAccent, boss: bossAura, seed: 1 } })) {
+  if (opts.figure?.draw(ctx, rig, look ? { look } : { foe: { body: customStroke, accent: customAccent, boss: bossAura, seed: 1, role: foe ?? (imposterVisor ? 'impostor' : roleOf(label)) } })) {
     // Already painted
   } else if (look) {
     drawHeroArt(ctx, rig, look);

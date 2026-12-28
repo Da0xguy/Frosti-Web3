@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import type { CharacterRig, HeroLook, Limb } from '../lib/characterArt';
+import type { FoeRole } from '../lib/foeArt';
 import { SolidStage } from './stage';
 
 /** Heroes and impostors as solid, softly lit bodies that follow the same poses as the drawn ones. */
 
-export interface FigureSpec { look?: HeroLook | null; foe?: { body: string; accent: string; boss: boolean; seed: number } }
+export interface FigureSpec { look?: HeroLook | null; foe?: { body: string; accent: string; boss: boolean; seed: number; role?: FoeRole } }
 
 const SPAN = 200;
 const YAW = 0.66;
 const INK = 0x0b1222;
 
 const hex = (c: string): THREE.Color => new THREE.Color(c);
-const blend = (a: string, b: string, t: number): string => `#${hex(a).lerp(hex(b), t).getHexString()}`;
-const rnd = (i: number, s = 0): number => {
+export const mix = (a: string, b: string, t: number): string => `#${hex(a).lerp(hex(b), t).getHexString()}`;
+export const rnd = (i: number, s = 0): number => {
   const v = Math.sin(i * 127.1 + s * 311.7) * 43758.5453;
   return v - Math.floor(v);
 };
@@ -37,14 +38,15 @@ function lightRamp(): THREE.DataTexture {
 
 const outlineMat = new THREE.ShaderMaterial({
   side: THREE.BackSide,
-  uniforms: { wide: { value: new THREE.Vector2() }, ink: { value: new THREE.Color(INK) } },
-  vertexShader: `uniform vec2 wide;void main(){vec4 q=vec4(position,1.);vec3 n=normal;
+  uniforms: { ink: { value: new THREE.Color(INK) } },
+  vertexShader: `void main(){vec4 q=vec4(position,1.);vec3 n=normal;
 #ifdef USE_INSTANCING
 q=instanceMatrix*q;n=mat3(instanceMatrix)*n;
 #endif
-vec4 p=projectionMatrix*modelViewMatrix*q;vec2 d=(normalMatrix*n).xy;float l=length(d);if(l>.0001)p.xy+=d/l*wide*min(1.,l*3.);
+float big=length(modelViewMatrix[1].xyz);vec4 e=modelViewMatrix*q;vec3 v=normalize(mat3(modelViewMatrix)*n);float l=length(v.xy);if(l>.0001)e.xy+=v.xy/l*1.45*big*min(1.,l*3.);
+vec4 p=projectionMatrix*e;
 #ifdef USE_INSTANCING
-p.z+=.07;
+e.z-=34.*big;vec4 far=projectionMatrix*e;p.z=far.z/far.w*p.w;
 #endif
 gl_Position=p;}`,
   fragmentShader: 'uniform vec3 ink;void main(){gl_FragColor=vec4(ink,1.);}',
@@ -54,7 +56,7 @@ const flashMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
 type Pt = { x: number; y: number };
 
 /** Builds one body out of parts; materials are shared by colour. */
-class Kit {
+export class Kit {
   private mats = new Map<string, THREE.Material>();
 
   /** One material for a whole fused part; its colours travel with the shape. */
@@ -110,7 +112,7 @@ const LEAF = (() => {
   g.computeVertexNormals();
   return g;
 })();
-const capsule = (len: number, r0: number, r1: number): THREE.BufferGeometry => {
+export const capsule = (len: number, r0: number, r1: number): THREE.BufferGeometry => {
   // Hangs from its first joint; wider at the top than the bottom
   const pts: THREE.Vector2[] = [];
   for (let i = 0; i <= 8; i++) pts.push(new THREE.Vector2(Math.sin((i / 8) * Math.PI * 0.5) * r1, -len - Math.cos((i / 8) * Math.PI * 0.5) * r1));
@@ -118,11 +120,11 @@ const capsule = (len: number, r0: number, r1: number): THREE.BufferGeometry => {
   pts[pts.length - 1].x = 0;
   return new THREE.LatheGeometry(pts, 20);
 };
-const lathe = (pts: [number, number][], n = 28): THREE.BufferGeometry => new THREE.LatheGeometry(new THREE.CatmullRomCurve3(pts.map(([r, y]) => new THREE.Vector3(r, y, 0))).getPoints(26).map((p) => new THREE.Vector2(Math.max(0, p.x), p.y)), n);
+export const lathe = (pts: [number, number][], n = 28): THREE.BufferGeometry => new THREE.LatheGeometry(new THREE.CatmullRomCurve3(pts.map(([r, y]) => new THREE.Vector3(r, y, 0))).getPoints(26).map((p) => new THREE.Vector2(Math.max(0, p.x), p.y)), n);
 const arc = (r: number, tube: number, sweep: number): THREE.BufferGeometry => new THREE.TorusGeometry(r, tube, 8, 22, sweep);
 
 /** Locks of fur laid like roof tiles over a surface. `at` gives a point and its outward direction. */
-function fur(to: THREE.Object3D, mat: THREE.Material, count: number, at: (i: number) => { p: THREE.Vector3; n: THREE.Vector3; len: number; flow?: THREE.Vector3 } | null, light: string, dark: string): void {
+export function fur(to: THREE.Object3D, mat: THREE.Material, count: number, at: (i: number) => { p: THREE.Vector3; n: THREE.Vector3; len: number; flow?: THREE.Vector3 } | null, light: string, dark: string): void {
   const mesh = new THREE.InstancedMesh(LEAF, mat, count);
   const line = new THREE.InstancedMesh(LEAF, outlineMat, count);
   const o = new THREE.Object3D();
@@ -160,12 +162,12 @@ const onBall = (i: number, n: number, r: [number, number, number], c: [number, n
   return { p: new THREE.Vector3(d.x * r[0] + c[0], d.y * r[1] + c[1], d.z * r[2] + c[2]), n: new THREE.Vector3(d.x / r[0], d.y / r[1], d.z / r[2]).normalize() };
 };
 
-const live = <T extends THREE.Object3D>(o: T): T => {
+export const live = <T extends THREE.Object3D>(o: T): T => {
   o.userData.live = true;
   return o;
 };
 /** Fuses everything that never moves inside a part, so each part is painted in a few strokes. */
-function fuse(part: THREE.Object3D, skin: (shine: number) => THREE.Material, glow: THREE.Material): void {
+export function fuse(part: THREE.Object3D, skin: (shine: number) => THREE.Material, glow: THREE.Material): void {
   part.updateMatrixWorld(true);
   const home = part.matrixWorld.clone().invert();
   const sets = new Map<THREE.Material, { pos: number[]; nor: number[]; col: number[] }>();
@@ -207,18 +209,18 @@ function fuse(part: THREE.Object3D, skin: (shine: number) => THREE.Material, glo
 
 interface Joint { a: THREE.Group; b: THREE.Group; end: THREE.Group; z: number }
 
-class Figure {
+export class Figure {
   readonly root = new THREE.Group();
   private readonly torso = new THREE.Group();
   private readonly head = new THREE.Group();
-  private readonly arms: Joint[];
-  private readonly legs: Joint[];
+  readonly arms: Joint[];
+  readonly legs: Joint[];
   private readonly lids: THREE.Object3D[] = [];
   private readonly loose: { o: THREE.Object3D; k: number }[] = [];
   private readonly waves: ((t: number) => void)[] = [];
   private readonly k = new Kit();
 
-  constructor(spec: FigureSpec) {
+  constructor(spec: FigureSpec, held?: (k: Kit, hand: THREE.Group) => void) {
     const { look, foe } = spec;
     const joint = (z: number): Joint => {
       const j = { a: new THREE.Group(), b: new THREE.Group(), end: new THREE.Group(), z };
@@ -230,7 +232,12 @@ class Figure {
     this.legs = [joint(-6.5), joint(6.5)];
     this.root.add(this.torso, this.head);
     if (look) this.hero(look);
-    else if (foe) this.impostor(foe);
+    else if (foe) {
+      if (!foe.role || foe.role === 'impostor') this.impostor(foe);
+      else if (foe.role === 'knight') this.knight(foe);
+      else this.guard(foe, foe.role);
+    }
+    held?.(this.k, this.arms[1].end);
     // Limbs keep few finishes: matte or polished
     const glow = new THREE.MeshBasicMaterial({ vertexColors: true });
     const finish = (shine: number) => this.k.coat(shine > 0.25 ? 0.45 : 0.1);
@@ -326,8 +333,8 @@ class Figure {
       }, coat.light, coat.dark);
       this.limbs({ color: look.fur, r: [7.4, 6.6, 5.6] }, { color: look.fur, r: [9, 7.6, 6.6] }, look.skin, { color: look.skin, kind: 'bare' }, coat);
       // Face set into a thick mane
-      const deep = blend(look.skin, '#0b1c3c', 0.3);
-      const pale = blend(look.skin, '#ffffff', 0.2);
+      const deep = mix(look.skin, '#0b1c3c', 0.3);
+      const pale = mix(look.skin, '#ffffff', 0.2);
       k.ball(head, k.skin(look.fur), [0, 1, -2], [22, 23, 20]);
       fur(head, k.skin('#ffffff'), 190, (i) => {
         const s = onBall(i, 190, [22, 23.5, 20], [0, 1, -2]);
@@ -345,14 +352,14 @@ class Figure {
       }
       k.ball(head, k.skin(look.skin), [0, 0.6, 20], [5.2, 4, 4.4]);
       k.ball(head, k.skin(pale, 0.06), [0, -6.2, 16.6], [15.6, 5.2, 9]);
-      k.ball(head, k.skin(blend(look.skin, '#0b1c3c', 0.12), 0.06), [0, -11.8, 14.6], [14.4, 4.8, 8.6]);
+      k.ball(head, k.skin(mix(look.skin, '#0b1c3c', 0.12), 0.06), [0, -11.8, 14.6], [14.4, 4.8, 8.6]);
     } else if (look.species === 'walrus') {
-      const dark = blend(look.skin, '#06363a', 0.35);
+      const dark = mix(look.skin, '#06363a', 0.35);
       this.body(shape, look.skin);
       this.limbs(limb(look.skin, 1.12), leg(look.skin, 1.16), look.skin, { color: dark, kind: 'bare' });
       k.ball(head, k.skin(look.skin, 0.14), [0, 0, 0], [22, 23, 20]);
       for (const s of [-1, 1]) {
-        k.ball(head, k.skin(blend(look.skin, '#ffffff', 0.24)), [s * 7, -6.5, 17], [8.6, 7.4, 7.4]);
+        k.ball(head, k.skin(mix(look.skin, '#ffffff', 0.24)), [s * 7, -6.5, 17], [8.6, 7.4, 7.4]);
         k.add(head, new THREE.ConeGeometry(2.6, 19, 14), k.skin('#fff4dc', 0.3), [s * 6, -19, 18], [1, 1, 1], [Math.PI, 0, s * 0.06]);
         for (let i = 0; i < 3; i++) k.add(head, new THREE.CylinderGeometry(0.35, 0.35, 13, 5), k.glow('#0b1222'), [s * 17, -5 - i * 2.6, 20], [1, 1, 1], [0, 0, Math.PI / 2 + s * (0.12 - i * 0.16)], false);
         k.ball(head, k.glow('#e8fbff'), [s * 7, 6.4, 21.4], [3.6, 3.6, 1.2], false);
@@ -368,12 +375,12 @@ class Figure {
       this.body(shape, look.skin);
       this.limbs(limb(look.skin, 0.94, 0.3), leg(look.skin, 0.92, 0.3), look.skin, { color: look.skin, kind: 'bare' });
       k.add(head, lathe([[0, -17], [13, -15], [20, -5], [21, 6], [17, 21], [9, 34], [0, 42]]), k.skin(look.skin, 0.34));
-      for (const s of [-1, 1]) k.ball(head, k.skin(blend(look.skin, '#ffffff', 0.12)), [s * 20, 17, -2], [8, 9, 3], true, [0, 0, s * -0.5]);
+      for (const s of [-1, 1]) k.ball(head, k.skin(mix(look.skin, '#ffffff', 0.12)), [s * 20, 17, -2], [8, 9, 3], true, [0, 0, s * -0.5]);
       k.ball(head, k.skin('#fff5f7'), [0, 0, 10], [17, 15, 11]);
       k.ball(head, k.skin(look.skin, 0.2), [0, -1.5, 12.4], [13.6, 13, 10], false);
-      this.eye(0, 3.5, 20, 9.2, { iris: blend(look.skin, '#3b0415', 0.35) });
+      this.eye(0, 3.5, 20, 9.2, { iris: mix(look.skin, '#3b0415', 0.35) });
       this.smile(-6.8, 22, 3.6, 1.7);
-      for (let i = 0; i < 6; i++) k.ball(head, k.skin(blend(look.skin, '#ffffff', 0.45)), [-9 + rnd(i) * 18, 17 + rnd(i, 1) * 9, 13 - rnd(i, 1) * 7], [1.3, 1.3, 1], false);
+      for (let i = 0; i < 6; i++) k.ball(head, k.skin(mix(look.skin, '#ffffff', 0.45)), [-9 + rnd(i) * 18, 17 + rnd(i, 1) * 9, 13 - rnd(i, 1) * 7], [1.3, 1.3, 1], false);
       for (let i = 0; i < 5; i++) {
         const t = k.add(torso, capsule(15, 3.4, 1.4), k.skin(look.skin, 0.2), [-9 + i * 1.5, 0, -10 + i * 5], [1, 1, 1], [0, 0, -0.5]);
         this.loose.push({ o: t, k: 0.4 });
@@ -390,27 +397,27 @@ class Figure {
       k.ball(head, k.glow('#f2fbff'), [-9, 13, 13.4], [2.2, 4.6, 1], false, [0, -0.4, -0.5]);
     } else if (look.species === 'whale') {
       this.body(shape, look.skin, 0.9, 0.16);
-      const belly = blend(look.skin, '#e8fff4', 0.62);
+      const belly = mix(look.skin, '#e8fff4', 0.62);
       k.ball(torso, k.skin(belly), [0, 13, 9], [12.5, 18, 9], false);
-      this.limbs(limb(look.skin, 1.1), leg(look.skin, 1.16), look.skin, { color: blend(look.skin, '#02120d', 0.25), kind: 'bare' });
+      this.limbs(limb(look.skin, 1.1), leg(look.skin, 1.16), look.skin, { color: mix(look.skin, '#02120d', 0.25), kind: 'bare' });
       k.ball(head, k.skin(look.skin, 0.24), [0, 2, 0], [24, 24, 22]);
       k.ball(head, k.skin(belly), [0, -9, 8], [19.4, 11.5, 14.6]);
       this.smile(-1, 22.4, 13, 1.9, '#07130f', 1.2).scale.set(1, 0.7, 1);
       for (const s of [-1, 1]) {
         this.eye(s * 9, 7.4, 19, 5.2, { lid: look.skin, half: 0.36 });
-        k.ball(head, k.skin(blend(look.skin, '#02120d', 0.35)), [s * 9, 13.6, 18], [5.6, 1.6, 2.4], false, [0, 0, s * -0.16]);
+        k.ball(head, k.skin(mix(look.skin, '#02120d', 0.35)), [s * 9, 13.6, 18], [5.6, 1.6, 2.4], false, [0, 0, s * -0.16]);
         k.ball(torso, k.skin(look.skin), [-28, 9, s * 7], [5, 2, 9], true, [0, s * 0.6, 0]);
       }
-      for (let i = 0; i < 5; i++) k.ball(head, k.glow(blend(look.accent, '#ffffff', 0.2)), [-14 + i * 2.4, 14 + rnd(i) * 7, 9 - i * 1.4], [1.5, 1.5, 1.1], false);
+      for (let i = 0; i < 5; i++) k.ball(head, k.glow(mix(look.accent, '#ffffff', 0.2)), [-14 + i * 2.4, 14 + rnd(i) * 7, 9 - i * 1.4], [1.5, 1.5, 1.1], false);
       const tail = new THREE.Group();
       torso.add(tail);
       k.add(tail, new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-9, 0, 0], [-19, -2, 0], [-26, 3, 0], [-28, 12, 0]].map((p) => new THREE.Vector3(...p))), 18, 5.4, 12), k.skin(look.skin, 0.2));
     } else if (look.species === 'fish') {
       this.body(shape, look.skin, 0.8, 0.3);
       k.ball(torso, k.skin('#eef8ff'), [0, 13, 7], [9.6, 18, 7], false);
-      this.limbs(limb(look.skin, 0.9, 0.3), leg(look.skin, 0.9, 0.3), look.skin, { color: blend(look.skin, '#0b2447', 0.25), kind: 'bare' });
+      this.limbs(limb(look.skin, 0.9, 0.3), leg(look.skin, 0.9, 0.3), look.skin, { color: mix(look.skin, '#0b2447', 0.25), kind: 'bare' });
       k.ball(head, k.skin(look.skin, 0.34), [0, 0, 0], [20, 22, 21]);
-      const fin = blend(look.skin, '#0b2a5a', 0.42);
+      const fin = mix(look.skin, '#0b2a5a', 0.42);
       for (let i = 0; i < 3; i++) k.add(head, new THREE.ConeGeometry(5, 19 - i * 3, 8), k.skin(fin, 0.2), [0, 24 - i * 2.5, 4 - i * 8], [0.35, 1, 1], [-0.2 - i * 0.4, 0, 0]);
       for (const s of [-1, 1]) {
         this.eye(s * 7.6, 6.5, 18, 7.6, { lid: look.skin, half: 0.28 });
@@ -488,7 +495,7 @@ class Figure {
       const cloth = k.skin(color, 0.04);
       (cloth as THREE.MeshToonMaterial).side = THREE.DoubleSide;
       k.add(torso, vest, cloth, [0, 0, 0], [1, 1, 0.92]);
-      const trim = k.skin(blend(color, '#050b1c', 0.38));
+      const trim = k.skin(mix(color, '#050b1c', 0.38));
       k.add(torso, new THREE.TorusGeometry(w * 1.12, 1.9, 8, 30), trim, [0, 1.6, 0], [1, 0.92, 1], [Math.PI / 2, 0, 0]);
       if (id === 'outfit_parka') {
         k.add(torso, new THREE.TorusGeometry(w * 0.76, 5, 10, 24), k.skin('#f7efdc'), [0, 37, 0], [1, 0.95, 1], [Math.PI / 2, 0, 0]);
@@ -507,7 +514,7 @@ class Figure {
       }
       if (id !== 'outfit_jersey') {
         const pack = new THREE.CapsuleGeometry(8, 13, 6, 16);
-        k.add(torso, pack, k.skin(blend(color, look.accent, 0.35)), [0, 20, -w * 1.02], [1, 1, 0.72]);
+        k.add(torso, pack, k.skin(mix(color, look.accent, 0.35)), [0, 20, -w * 1.02], [1, 1, 0.72]);
         k.ball(torso, trim, [0, 14, -w * 1.02 - 5], [5, 5, 2]);
       }
     }
@@ -529,7 +536,7 @@ class Figure {
     switch (look.hatId) {
       case 'hat_beanie':
         cap(23, 17, k.skin(look.accent), -5);
-        ring(22, 4, k.skin(blend(look.accent, '#ffffff', 0.3)), -5);
+        ring(22, 4, k.skin(mix(look.accent, '#ffffff', 0.3)), -5);
         k.ball(hat, k.skin('#f8fbff'), [0, 14, 0], [6, 6, 6]);
         break;
       case 'hat_crown': {
@@ -572,7 +579,7 @@ class Figure {
 
   private impostor(foe: { body: string; accent: string; boss: boolean; seed: number }): void {
     const { k, torso, head } = this;
-    const suit = blend(foe.body, '#5a1f2a', 0.3);
+    const suit = mix(foe.body, '#5a1f2a', 0.3);
     const shell = '#cfc9d2';
     this.body([[0, -10], [12, -8], [17, 0], [18.4, 12], [17.4, 25], [13, 35], [0, 40]], suit, 0.9);
     this.limbs({ color: suit, r: [8, 7, 6.4] }, { color: suit, r: [9.6, 8, 7] }, '#2a2f3c', { color: '#4a4450', kind: 'boot' });
@@ -593,7 +600,7 @@ class Figure {
     const hide = '#6d7a6a';
     k.ball(head, k.skin(hide, 0.2), [0, 2, 14], [13.6, 13.4, 11.4]);
     for (const s of [-1, 1]) {
-      k.ball(head, k.skin(blend(hide, '#0a0f12', 0.55)), [s * 5.6, 5, 22.6], [4.9, 4.6, 3], false);
+      k.ball(head, k.skin(mix(hide, '#0a0f12', 0.55)), [s * 5.6, 5, 22.6], [4.9, 4.6, 3], false);
       const e = live(k.ball(head, k.glow('#ff5148'), [s * 5.6, 4.6, 24.6], [2.7, 2.5, 1.5], false));
       k.ball(head, k.glow('#ffe3d6'), [s * 5.6, 4.8, 25.8], [1.1, 1.1, 0.8], false);
       this.waves.push((t) => e.scale.setScalar(1).set(2.7, (t + foe.seed) % 3.7 < 0.12 ? 0.3 : 2.5, 1.5));
@@ -621,7 +628,97 @@ class Figure {
     }
   }
 
-  pose(rig: CharacterRig): void {
+  /** Raiders in padded coats and helmets; each job carries its own kit. */
+  private guard(foe: { body: string; accent: string; boss: boolean }, role: FoeRole): void {
+    const { k, torso, head } = this;
+    const sly = role === 'assassin' || role === 'stalker';
+    const coat = mix(foe.body, sly ? '#160c26' : '#1c2536', sly ? 0.66 : 0.6);
+    const dark = '#1b2230';
+    const big = foe.boss ? 1.12 : 1;
+    this.body([[0, -10], [12, -9], [18 * big, -2], [17.5 * big, 10], [17.6 * big, 25], [12, 36], [0, 40]], coat, 0.86);
+    this.limbs({ color: coat, r: [8 * big, 7, 6] }, { color: mix(coat, '#0a0f1a', 0.35), r: [9.4, 8, 7] }, '#262d3b', { color: '#171c27', kind: 'boot' });
+    k.add(torso, new THREE.TorusGeometry(17.6 * big, 2.2, 8, 30), k.skin('#0f1420'), [0, -1, 0], [1, 0.88, 1], [Math.PI / 2, 0, 0]);
+    k.add(torso, new THREE.BoxGeometry(5, 5, 3), k.skin(foe.accent, 0.5), [0, -1, 16 * big]);
+    for (const j of this.legs) k.ball(j.b, k.skin(dark, 0.2), [4, 0, 0], [5.4, 7, 6.4]);
+    if (sly) {
+      // A hood with only the eyes showing, and tails that stream behind
+      k.add(head, lathe([[14, -20], [21, -12], [24, 2], [20, 17], [9, 27], [0, 31]]), k.skin(coat), [0, 0, -2], [1, 1, 1.02], [-0.12, 0, 0]);
+      k.ball(head, k.skin('#07060f'), [0, 0, 9], [16.4, 16, 14.6]);
+      for (const s of [-1, 1]) k.ball(head, k.glow(foe.accent), [s * 6.4, 2.4, 22.6], [4.2, 1.7, 1.6], false, [0, 0, s * 0.32]);
+      k.add(torso, new THREE.TorusGeometry(12, 5, 12, 26), k.skin(foe.accent), [0, 36, 0], [1.05, 1, 1.05], [Math.PI / 2, 0, 0]);
+      for (const s of [-1, 1]) {
+        const tail = new THREE.Group();
+        tail.position.set(s * 6, 34, -11);
+        torso.add(tail);
+        k.add(tail, capsule(role === 'stalker' ? 46 : 28, 6, role === 'stalker' ? 11 : 3), k.skin(role === 'stalker' ? coat : foe.accent), [0, 0, 0], [1, 1, 0.34], [0.5, 0, s * 0.18]);
+        this.loose.push({ o: tail, k: 0.9 });
+      }
+      return;
+    }
+    // Vest, pouches and collar
+    k.add(torso, new THREE.BoxGeometry(27 * big, 23, 8), k.skin(dark, 0.12), [0, 20, 12.4]);
+    k.add(torso, new THREE.BoxGeometry(27 * big, 24, 8), k.skin(dark, 0.12), [0, 20, -12.4]);
+    for (let i = 0; i < 3; i++) k.add(torso, new THREE.BoxGeometry(6.6, 8, 5), k.skin(mix(dark, '#7c8798', 0.24)), [-8.6 + i * 8.6, 12, 18]);
+    k.add(torso, new THREE.BoxGeometry(24 * big, 2.4, 1), k.glow(foe.accent), [0, 28, 16.8], undefined, undefined, false);
+    k.add(torso, new THREE.TorusGeometry(12.5, 5.4, 10, 26), k.skin('#8d8f96'), [0, 37, 0], [1.05, 1, 1.05], [Math.PI / 2, 0, 0]);
+    // Helmet over a wrapped face, with lit goggles
+    k.ball(head, k.skin(mix(coat, '#0a0f1a', 0.3)), [0, -3, 0], [18.6, 19, 18.6]);
+    k.add(head, new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, 0, Math.PI * 0.54), k.skin(mix(foe.body, '#222c3e', 0.42), 0.35), [0, 2, -1], [23, 21, 23.4]);
+    k.add(head, new THREE.TorusGeometry(22.4, 1.8, 8, 34), k.skin(dark), [0, 2, -1], [1, 1.02, 1], [Math.PI / 2, 0, 0]);
+    k.add(head, new THREE.CapsuleGeometry(6, 18, 8, 18), k.skin('#0c111b', 0.3), [0, 0.4, 15], [1, 1, 0.9], [0, 0, Math.PI / 2]);
+    k.add(head, new THREE.CapsuleGeometry(3.7, 17, 8, 18), k.glow(foe.accent), [0, 0.4, 18.6], [1, 1, 0.9], [0, 0, Math.PI / 2], false);
+    for (const s of [-1, 1]) k.add(head, new THREE.CylinderGeometry(4.8, 4.8, 5, 18), k.skin(dark), [s * 21.4, -4, 0], [1, 1, 1], [0, 0, Math.PI / 2]);
+    if (role === 'shield') {
+      const plate = new THREE.Group();
+      this.arms[1].end.add(plate);
+      k.add(plate, new THREE.BoxGeometry(6, 66, 42), k.skin(mix(foe.body, '#2c3a52', 0.4), 0.4), [15, 4, 0]);
+      k.add(plate, new THREE.BoxGeometry(2, 9, 26), k.glow('#a9ecff'), [19, 22, 0], undefined, undefined, false);
+      k.add(plate, new THREE.BoxGeometry(2, 4, 42), k.glow(foe.accent), [19, -14, 0], undefined, undefined, false);
+    } else if (role === 'gunner') {
+      k.add(torso, new THREE.BoxGeometry(26, 28, 13), k.skin('#39455a', 0.2), [0, 20, -22]);
+      for (const s of [-1, 1]) k.add(torso, new THREE.CylinderGeometry(4, 4, 30, 14), k.skin('#8e9aad', 0.4), [s * 8, 22, -31]);
+    } else if (role === 'grenadier') {
+      for (let i = 0; i < 4; i++) k.ball(torso, k.skin(i % 2 ? '#4a7a3e' : '#8b5a2b', 0.4), [-13 + i * 8.6, 31 - i * 7, 18.5], [4.4, 5, 4.4]);
+      k.add(head, new THREE.CylinderGeometry(6, 7, 10, 16), k.skin('#394456', 0.3), [0, -10, 18], [1, 1, 1], [Math.PI / 2 - 0.3, 0, 0]);
+    }
+    if (!foe.boss) return;
+    for (const s of [-1, 1]) {
+      k.ball(torso, k.skin(mix(foe.body, '#1c2536', 0.3), 0.4), [s * 20, 33, 0], [11, 8.4, 11]);
+      for (let i = 0; i < 3; i++) k.add(torso, new THREE.ConeGeometry(2.8, 12, 8), k.skin('#d6dde8', 0.5), [s * (15 + i * 5), 43 - i * 2.6, 0], [1, 1, 1], [0, 0, s * -(0.15 + i * 0.3)]);
+    }
+    k.add(head, new THREE.BoxGeometry(3.6, 13, 34), k.skin(foe.accent), [0, 25, -3]);
+    const cape = new THREE.Group();
+    cape.position.set(0, 36, -13);
+    torso.add(cape);
+    k.add(cape, capsule(54, 15, 22), k.skin(mix(foe.accent, '#180812', 0.45)), [0, 0, 0], [1, 1, 0.2], [0.16, 0, 0]);
+    this.loose.push({ o: cape, k: 0.5 });
+  }
+
+  /** Frost knights: full plate, a barred helm and a plume. */
+  private knight(foe: { body: string; accent: string }): void {
+    const { k, torso, head } = this;
+    const steel = '#aebccd';
+    const deep = '#45536a';
+    this.body([[0, -9], [13, -8], [18, 0], [17, 9], [19.4, 24], [13.6, 35], [0, 39]], steel, 0.88, 0.5);
+    k.add(torso, lathe([[17.4, 4], [20, -6], [22, -16]]), k.skin(mix(foe.accent, '#23304a', 0.35)), [0, 0, 0], [1, 1, 0.9]);
+    k.add(torso, new THREE.TorusGeometry(17.8, 2.2, 8, 30), k.skin(foe.accent, 0.6), [0, 5, 0], [1, 0.9, 1], [Math.PI / 2, 0, 0]);
+    k.add(torso, new THREE.BoxGeometry(3, 24, 2), k.skin(foe.accent, 0.6), [0, 21, 17.4]);
+    this.limbs({ color: steel, r: [8, 7.2, 6.8], shine: 0.5 }, { color: deep, r: [9.4, 8.2, 7.6], shine: 0.5 }, deep, { color: steel, kind: 'boot' });
+    for (const s of [-1, 1]) k.ball(torso, k.skin(steel, 0.6), [s * 19, 32, 0], [11, 9, 12]);
+    for (const j of this.legs) k.ball(j.b, k.skin(steel, 0.6), [2, 0, 0], [8, 8.6, 8.6]);
+    k.add(head, lathe([[17, -20], [20, -12], [21, 4], [17, 17], [7, 25], [0, 27]]), k.skin(steel, 0.6));
+    k.add(head, new THREE.BoxGeometry(27, 5, 9), k.glow('#0a1222'), [0, 2, 16], undefined, undefined, false);
+    for (const s of [-1, 1]) k.ball(head, k.glow('#7fe4ff'), [s * 6.4, 2, 20.6], [3.6, 1.6, 1], false);
+    k.add(head, new THREE.BoxGeometry(3, 26, 5), k.skin(foe.accent, 0.6), [0, 1, 19.6]);
+    for (let i = 0; i < 3; i++) for (const s of [-1, 1]) k.ball(head, k.glow('#141d30'), [s * (5 + i * 3.4), -8, 18.6 - i * 1.4], [1.1, 2.6, 1], false);
+    const plume = new THREE.Group();
+    plume.position.set(0, 25, -2);
+    head.add(plume);
+    for (let i = 0; i < 5; i++) k.ball(plume, k.skin(foe.accent), [0, 5 - i * i * 0.9, -i * 6.4], [4, 8, 7]);
+    this.loose.push({ o: plume, k: 0.3 });
+  }
+
+  pose(rig: CharacterRig, yaw = YAW): void {
     const seg = (g: THREE.Group, a: Pt, b: Pt, z: number) => {
       g.position.set(a.x, -a.y, z);
       g.rotation.z = Math.atan2(b.x - a.x, b.y - a.y);
@@ -638,9 +735,9 @@ class Figure {
     put(this.legs[0], rig.backLeg, true);
     put(this.legs[1], rig.frontLeg, true);
     this.torso.position.set(rig.hip.x, -rig.hip.y, 0);
-    this.torso.rotation.set(0, YAW, -rig.lean, 'ZYX');
+    this.torso.rotation.set(0, yaw, -rig.lean, 'ZYX');
     this.head.position.set(rig.head.x + 1, -rig.head.y + 3, 0);
-    this.head.rotation.set(0, YAW, -rig.headTilt, 'ZYX');
+    this.head.rotation.set(0, yaw, -rig.headTilt, 'ZYX');
     const shut = rig.mood === 'hurt' || (rig.time + 1.3) % 3.9 < 0.13;
     for (const l of this.lids) {
       l.visible = shut || l.userData.open > -1;
@@ -651,13 +748,17 @@ class Figure {
   }
 }
 
-interface Turn { fig: Figure; flash: boolean; size: number }
+/** Anything solid that is not a hero: built once, then moved by its owner. */
+export interface Model { root: THREE.Object3D }
+export type Make<M extends Model> = () => M;
+
+interface Turn { root: THREE.Object3D; flash: boolean }
 
 /** Paints figures over the rooms, each where the drawn one would have stood. */
 export class FigureStudio {
   private readonly scene = new THREE.Scene();
   private readonly camera: THREE.OrthographicCamera;
-  private readonly kept = new Map<string, Figure[]>();
+  private readonly kept = new Map<string, Model[]>();
   private readonly used = new Map<string, number>();
   private queue: Turn[] = [];
 
@@ -672,6 +773,12 @@ export class FigureStudio {
     this.scene.add(key, back);
   }
 
+  /** Light that belongs to the world outside. */
+  relight(sun: string, sky: string): void {
+    (this.scene.children[0] as THREE.HemisphereLight).color.set(sky).lerp(new THREE.Color('#ffffff'), 0.62);
+    (this.scene.children[1] as THREE.DirectionalLight).color.set(sun).lerp(new THREE.Color('#ffffff'), 0.5);
+  }
+
   begin(): void {
     this.queue = [];
     this.used.clear();
@@ -684,32 +791,50 @@ export class FigureStudio {
     const size = Math.hypot(m.a, m.b);
     const reach = SPAN * size;
     if (m.e < -reach || m.f < -reach || m.e > this.stage.width + reach || m.f > this.stage.height + reach) return true;
-    const key = JSON.stringify(spec);
+    const fig = this.take(JSON.stringify(spec), () => new Figure(spec));
+    fig.pose(rig);
+    this.stand(fig.root, m, size, rig.flash);
+    return true;
+  }
+
+  private take<M extends Model>(key: string, make: Make<M>): M {
     const n = this.used.get(key) ?? 0;
     this.used.set(key, n + 1);
-    const same = this.kept.get(key) ?? [];
+    const same = (this.kept.get(key) ?? []) as M[];
     this.kept.set(key, same);
     if (!same[n]) {
-      same[n] = new Figure(spec);
+      same[n] = make();
       same[n].root.matrixAutoUpdate = false;
       same[n].root.visible = false;
       this.scene.add(same[n].root);
     }
-    const fig = same[n];
-    fig.pose(rig);
-    fig.root.matrix.set(m.a, -m.c, 0, m.e, -m.b, m.d, 0, -m.f, 0, 0, size, 0, 0, 0, 0, 1);
-    this.queue.push({ fig, flash: rig.flash, size });
+    return same[n];
+  }
+  private stand(root: THREE.Object3D, m: DOMMatrix, size: number, flash: boolean): void {
+    root.matrix.set(m.a, -m.c, 0, m.e, -m.b, m.d, 0, -m.f, 0, 0, size, 0, 0, 0, 0, 1);
+    this.queue.push({ root, flash });
+  }
+
+  /** Places a model at the canvas's current position and hands it over to be moved. */
+  prop<M extends Model>(ctx: CanvasRenderingContext2D, key: string, make: Make<M>, move?: (m: M) => void, flash = false, reach = SPAN): boolean {
+    if (!this.stage.ok) return false;
+    const m = ctx.getTransform();
+    const size = Math.hypot(m.a, m.b);
+    const r = reach * size;
+    if (m.e < -r || m.f < -r || m.e > this.stage.width + r || m.f > this.stage.height + r) return true;
+    const it = this.take(key, make);
+    move?.(it);
+    this.stand(it.root, m, size, flash);
     return true;
   }
 
   /** One after another, so the nearer figure always covers the one before it. */
   finish(): void {
-    for (const { fig, flash, size } of this.queue) {
-      fig.root.visible = true;
+    for (const { root, flash } of this.queue) {
+      root.visible = true;
       this.scene.overrideMaterial = flash ? flashMat : null;
-      (outlineMat.uniforms.wide.value as THREE.Vector2).set((2.9 * size) / this.stage.width, (2.9 * size) / this.stage.height);
       this.stage.render(this.scene, this.camera, true);
-      fig.root.visible = false;
+      root.visible = false;
     }
   }
 }

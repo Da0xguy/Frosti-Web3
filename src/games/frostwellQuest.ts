@@ -1,4 +1,6 @@
 import { mirrorFloors, shine, shot } from '../lib/surface';
+import type { SideWorld } from '../solid/side';
+import type * as Beasts from '../solid/beasts';
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import type { BossView } from '../lib/bossShow';
 import { EnderRun, getEnder, poseEnder, shotsToEnder } from '../lib/comboEnders';
@@ -83,6 +85,14 @@ const RUNE_COLORS = ['#f59e0b', '#22d3ee', '#fbbf24', '#c084fc', '#fb7185', '#4a
 
 /** How far the Ember Lantern reaches. */
 const LANTERN_REACH = 170;
+
+/** How each villager dresses. */
+const FOLK: Record<string, Beasts.Dress> = {
+  walrus: { coat: '#4f74ad', trim: '#e9e2d4', skin: '#e0b08c', hair: '#e8edf3', long: true, staff: true, beard: true },
+  scallop: { coat: '#b34c3c', trim: '#f0dcb4', skin: '#a86d48', hair: '#3a2720', long: true, staff: false, beard: false },
+  cetus: { coat: '#8a6a3c', trim: '#d8c49c', skin: '#d99f78', hair: '#a8562a', long: false, staff: false, beard: true },
+  ika: { coat: '#4b7a4e', trim: '#e2d2ae', skin: '#8a5636', hair: '#1c1512', long: false, staff: false, beard: false },
+};
 
 export class FrostwellQuest implements StageEngine {
   result: StageResult | null = null;
@@ -201,6 +211,79 @@ export class FrostwellQuest implements StageEngine {
   private endWon = false;
   private headline = '';
   private warned = false;
+
+  world: SideWorld | null = null;
+  private beasts: typeof Beasts | null = null;
+  private gone = false;
+
+  async enter(front: HTMLCanvasElement): Promise<void> {
+    const [side, beasts] = await Promise.all([import('../solid/side'), import('../solid/beasts')]);
+    if (this.gone) return;
+    const { map } = this;
+    const ys = map.blocks;
+    const near = (x: number) => ys.reduce((a, b) => (Math.max(b.x - x, x - b.x - b.w, 0) < Math.max(a.x - x, x - a.x - a.w, 0) ? b : a), ys[0]).y;
+    const deep: Partial<Record<PropKind, number>> = { cabin: -165, ruin: -130, lamp: -96, tent: -150, fence: -110, banner: -90 };
+    this.beasts = beasts;
+    this.world = new side.SideWorld(front, this.theme, {
+      x0: Math.min(...ys.map((b) => b.x)), x1: Math.max(...ys.map((b) => b.x + b.w)), ground: near, blocks: ys,
+      stands: [
+        ...this.decor.map((d) => ({ kind: d.kind, x: d.x, y: d.y, z: d.depth > 0.1 ? -205 : -128, size: d.size, flip: d.flip })),
+        ...map.props.map((p) => ({ kind: p.kind, x: p.x, y: p.y, z: deep[p.kind] ?? -140, size: p.s * (p.kind === 'pine' ? 0.82 : p.kind === 'lamp' ? 0.95 : p.kind === 'crystal' ? 0.62 : 1), flip: Math.sin(p.x) > 0 })),
+      ],
+      build: (m) => {
+        if (this.calm) return;
+        for (const h of map.hazards) if (h.kind === 'spikes') for (let x = h.x + 8; x < h.x + h.w - 4; x += 15) for (const z of [-34, -8, 16]) m.tube(7.5, 27 + ((x * 3 + z) % 9), '#a9dcf8', 4, x + z * 0.12, -h.y - 3, z, 0.4, 6);
+      },
+    });
+  }
+
+  /** Ledges, planks, rolling stones and seals, placed where the game has them now. */
+  private placeSolids(w: SideWorld): void {
+    const snow = this.theme.groundHex;
+    for (const p of this.platforms) {
+      const shiver = p.broken > 0 && p.broken < 0.75 ? Math.sin(this.time * 70) * 2 : 0;
+      w.part(`ledge${p.id}`, (m) => {
+        const mid = p.w / 2;
+        if (p.ice || p.crumbles) {
+          m.box(p.w, 9, 104, '#dff4ff', 4, mid, -9, -36).stone(mid * 0.94, 34, 46, '#7cc4ec', 4, mid, -18, -36, p.id + 2);
+          for (let i = 0; i < p.w / 26; i++) m.tube(0.5, 14 + ((i * 7) % 20), '#bfe6fb', 4, 12 + i * 26, -46, 4, 4, 6);
+          return;
+        }
+        m.box(p.w, 6, 106, '#5b3a20', 5, mid, -20, -36);
+        for (let x = 0; x < p.w - 4; x += 26) m.box(24, 13, 108, (x / 26) % 2 ? '#8a5e38' : '#775030', 5, x + 13, -14, -36);
+        m.box(p.w + 4, 3.4, 60, snow, 1, mid, -2.6, -56);
+        if (p.sway || p.lift) for (const x of [12, p.w - 12]) for (const z of [-80, 8]) m.tube(1.8, 520, '#c8b48e', 5, x, 0, z, 1.8, 6);
+      }, p.x + shiver, p.y);
+      if (p.broken >= 0.75 && p.y > this.camY + VIEW_H + 200) w.hide(`ledge${p.id}`);
+    }
+    const b = this.map.bridge;
+    if (b) {
+      const built = this.mended ? Math.min(1, this.mendAge / 0.7) : 0;
+      const planks = Math.floor(b.w / 34);
+      w.part('posts', (m) => {
+        for (const x of [-7, b.w + 7]) for (const z of [-90, 14]) m.tube(6, 74, '#6b4423', 5, x, -4, z, 5, 8);
+      }, b.x, b.y);
+      for (let i = 0; i < planks; i++) {
+        const stub = i < 2 || i > planks - 3;
+        if (!stub && i / planks > built) continue;
+        w.part(`plank${i}`, (m) => m.box(31, 12, 108, i % 2 ? '#7c5230' : '#94683f', 5, 16, -12, -38), b.x + i * 34, b.y + Math.sin((i / planks) * Math.PI) * (built ? 2 : 0) + (stub && !built ? 3 : 0));
+      }
+      if (built >= 1) w.part('ropes', (m) => {
+        for (const z of [-90, 14]) for (let i = 0; i < 12; i++) {
+          const u = (i + 0.5) / 12;
+          m.box(b.w / 12 + 3, 4, 4, '#d6b98c', 5, u * b.w, 62 - 4 * u * (1 - u) * 24, z, [0, 0, -(0.5 - u) * 0.5]);
+        }
+      }, b.x, b.y);
+    }
+    if (!this.calm) this.map.hazards.forEach((h, i) => {
+      if (h.kind !== 'boulder') return;
+      const x = this.boulderX(h);
+      w.part(`stone${i}`, (m) => m.stone(35, 35, 35, '#8aa3c2', 2, 0, 0, 0, i + 3, 2).ball(20, 9, 20, '#f4faff', 1, 3, 27), x, h.y - 31, -8, x / 32);
+    });
+    if (this.sealedArena && this.map.arena) for (const x of [this.map.arena.x0, this.map.arena.x1]) w.part(`bar${x}`, (m) => {
+      for (let i = 0; i < 12; i++) m.tube(17, 110 + ((i * 47) % 110), i % 3 ? '#8fd3f7' : '#d8f2ff', 4, ((i * 29) % 70) - 35, -6, -110 + i * 11, 1, 6, [0, 0, ((i % 5) - 2) * 0.09]);
+    }, x, this.map.arena.y);
+  }
 
   constructor(private readonly level: LevelConfig, private readonly hero: StageHero) {
     this.endless = level.kind === 'endless';
@@ -1677,6 +1760,9 @@ export class FrostwellQuest implements StageEngine {
 
   dispose(): void {
     this.fx.clear();
+    this.gone = true;
+    this.world?.dispose();
+    this.world = null;
   }
 
   hud(): StageHud {
@@ -1758,38 +1844,51 @@ export class FrostwellQuest implements StageEngine {
     const camY = this.camY + (Math.random() - 0.5) * s;
     ctx.save();
     const horizon = clamp(520 - (camY - 90) * 0.12, 470, 640);
-    drawStageBackdrop(ctx, theme, camX + 400, VIEW_W, VIEW_H, horizon, t);
+    const solid = this.world?.ok ? this.world : null;
+    if (!solid) drawStageBackdrop(ctx, theme, camX + 400, VIEW_W, VIEW_H, horizon, t);
     ctx.translate(-camX, -camY);
     const seen = (x: number, pad = 220) => x > camX - pad && x < camX + VIEW_W + pad;
 
-    for (const q of this.decor) if (seen(q.x) && q.y < camY + VIEW_H + 60) drawScenery(ctx, theme, q.kind, q.x, q.y, q.size, q.depth, q.flip);
-    for (const p of map.props) if (seen(p.x)) this.drawProp(ctx, p.kind, p.x, p.y, p.s, t);
-    for (const h of map.hazards) if (h.kind !== 'boulder' && seen(h.x, h.w + 100)) this.drawHazard(ctx, h, t);
-    this.drawGround(ctx, camX, camY);
-    this.drawBridge(ctx);
-    for (const p of this.platforms) if (seen(p.x, p.w + 80) && p.y < camY + VIEW_H + 80) this.drawLedge(ctx, p, t);
+    if (solid) {
+      solid.draw(ctx, t);
+      this.placeSolids(solid);
+    }
+    if (!solid) for (const q of this.decor) if (seen(q.x) && q.y < camY + VIEW_H + 60) drawScenery(ctx, theme, q.kind, q.x, q.y, q.size, q.depth, q.flip);
+    if (!solid) for (const p of map.props) if (seen(p.x)) this.drawProp(ctx, p.kind, p.x, p.y, p.s, t);
+    for (const h of map.hazards) if (h.kind !== 'boulder' && !(solid && h.kind === 'spikes') && seen(h.x, h.w + 100)) this.drawHazard(ctx, h, t);
+    if (!solid) this.drawGround(ctx, camX, camY);
+    if (!solid) this.drawBridge(ctx);
+    if (!solid) for (const p of this.platforms) if (seen(p.x, p.w + 80) && p.y < camY + VIEW_H + 80) this.drawLedge(ctx, p, t);
     map.checkpoints.forEach((c, i) => seen(c.x) && this.drawCamp(ctx, c.x, c.y, this.savedAt.has(i), t));
     for (const b of this.fires) if (seen(b.x)) this.drawBrazier(ctx, b, t);
     this.drawExit(ctx, t);
-    if (this.sealedArena && map.arena) for (const x of [map.arena.x0, map.arena.x1]) this.drawBarrier(ctx, x, map.arena.y, t);
+    if (!solid && this.sealedArena && map.arena) for (const x of [map.arena.x0, map.arena.x1]) this.drawBarrier(ctx, x, map.arena.y, t);
 
     for (const n of map.npcs) {
       if (!seen(n.x) || this.calm || this.endless) continue;
       const talking = !!this.speech && Math.abs(this.speech.x - n.x) < 40;
-      drawVillager(ctx, theme, n.look, n.x, n.y, this.x < n.x ? -1 : 1, t, talking ? 'talk' : Math.abs(this.x - n.x) < 340 && !this.talked.has(n.id) ? 'wave' : 'idle');
+      const mood = talking ? 'talk' as const : Math.abs(this.x - n.x) < 340 && !this.talked.has(n.id) ? 'wave' as const : 'idle' as const;
+      if (solid && this.beasts) {
+        const { Townsman } = this.beasts;
+        ctx.save();
+        ctx.translate(n.x, n.y);
+        ctx.scale(this.x < n.x ? -1 : 1, 1);
+        solid.figures.prop(ctx, `npc:${n.look}`, () => new Townsman(FOLK[n.look] ?? FOLK.walrus), (m) => m.set(t + n.x, mood));
+        ctx.restore();
+      } else drawVillager(ctx, theme, n.look, n.x, n.y, this.x < n.x ? -1 : 1, t, mood);
       this.tag(ctx, n.name, n.x, n.y - 134, '#e0f2fe');
     }
     for (const c of this.coinsAt) if (!c.got && seen(c.x, 40)) this.drawCoin(ctx, c.x, c.y, t);
     if (!this.calm && !this.endless) for (const i of this.items) if (!i.got && seen(i.x, 60)) this.drawItem(ctx, i.kind, i.x, i.y, t);
     for (const p of this.powersAt) if (this.time >= p.goneUntil && seen(p.x, 60)) drawPowerUpIcon(ctx, p.kind, p.x, p.y, t);
-    if (!this.calm) for (const h of map.hazards) if (h.kind === 'boulder' && seen(h.x, h.w + 100)) this.drawHazard(ctx, h, t);
+    if (!this.calm && !solid) for (const h of map.hazards) if (h.kind === 'boulder' && seen(h.x, h.w + 100)) this.drawHazard(ctx, h, t);
 
     if (this.cub) {
       const moving = this.cubFollows && this.trail.length > 11;
       drawStickmanCharacter(ctx, {
         x: this.cub.x, y: this.cub.y, facing: this.cub.facing, pose: moving ? 'run' : 'idle', runPhase: this.cub.run, animTime: t,
         animKey: this.cub.key, scale: 0.6, isLofiYeti: true, characterId: 'lofi_yeti', colorwayId: 'classic_lofi',
-        hatId: 'hat_none', scarfId: 'scarf_lofi', outfitId: 'outfit_none', hp: 1, maxHp: 1, hideNameplate: true,
+        hatId: 'hat_none', scarfId: 'scarf_lofi', outfitId: 'outfit_none', hp: 1, maxHp: 1, hideNameplate: true, figure: solid?.figures,
       });
       this.tag(ctx, 'Pip', this.cub.x, this.cub.y - 78, '#fde68a');
     }
@@ -1804,10 +1903,11 @@ export class FrostwellQuest implements StageEngine {
       ctx.fillRect(this.x - reach, this.y - 50 - reach, reach * 2, reach * 2);
     }
     this.drawHero(ctx, t);
+    solid?.finish();
     for (const q of this.shots) this.drawShot(ctx, q);
     for (const w of this.waves) this.drawWave(ctx, w, t);
     for (const m of this.meteors) this.drawMeteor(ctx, m);
-    mirrorFloors(ctx, map.blocks, shine(theme), t);
+    if (!solid) mirrorFloors(ctx, map.blocks, shine(theme), t);
     shot.pan = clamp(this.vx / 800, -1, 1) * (this.dashT > 0 ? 1 : 0.4);
     this.fx.draw(ctx);
     this.drawPointer(ctx, camX, camY, t);
@@ -1815,7 +1915,7 @@ export class FrostwellQuest implements StageEngine {
     const prompt = this.near();
     if (prompt) this.tag(ctx, prompt.label, this.x, this.y - 142, '#fde047', true);
     ctx.restore();
-    drawForeground(ctx, theme, camX, VIEW_W, VIEW_H);
+    if (!solid) drawForeground(ctx, theme, camX, VIEW_W, VIEW_H);
     drawWeather(ctx, theme, camX, VIEW_W, VIEW_H, t);
 
     if (this.dark) drawNightVeil(ctx, this.x - camX, this.y - 60 - camY, VIEW_W, VIEW_H, this.buffs.lantern > 0 ? 0.45 : 0.9);
@@ -2469,6 +2569,7 @@ export class FrostwellQuest implements StageEngine {
       scale: 1, isLofiYeti: true, characterId: this.hero.characterId, colorwayId: this.hero.colorwayId, customColors: this.hero.customColors,
       hatId: this.hero.hatId, scarfId: this.hero.scarfId, outfitId: this.hero.outfitId, weapon: 'hero' as const,
       squashX: 1 + this.squash * 0.7, squashY: 1 - this.squash, hp: this.hp, maxHp: this.maxHp, hideNameplate: true,
+      figure: this.world?.ok ? this.world.figures : null,
     };
     if (this.clones > 0) {
       const solid = ctx.globalAlpha;
@@ -2497,7 +2598,23 @@ export class FrostwellQuest implements StageEngine {
       }
       ctx.globalAlpha = Math.max(0, 1 - f.t / 0.9);
     }
-    if (f.type === 'wolf') drawWolf(ctx, f.x, f.y, f.facing, f.run, f.state, warn, f.flash > 0, t);
+    const figures = this.world?.ok ? this.world.figures : null;
+    const beasts = this.beasts;
+    if (figures && beasts && f.type !== 'warden' && f.type !== 'stalker') {
+      ctx.fillStyle = 'rgba(2,8,23,0.34)';
+      ctx.beginPath();
+      if (f.type !== 'sentry') ctx.ellipse(f.x, f.y + 2, f.w * 0.62, 8 * f.scale, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.translate(f.x, f.y);
+      const sink = f.state === 'dead' ? 1 - Math.min(1, f.t / 0.9) ** 2 : 1;
+      ctx.scale(f.facing * f.scale * sink, f.scale * sink);
+      if (f.type === 'wolf') figures.prop(ctx, 'wolf', () => new beasts.Wolf(), (m) => m.set(f.run, f.state, warn, t), f.flash > 0);
+      else if (f.type === 'sentry') figures.prop(ctx, 'sentry', () => new beasts.Sentry(), (m) => m.set(warn, t), f.flash > 0);
+      else {
+        const core = f.type === 'boss' ? this.level.boss?.accentHex ?? '#38bdf8' : f.type === 'guardian' ? '#c084fc' : '#38bdf8';
+        figures.prop(ctx, `golem:${core}:${f.type === 'boss'}`, () => new beasts.Golem(core, f.type === 'boss'), (m) => m.set(f.run, f.state, f.t, warn, t), f.flash > 0);
+      }
+    } else if (f.type === 'wolf') drawWolf(ctx, f.x, f.y, f.facing, f.run, f.state, warn, f.flash > 0, t);
     else if (f.type === 'sentry') drawSentry(ctx, f.x, f.y, warn, f.flash > 0, t);
     else if (f.type === 'warden' || f.type === 'stalker') {
       const cut = f.state === 'attack' ? Math.min(1, 0.2 + f.t / 0.36) : f.state === 'tell' ? 0.18 : 0;
@@ -2505,7 +2622,7 @@ export class FrostwellQuest implements StageEngine {
         x: f.x, y: f.y, facing: f.facing, animKey: f.key, animTime: t, runPhase: f.run, scale: f.scale,
         pose: f.state === 'dead' ? 'down' : f.state === 'stun' ? 'hurt' : f.state === 'attack' || f.state === 'tell' ? 'slash1' : Math.abs(f.vx) > 20 ? 'run' : 'guard',
         actionProgress: cut, weapon: 'sword', foe: f.type === 'warden' ? 'knight' : 'stalker', customStroke: f.type === 'warden' ? '#64748b' : '#7e22ce', customAccent: f.type === 'warden' ? '#fbbf24' : '#e879f9',
-        flashHit: f.flash > 0, hp: f.hp, maxHp: f.maxHp, hideNameplate: true,
+        flashHit: f.flash > 0, hp: f.hp, maxHp: f.maxHp, hideNameplate: true, figure: figures,
       });
       if (f.type === 'warden' && f.state !== 'dead' && f.state !== 'attack') {
         drawKnightShield(ctx, f.x + f.facing * 26, f.y - 50, f.facing, f.state !== 'stun' && f.state !== 'rest');

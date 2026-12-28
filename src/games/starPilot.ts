@@ -19,6 +19,10 @@ import {
 const SHOT = 13;
 const SPAWN_X = VIEW_W + 80;
 
+import type * as THREE from 'three';
+import type { SideWorld } from '../solid/side';
+import type * as Ships from '../solid/ships';
+
 interface Foe {
   kind: OrbitFoeKind | 'boss';
   x: number; y: number; homeY: number;
@@ -912,7 +916,35 @@ export class StarPilot implements StageEngine {
     };
   }
 
-  dispose(): void {}
+  world: SideWorld | null = null;
+  private ships: typeof Ships | null = null;
+  private left = false;
+  private readonly seatKey = {};
+
+  async enter(front: HTMLCanvasElement): Promise<void> {
+    const [side, ships] = await Promise.all([import('../solid/side'), import('../solid/ships')]);
+    if (this.left) return;
+    this.ships = ships;
+    const L = 5400;
+    this.world = new side.SideWorld(front, this.theme, { x0: -1700, x1: L + 3000, ground: () => 660, blocks: [{ x: -1700, w: L + 4700, y: 660 }], stands: [], loop: L, moon: true });
+  }
+
+  dispose(): void {
+    this.left = true;
+    this.world?.dispose();
+    this.world = null;
+  }
+
+  /** Places one flying body; false when the painted one is needed. */
+  private body<M extends { root: THREE.Object3D }>(ctx: CanvasRenderingContext2D, x: number, y: number, key: string, make: (s: typeof Ships) => M, move: (m: M) => void, flash = false, reach = 200): boolean {
+    const { world, ships } = this;
+    if (!world?.ok || !ships) return false;
+    ctx.save();
+    ctx.translate(x, y);
+    world.figures.prop(ctx, key, () => make(ships), move, flash, reach);
+    ctx.restore();
+    return true;
+  }
 
   hud(): StageHud {
     const { buffs } = this;
@@ -936,7 +968,9 @@ export class StarPilot implements StageEngine {
     const { theme } = this;
     ctx.save();
     if (this.fx.shake > 0) ctx.translate((Math.random() - 0.5) * this.fx.shake, (Math.random() - 0.5) * this.fx.shake);
-    drawSpace(ctx, theme, this.dist, t, this.rush > 0 || (this.ending > 0 && this.won) ? 1.4 : 0.15);
+    const solid = this.world?.ok ? this.world : null;
+    if (solid) solid.draw(ctx, t, this.dist * 0.62);
+    else drawSpace(ctx, theme, this.dist, t, this.rush > 0 || (this.ending > 0 && this.won) ? 1.4 : 0.15);
     if (this.gateX !== null) drawWarpGate(ctx, this.gateX, t, theme.accentHex);
     for (const g of this.wells) drawWell(ctx, g.x, g.y, t, theme.accentHex);
     for (const g of this.picks) if (!g.done) drawCrewGate(ctx, g.x, g.picks, t, 104, 616);
@@ -944,13 +978,17 @@ export class StarPilot implements StageEngine {
     for (const c of this.coinsAt) drawSpaceCoin(ctx, c.x, c.y, t);
     for (const p of this.powers) drawFloatingYeti(ctx, p.kind, p.x, p.y, t);
     for (const k of this.rocks) {
-      if (k.mine) drawSpaceMine(ctx, k.x, k.y, t);
-      else drawIceRock(ctx, k.x, k.y, k.r, k.spin, k.seed, theme.id === 'volcanic_vents');
+      const hot = theme.id === 'volcanic_vents';
+      if (k.mine) {
+        if (!this.body(ctx, k.x, k.y, 'mine', (s) => new s.Spiker(), (m) => m.set(t, Math.sin(t * 7 + k.x * 0.01) > 0))) drawSpaceMine(ctx, k.x, k.y, t);
+      } else if (!this.body(ctx, k.x, k.y, `rock${Math.floor(k.seed) % 3}`, (s) => new s.Chunk((Math.floor(k.seed) % 3) + 1, hot), (m) => m.set(k.r, k.spin))) drawIceRock(ctx, k.x, k.y, k.r, k.spin, k.seed, theme.id === 'volcanic_vents');
     }
     if (this.vortex) drawWell(ctx, this.vortex.x, this.vortex.y, t * 2.4, this.color);
 
     for (const f of this.foes) {
       if (f.kind === 'boss') {
+        const look = Math.floor((this.level.specLevel ?? 5) / 5) - 1;
+        if (this.body(ctx, f.x, f.y, 'boss', (s) => new s.Dread(this.level.boss?.accentHex ?? '#f43f5e', look), (m) => m.set(t, f.phase, f.tell > 0 ? 1 - f.tell / 0.6 : 0), f.flash > 0, 320)) continue;
         drawBossShip(ctx, f.x, f.y, t, this.level.boss?.accentHex ?? '#f43f5e', Math.floor((this.level.specLevel ?? 5) / 5) - 1, f.phase, f.flash > 0, f.tell > 0 ? 1 - f.tell / 0.6 : 0);
         continue;
       }
@@ -966,7 +1004,9 @@ export class StarPilot implements StageEngine {
         ctx.fillStyle = `rgba(251,113,133,${0.08 + Math.min(0.2, f.tell * 0.2)})`;
         ctx.fillRect(0, f.y - 20, f.x, 40);
       }
-      drawOrbitFoe(ctx, f.kind, f.x, f.y, t + f.phase, theme.accentHex, f.flash > 0, f.kind === 'sniper' || f.kind === 'ram' ? Math.max(0, f.tell) : 0);
+      const { kind } = f;
+      const tell = kind === 'sniper' || kind === 'ram' ? Math.max(0, f.tell) : 0;
+      if (!this.body(ctx, f.x, f.y, `foe:${kind}`, (s) => new s.Raider(kind, theme.accentHex), (m) => m.set(t + f.phase, tell), f.flash > 0)) drawOrbitFoe(ctx, f.kind, f.x, f.y, t + f.phase, theme.accentHex, f.flash > 0, f.kind === 'sniper' || f.kind === 'ram' ? Math.max(0, f.tell) : 0);
       if (f.kind === 'carrier' || f.kind === 'bomber') {
         ctx.fillStyle = '#0b1220';
         ctx.fillRect(f.x - 36, f.y - f.r - 18, 72, 7);
@@ -977,9 +1017,12 @@ export class StarPilot implements StageEngine {
     this.drawShots(ctx);
     for (let i = this.crew - 1; i >= 0; i--) {
       const [wx, wy] = this.wingAt(i);
-      drawWingman(ctx, wx + (this.ending > 0 && this.won ? this.x - (this.trail[0]?.[0] ?? this.x) : 0), wy, t + i, i % 2 ? '#7dd3fc' : '#38bdf8');
+      const at = wx + (this.ending > 0 && this.won ? this.x - (this.trail[0]?.[0] ?? this.x) : 0);
+      const hue = i % 2 ? '#7dd3fc' : '#38bdf8';
+      if (!this.body(ctx, at, wy, `wing${hue}`, (s) => new s.Drop(hue), (m) => m.set(t + i))) drawWingman(ctx, at, wy, t + i, i % 2 ? '#7dd3fc' : '#38bdf8');
     }
     this.drawPlayer(ctx, t);
+    solid?.finish();
     if (this.wave) {
       const g = ctx.createLinearGradient(this.wave.x - 190, 0, this.wave.x, 0);
       g.addColorStop(0, 'rgba(125,211,252,0)');
@@ -1010,7 +1053,13 @@ export class StarPilot implements StageEngine {
     if (this.clones > 0) for (const s of [-1, 1]) drawShip(ctx, this.hero, { ...look, x: this.x - 34, y: this.y + s * 92, roll: 0, ghost: true });
     ctx.save();
     if (blink) ctx.globalAlpha = 0.45;
-    drawShip(ctx, this.hero, { ...look, x: this.x, y: this.y, roll: this.rollT > 0 ? (1 - this.rollT / 0.5) * Math.PI * 2 : 0 });
+    const { hero } = this;
+    const roll = this.rollT > 0 ? (1 - this.rollT / 0.5) * Math.PI * 2 : 0;
+    const stood = blink ? Boolean(this.world?.ok) : this.body(ctx, this.x, this.y, 'hero', (s) => new s.HeroShip(this.color), (m) => m.set({
+      x: 0, y: 0, facing: 1, pose: look.hurt ? 'hurt' : 'idle', animTime: t, scale: 0.78, isLofiYeti: true, characterId: hero.characterId, colorwayId: hero.colorwayId,
+      customColors: hero.customColors, hatId: hero.hatId, scarfId: hero.scarfId, outfitId: hero.outfitId, hp: 1, maxHp: 1, hideNameplate: true, animKey: this.seatKey,
+    }, look.tilt, roll, look.boost, t));
+    if (!stood) drawShip(ctx, this.hero, { ...look, x: this.x, y: this.y, roll: this.rollT > 0 ? (1 - this.rollT / 0.5) * Math.PI * 2 : 0 });
     ctx.restore();
     const bubble = this.guard > 0 ? '#fde68a' : this.buffs.field > 0 ? '#38bdf8' : null;
     if (bubble) {

@@ -6,6 +6,8 @@ import { drawStageBackdrop } from '../lib/stageBackdrops';
 import { VIEW_H, VIEW_W, clamp, type RaceView } from './engine';
 import { LANES, bendAt, hillAt, roadAt, type RaceTrack } from './raceTracks';
 
+import type { RoadWorld } from '../solid/road';
+
 type Ctx = CanvasRenderingContext2D;
 
 /** Width of one lane in the same units as distance. */
@@ -16,7 +18,9 @@ const SCENERY_STEP = 130;
 
 export interface Spot { x: number; y: number; /** Pixels per unit. */ k: number }
 /** Something standing on the course, drawn in order of distance. */
-export interface RoadItem { s: number; lane: number; up: number; draw: (ctx: Ctx, at: Spot) => void }
+export interface RoadItem { s: number; lane: number; up: number; draw: (ctx: Ctx, at: Spot) => void;
+  /** Stands it in the solid world; true when nothing more needs painting on top. */
+  solid?: (w: RoadWorld) => boolean }
 /** Lane count and lane width, for courses that are not the four-lane circuits. */
 export interface RoadShape { lanes: number; laneW: number }
 export interface RoadSubject { s: number; lane: number; y: number; steer: number; boost: boolean; speed: number; /** 0..1 through a flip. */ flip?: number }
@@ -26,6 +30,7 @@ type Tone = [number, number, number];
 /** Chase camera: draws a circuit from behind the player with bends, hills and scenery. */
 export class RoadView {
   cam: RaceView = 'behind';
+  world: RoadWorld | null = null;
   private back = 240;
   private zoom = 520;
   private horizon = 228;
@@ -128,6 +133,12 @@ export class RoadView {
     ctx.scale(1.05, 1.05);
     ctx.translate(-VIEW_W / 2, -420);
 
+    if (this.world?.ok && this.renderSolid(this.world, ctx, t, lap, items)) {
+      this.drawRush(ctx, t);
+      ctx.restore();
+      return;
+    }
+
     // Far scenery turns with the road
     const level = this.horizon + this.pitch * this.zoom;
     const z = 0.6;
@@ -143,6 +154,46 @@ export class RoadView {
     this.drawCourse(ctx, t, lap, items);
     this.drawRush(ctx, t);
     ctx.restore();
+  }
+
+  private renderSolid(w: RoadWorld, ctx: Ctx, t: number, lap: number, items: RoadItem[]): boolean {
+    const { track } = this;
+    const { length } = track;
+    const inZone = (s: number, kinds: string[]) => {
+      const x = this.lapX(s);
+      return track.zones.some((z) => kinds.includes(z.kind) && x >= z.x && x < z.x + z.w);
+    };
+    const gaps = lap >= 1 ? ['gap', 'crack'] : ['gap'];
+    const ready = w.begin({
+      ctx, t, s: this.s, back: this.back, zoom: this.zoom, horizon: this.horizon, eye: this.eye + this.camH, pitch: this.pitch, camX: this.camX,
+      sky: this.cam === 'sky', half: this.half, laneW: this.shape.laneW, lanes: this.shape.lanes, length, hot: this.hot,
+      lapX: (s) => this.lapX(s),
+      curve: (s) => bendAt(track, this.lapX(s)).c, bendC: this.bend.c, bendM: this.bend.m,
+      drift: (s) => bendAt(track, this.lapX(s)).c - this.bend.c - this.bend.m * (s - this.s),
+      turn: (s) => bendAt(track, this.lapX(s)).m - (s === this.s ? 0 : this.bend.m),
+      hill: (s) => hillAt(track, this.lapX(s)).h,
+      road: (s) => roadAt(track, this.lapX(s)).h,
+      bendAhead: (s) => bendAt(track, this.lapX(s + 260)).k,
+      broken: lap >= 1,
+      hole: (s) => inZone(s, gaps),
+      ice: (s) => inZone(s, ['ice']),
+      crack: (s) => lap < 1 && inZone(s, ['crack']),
+      ramp: (s) => {
+        const x = this.lapX(s);
+        return track.ramps.some((r) => x >= r.x && x < r.x + r.w);
+      },
+    });
+    if (!ready) return false;
+    const rest = items.filter((it) => !it.solid?.(w)).sort((a, b) => b.s - a.s);
+    w.finish();
+    for (const it of rest) {
+      const p = this.onLane(it.s, it.lane, it.up);
+      if (!p || p.x < -400 || p.x > VIEW_W + 400) continue;
+      ctx.globalAlpha = clamp((FAR - (it.s - this.s)) / 500, 0, 1) * clamp((it.s - this.s + this.back - 62) / 40, 0, 1);
+      it.draw(ctx, p);
+      ctx.globalAlpha = 1;
+    }
+    return true;
   }
 
   private drawCourse(ctx: Ctx, t: number, lap: number, items: RoadItem[]): void {

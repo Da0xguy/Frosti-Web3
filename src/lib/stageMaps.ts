@@ -402,7 +402,10 @@ export interface StationMap {
   walls: StationWall[];
   graph: Record<string, StationEdgeSpec[]>;
   start: { x: number; y: number };
-  clues: { x: number; y: number; room: string; label: string }[];
+  /** One in every room but the airlock; a room stays shut until its own is found. */
+  clues: { x: number; y: number; room: string; roomId: string; label: string }[];
+  /** How many of them open the airlock. */
+  needed: number;
   foes: { x: number; y: number }[];
   hazards: StationHazardSpawn[];
   coins: { x: number; y: number }[];
@@ -498,15 +501,17 @@ export function buildStationMap(specLevel: number, foeCount?: number): StationMa
   const startCell = cellOf(plan.start);
   const start = { x: COLUMN_X[startCell.col] + 90, y: DECK_FLOORS[startCell.deck] };
 
-  const clues = plan.clues.slice(0, spec.clueSteps).map((room, i) => {
+  const everyRoom = ROOM_GRID.flat().filter((room) => room !== 'airlock');
+  const clues = [...new Set([...plan.clues, ...everyRoom])].map((room, i) => {
     const { deck, col } = cellOf(room);
     const ledge = catwalks.find((c) => c.y === DECK_FLOORS[deck] - 150 && c.x >= COLUMN_X[col] && c.x < COLUMN_X[col] + COLUMN_W[col]);
     // Every other clue is up on a ledge
-    const raised = i % 2 === 1 && ledge;
+    const raised = i % 2 === 1 && i < plan.clues.length && ledge;
     return {
       x: raised ? ledge.x + ledge.w * 0.45 : COLUMN_X[col] + COLUMN_W[col] - 90,
       y: raised ? ledge.y - 36 : DECK_FLOORS[deck] - 38,
       room: room.replace(/_/g, ' ').toUpperCase(),
+      roomId: room,
       label: CLUE_LABELS[room],
     };
   });
@@ -549,7 +554,7 @@ export function buildStationMap(specLevel: number, foeCount?: number): StationMa
     { x: c.x + c.w * 0.3, y: c.y - 26 },
     { x: c.x + c.w * 0.7, y: c.y - 26 },
   ]);
-  return { ladders, catwalks, walls, graph, start, clues, foes, hazards, coins };
+  return { ladders, catwalks, walls, graph, start, clues, needed: spec.clueSteps, foes, hazards, coins };
 }
 
 /** Distance along the level used by both the HUD and the level map. */

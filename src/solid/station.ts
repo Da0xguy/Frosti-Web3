@@ -333,6 +333,10 @@ export class StationView {
   private wing: THREE.Object3D[] = [];
   private lock: THREE.Object3D[] = [];
   private gatedLadder: THREE.Object3D | null = null;
+  private sealed: RoomPlan | null = null;
+  private readonly bars = new THREE.Group();
+  private readonly barMat = new THREE.MeshBasicMaterial({ color: '#f43f5e', transparent: true });
+  private readonly barEdge = new THREE.LineBasicMaterial({ color: '#ffd9de' });
   private spent = 0;
   private frames = 0;
 
@@ -341,6 +345,7 @@ export class StationView {
     this.stage.canvas.setAttribute('aria-hidden', 'true');
     front.before(this.stage.canvas);
     this.figures = new FigureStudio(this.stage);
+    this.scene.add(this.bars);
   }
 
   get ok(): boolean {
@@ -472,6 +477,32 @@ export class StationView {
     this.fixed = group;
   }
 
+  /** Red barriers over every way out of the room the hero is locked in. */
+  private seal(map: StationMap, room: RoomPlan | null, time: number): void {
+    if (this.sealed !== room) {
+      this.sealed = room;
+      this.bars.clear();
+      if (room) {
+        const f = room.y + room.h;
+        const put = (w: number, h: number, d: number, x: number, y: number, z: number) => {
+          const g = new THREE.BoxGeometry(w, h, d);
+          const leaf = new THREE.Mesh(g, this.barMat);
+          leaf.add(new THREE.LineSegments(new THREE.EdgesGeometry(g), this.barEdge));
+          leaf.position.set(x, -y, z);
+          this.bars.add(leaf);
+        };
+        if (room.x > 80) put(12, 160, 100, room.x - 8, f - 80, -32);
+        if (room.x + room.w < 2440) put(12, 160, 100, room.x + room.w + 8, f - 80, -32);
+        for (const l of map.ladders) {
+          if (l.x < room.x || l.x > room.x + room.w) continue;
+          if (l.topY < f && l.bottomY > f) put(112, 10, 88, l.x, f + 6, -20);
+          if (l.topY < room.y) put(112, 10, 88, l.x, room.y - 6, -20);
+        }
+      }
+    }
+    this.barMat.opacity = 0.5 + Math.sin(time * 5) * 0.14;
+  }
+
   private drop(): void {
     if (!this.fixed) return;
     this.scene.remove(this.fixed);
@@ -488,7 +519,7 @@ export class StationView {
   }
 
   /** Sets the view to what the game's canvas shows right now, so the walking line lands exactly on its coordinates. */
-  draw(ctx: CanvasRenderingContext2D, map: StationMap, look: StationLook, state: { deck2: number; wingOpen: boolean; lockOpen: boolean; time: number }): boolean {
+  draw(ctx: CanvasRenderingContext2D, map: StationMap, look: StationLook, state: { deck2: number; wingOpen: boolean; lockOpen: boolean; shut: RoomPlan | null; time: number }): boolean {
     if (!this.stage.ok) return false;
     if (this.map !== map) this.build(map, look, state.deck2);
     if (this.stage.canvas.className !== this.front.className) this.stage.canvas.className = this.front.className;
@@ -510,6 +541,7 @@ export class StationView {
         g.userData.solid.visible = !open;
         g.userData.free.visible = open;
       }
+    this.seal(map, state.shut, state.time);
     if (this.gatedLadder) this.gatedLadder.visible = state.lockOpen;
     this.figures.begin();
     return true;

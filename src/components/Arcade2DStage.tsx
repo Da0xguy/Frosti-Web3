@@ -19,7 +19,7 @@ import { DashRun } from '../games/dashRun';
 import { FrostwellQuest } from '../games/frostwellQuest';
 import { StarPilot } from '../games/starPilot';
 import { VIEW_H, VIEW_W, type HeldInput, type RaceView, type StageButton, type StageEngine, type StageEngineFactory, type StageHud } from '../games/engine';
-import { Cinema } from '../lib/cinema';
+import { Cinema, graphicsChoice } from '../lib/cinema';
 import { soundEngine } from '../lib/sound';
 import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverlays';
 import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
@@ -86,6 +86,10 @@ const KEYS: Record<Arcade2DStageProps['mode'], Record<string, StageButton>> = {
 };
 
 /** Runs one of the engine-based 2D games: menus, HUD, input, sound and results. */
+/** Engines whose solid world has been asked for, and whether this device gave up on it. */
+const entered = new WeakSet<StageEngine>();
+let worldRetired = false;
+
 export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   mode, yeti, playerName, selectedCharacterId, selectedColorway, customColors, autoLaunchMode, onAutoLaunchHandled, onRecordRun,
   onShareRun, onReturnHome, onPlayingStateChange, progressDoc, saveStatus = 'guest', onRetrySync, onLevelComplete,
@@ -407,6 +411,19 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     };
     const tick = (now: number) => {
       const engine = engineRef.current;
+      if (engine?.enter && !entered.has(engine) && !worldRetired && graphicsChoice() !== 'light') {
+        entered.add(engine);
+        engine.enter(canvas).catch((error) => {
+          console.error('The solid world could not be built:', error);
+          worldRetired = true;
+        });
+      }
+      // A device that falls behind goes back to the painted world
+      if (engine?.world && phase === 'PLAYING' && now - last < 400 && graphicsChoice() !== 'full' && engine.world.tooSlow(now - last)) {
+        worldRetired = true;
+        engine.world.dispose();
+        engine.world = null;
+      }
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
       if (engine) {
@@ -421,13 +438,15 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
         }
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
         try {
+          const solid = Boolean(engine.world?.ok);
+          if (solid) ctx.clearRect(0, 0, VIEW_W, VIEW_H);
           ctx.save();
           if (engine.banner) Object.assign(engine.banner, { muted: show.staged || Boolean(engine.bossView?.()?.low), top: show.met ? 272 : 214 });
           show.frame(ctx, VIEW_W, VIEW_H);
           engine.draw(ctx, now / 1000);
           ctx.restore();
           ctx.setTransform(scale, 0, 0, scale, 0, 0);
-          lens.current?.draw(ctx, level.theme, VIEW_W, VIEW_H, now / 1000);
+          if (!solid) lens.current?.draw(ctx, level.theme, VIEW_W, VIEW_H, now / 1000);
           show.overlay(ctx, VIEW_W, VIEW_H, now / 1000);
           finisher.draw(ctx, VIEW_W, VIEW_H, now / 1000);
         } catch (error) {
