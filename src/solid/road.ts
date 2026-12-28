@@ -685,7 +685,7 @@ export class RoadWorld {
     if (over) this.shadow(s, x, ground, 66 * size * Math.max(0.35, 1 - (h - ground) / 300));
     this.model(`buggy:${key}`, () => new Buggy(m.paint, m.boss), s, x, h, size)?.set(m, look, this.f.t);
   }
-  runner(key: string, look: RigLook, s: number, lane: number, h: number, ground: number, size: number, o: { lean: number; flip: number; board: boolean; jet: boolean }): void {
+  runner(key: string, look: RigLook, s: number, lane: number, h: number, ground: number, size: number, o: { lean: number; flip: number; board: boolean; jet: boolean; hurt?: boolean }): void {
     const x = this.laneX(lane);
     this.shadow(s, x, ground, 40 * Math.max(0.4, 1 - (h - ground) / 260));
     this.model(`runner:${key}`, () => new Rider(), s, x, h, size)?.set(look, o, this.f.t);

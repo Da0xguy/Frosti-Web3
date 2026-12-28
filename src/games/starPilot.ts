@@ -1055,10 +1055,10 @@ export class StarPilot implements StageEngine {
     if (blink) ctx.globalAlpha = 0.45;
     const { hero } = this;
     const roll = this.rollT > 0 ? (1 - this.rollT / 0.5) * Math.PI * 2 : 0;
-    const stood = blink ? Boolean(this.world?.ok) : this.body(ctx, this.x, this.y, 'hero', (s) => new s.HeroShip(this.color), (m) => m.set({
+    const stood = this.body(ctx, this.x, this.y, 'hero', (s) => new s.HeroShip(this.color), (m) => m.set({
       x: 0, y: 0, facing: 1, pose: look.hurt ? 'hurt' : 'idle', animTime: t, scale: 0.78, isLofiYeti: true, characterId: hero.characterId, colorwayId: hero.colorwayId,
       customColors: hero.customColors, hatId: hero.hatId, scarfId: hero.scarfId, outfitId: hero.outfitId, hp: 1, maxHp: 1, hideNameplate: true, animKey: this.seatKey,
-    }, look.tilt, roll, look.boost, t));
+    }, look.tilt, roll, look.boost, t), blink);
     if (!stood) drawShip(ctx, this.hero, { ...look, x: this.x, y: this.y, roll: this.rollT > 0 ? (1 - this.rollT / 0.5) * Math.PI * 2 : 0 });
     ctx.restore();
     const bubble = this.guard > 0 ? '#fde68a' : this.buffs.field > 0 ? '#38bdf8' : null;

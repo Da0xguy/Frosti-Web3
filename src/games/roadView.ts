@@ -30,6 +30,8 @@ type Tone = [number, number, number];
 /** Chase camera: draws a circuit from behind the player with bends, hills and scenery. */
 export class RoadView {
   cam: RaceView = 'behind';
+  /** Runners on foot: further back and higher, so the whole body stays in view. */
+  onFoot = false;
   world: RoadWorld | null = null;
   private back = 240;
   private zoom = 520;
@@ -99,7 +101,9 @@ export class RoadView {
       ? { eye: 92, horizon: 262 + Math.sin((p.flip ?? 0) * Math.PI * 2) * 150, back: 96, zoom: 530 - boost * 75, side: 1, lift: 1, rate: 16, roll: 0.045 }
       : this.cam === 'sky'
         ? { eye: 760, horizon: -250, back: 620 + boost * 70, zoom: 620, side: 0.55, lift: 0.1, rate: 6, roll: 0.012 }
-        : { eye: 189, horizon: 228, back: 240 + boost * 46, zoom: 520 - boost * 50, side: 0.74, lift: 0.5, rate: 7, roll: 0.026 };
+        : this.onFoot
+          ? { eye: 246, horizon: 186, back: 336 + boost * 40, zoom: 512 - boost * 36, side: 0.7, lift: 0.4, rate: 7, roll: 0.018 }
+          : { eye: 189, horizon: 228, back: 240 + boost * 46, zoom: 520 - boost * 50, side: 0.74, lift: 0.5, rate: 7, roll: 0.026 };
     this.eye = rig.eye;
     this.horizon = rig.horizon;
     this.camX += ((p.lane - (this.shape.lanes - 1) / 2) * this.shape.laneW * rig.side - this.camX) * ease(rig.rate);

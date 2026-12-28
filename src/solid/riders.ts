@@ -74,21 +74,33 @@ export class Seat {
   }
 }
 
+const hurtMat = new THREE.MeshBasicMaterial({ color: '#ff8f8f' });
+
 export class Rider {
   readonly root = new THREE.Group();
   private readonly pivot = new THREE.Group();
   private readonly seat = new Seat();
   private readonly gear = new Gear();
+  private readonly worn = new Map<THREE.Mesh, THREE.Material | THREE.Material[]>();
   constructor() {
     this.root.add(this.pivot);
     this.pivot.add(this.seat.root, this.gear.root);
     this.pivot.position.y = 56;
     this.seat.root.position.y = this.gear.root.position.y = -56;
   }
-  set(look: RigLook, o: { lean: number; flip: number; board: boolean; jet: boolean }, t: number): void {
+  set(look: RigLook, o: { lean: number; flip: number; board: boolean; jet: boolean; hurt?: boolean }, t: number): void {
+    this.worn.forEach((m, mesh) => (mesh.material = m));
+    this.worn.clear();
     this.seat.set(look, true, look.pose === 'victory' ? -Math.PI / 2 : Math.PI / 2);
     this.pivot.rotation.set(-o.flip * Math.PI * 2, o.lean * -0.35, o.lean * -0.2);
     this.gear.set(o.board, o.jet, t);
+    if (!o.hurt) return;
+    this.seat.root.traverseVisible((n) => {
+      const mesh = n as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      this.worn.set(mesh, mesh.material);
+      mesh.material = hurtMat;
+    });
   }
 }
 

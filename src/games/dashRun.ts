@@ -120,6 +120,7 @@ export class DashRun implements StageEngine {
     } as unknown as RaceTrack;
     this.view = new RoadView(this.track, this.theme, { lanes: DASH_LANES, laneW: LANE_W });
     this.view.cam = 'behind';
+    this.view.onFoot = true;
     this.fx = new RoadFx((s, lane, up) => this.view.onLane(s, lane, up));
     this.weapon = getHeroWeapon(hero.characterId);
     const id = toRosterCharacterId(hero.characterId);
@@ -853,7 +854,8 @@ export class DashRun implements StageEngine {
           if (i.kind === 'coin') w.coin(front, i.lane, h);
           else if (i.kind === 'power') w.power(i.power ?? 'board', front, i.lane, h - 26);
           else if (i.kind === 'wolf') w.wolf(front, i.lane, h);
-          else w.block(i.kind, front, i.lane, h);
+          // Once passed, it drops into the road rather than hide the runner
+          else w.block(i.kind, front, i.lane, h - Math.max(0, this.s - front - 45) * 2.2);
           return true;
         },
         draw: (g, p) => {
@@ -951,7 +953,6 @@ export class DashRun implements StageEngine {
   }
 
   private standRunner(w: RoadWorld, look: { pose: string; act: number; swing: number; flip: number; lean: number }, lane: number, z: number, t: number, blink: boolean): void {
-    if (blink) return;
     const { hero } = this;
     const striking = look.act >= 0;
     const pose = striking ? (this.weapon.kind === 'gun' ? 'shoot' as const : look.swing % 2 ? 'slash2' as const : 'slash1' as const)
@@ -960,12 +961,12 @@ export class DashRun implements StageEngine {
       x: 0, y: 0, facing: 1, pose, animTime: t, runPhase: this.stride, actionProgress: striking ? look.act : 0, animKey: this.bodyKey,
       footing: look.pose === 'run' ? 'running' : 'airborne', isLofiYeti: true, characterId: hero.characterId, colorwayId: hero.colorwayId, customColors: hero.customColors,
       hatId: hero.hatId, scarfId: hero.scarfId, outfitId: hero.outfitId, hp: 1, maxHp: 1, hideNameplate: true, arms: this.weapon,
-    }, this.s, lane, this.ground(this.s) + z, this.ground(this.s) + this.floorAt(), 1, { lean: look.lean, flip: look.flip, board: this.buffs.board > 0, jet: this.buffs.jetpack > 0 });
+    }, this.s, lane, this.ground(this.s) + z, this.ground(this.s) + this.floorAt(), 1, { lean: look.lean, flip: look.flip, board: this.buffs.board > 0, jet: this.buffs.jetpack > 0, hurt: blink });
   }
 
   private pushRunner(list: RoadItem[], t: number): void {
     if (!this.won && this.ending > 0 && this.snow > 1.2) return;
-    const blink = this.invuln > 0 && !this.safe && this.time > 1.2 && Math.sin(t * 38) > 0.2 && this.ending <= 0;
+    const blink = this.invuln > 0 && !this.safe && this.time > 1.2 && Math.sin(t * 38) > 0.4 && this.ending <= 0;
     const look = {
       characterId: this.hero.characterId, customColors: this.colors, t, stride: this.stride,
       pose: this.won && this.ending > 0 ? 'cheer' as const : this.slideT > 0 && this.z < this.floorAt() + 26 ? 'slide' as const : this.z > this.floorAt() + 6 ? (this.vz > 0 ? 'jump' as const : 'fall' as const) : 'run' as const,
