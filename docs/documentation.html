@@ -116,8 +116,14 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <figure><img src="images/shadow-bean.jpg" alt="Frosti Strike gameplay"><figcaption>Frosti Strike</figcaption></figure>
   </div>
   <h3>Frosti Station</h3>
-  <p>Search the rooms of a station for clues, unlock the doors and reach the airlock before the imposters catch up.</p>
+  <p>Search a frozen station for clues, unlock the doors and reach the airlock before the imposters catch up. Its twelve rooms are fully furnished and go back behind the action, from the cryo pods to the reactor, each lit by its own lamps and colour. Heroes and imposters are smooth, softly lit figures with a clean outline.</p>
   <figure style="width:62%"><img src="images/frost-station.jpg" alt="Frosti Station gameplay"><figcaption>Frosti Station</figcaption></figure>
+  <h3>The look</h3>
+  <p>Every world has rocky mountains, drifting clouds and northern lights, with light, shadows and reflections that match its sky. Villagers, guards and monsters move and breathe, and a crowd in winter clothes cheers at the start and finish of each race. <strong>Controls</strong> has a Graphics setting: Auto lowers the detail on slower devices, Full keeps everything on, and Light suits older phones.</p>
+  <h3>Boss fights</h3>
+  <p>Each boss makes an entrance, warns before its big attacks and gets tougher in the second half of the fight. The last hit plays in slow motion.</p>
+  <h3>The story</h3>
+  <p>Winter has taken the music. Every level starts quiet, and playing well brings the song back layer by layer. Each of the 36 bosses returns one lost song, which lights a star over the home page. Beating a level 30 boss plays an ending, and a bigger one plays once all 36 songs are home.</p>
   <h3>Final bosses</h3>
   <table>
     <thead><tr><th>Game</th><th>Level 30</th><th>Boss</th></tr></thead>
@@ -157,6 +163,21 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td><b>NODE-X</b></td><td>Striker</td><td>Rail Rifle, Pulse Carbine, Arc Splitter</td><td>Consensus Overload: chain lightning</td><td>Level 10 in any game, or 900 coins</td></tr>
   </table>
   <figure style="width:80%"><img src="images/heroes.jpg" alt="The Heroes page with the player card above the heroes"><figcaption>The Heroes page, with the player card at the top</figcaption></figure>
+  <h3>Finishing moves</h3>
+  <p>When a boss is nearly beaten, the hero's special move becomes a finishing move that ends the fight. Each hero has their own.</p>
+  <table>
+    <thead><tr><th>Hero</th><th>Finishing move</th><th>What happens</th></tr></thead>
+    <tbody>
+    <tr><td>Lofi the Yeti</td><td>Last Blizzard</td><td>Five cuts in a whiteout, then the ice shatters</td></tr>
+    <tr><td>Walrus</td><td>Anchors Down</td><td>A ship's anchor drops from the clouds</td></tr>
+    <tr><td>Ika</td><td>Thousand Cuts</td><td>The lights go out and clones strike from every side</td></tr>
+    <tr><td>Sui Droplet</td><td>High Tide</td><td>One giant wave sweeps the stage</td></tr>
+    <tr><td>Scallop</td><td>Pearl Verdict</td><td>A giant shell snaps shut on the target</td></tr>
+    <tr><td>Cetus</td><td>Whale Fall</td><td>A whale leaps out of the deep and lands on them</td></tr>
+    <tr><td>Blub</td><td>The Big Pop</td><td>The boss is caught in a bubble, which then pops</td></tr>
+    <tr><td>NODE-X</td><td>Final Block</td><td>Locks on, then fires a beam from orbit</td></tr>
+    </tbody>
+  </table>
   <h3>Weapons</h3>
   <p>Each hero has three weapons of one kind, so a sword fighter never carries a gun. All three are free. They trade power, speed and reach, and the choice applies in every game where the hero fights.</p>
   <figure style="width:92%"><img src="images/weapons.jpg" alt="Lofi's three weapons with their power, speed and reach"><figcaption>Choosing Lofi's weapon</figcaption></figure>
@@ -235,7 +256,7 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <thead><tr><th>Part</th><th>Technology</th></tr></thead>
     <tr><td>Website</td><td>React 19, TypeScript, Vite 8, Tailwind CSS 4</td></tr>
     <tr><td>Older browsers</td><td>Code built for browsers from about 2020, small stand-ins for missing features, and a second stylesheet that only older browsers load</td></tr>
-    <tr><td>Games</td><td>HTML canvas with engines and characters drawn in code; Web Audio for sound</td></tr>
+    <tr><td>Games</td><td>HTML canvas and WebGL, with engines, worlds and characters all made in code; Web Audio for sound</td></tr>
     <tr><td>Wallet and chain</td><td>Mysten dApp Kit and Sui TypeScript SDK over gRPC</td></tr>
     <tr><td>Contract</td><td>Move, 2024 edition</td></tr>
     <tr><td>Backend</td><td>Node.js 22.13 or newer, Express</td></tr>
@@ -255,6 +276,8 @@ figcaption { font-size: 9pt; color: #51657d; margin-top: 4pt; }
     <tr><td><code>src/data/</code></td><td>Levels, heroes, weapons and rewards</td></tr>
     <tr><td><code>src/data/tapes.ts</code></td><td>Turns a run into a song and a song into a short code</td></tr>
     <tr><td><code>src/lib/tapePlayer.ts</code></td><td>Listens to runs, plays songs and makes the sound files</td></tr>
+    <tr><td><code>src/solid/</code></td><td>Frosti Station's rooms, heroes and imposters</td></tr>
+    <tr><td><code>src/lib/finisher.ts</code></td><td>Each hero's finishing move</td></tr>
     <tr><td><code>src/data/profile.ts</code></td><td>Player cards and the titles players can earn</td></tr>
     <tr><td><code>src/components/GamesHub.tsx</code></td><td>The page with all six games</td></tr>
     <tr><td><code>src/lib/polyfills.ts</code>, <code>legacyCss.ts</code></td><td>Support for older browsers</td></tr>
@@ -435,6 +458,7 @@ sui client publish contracts/yeti_flurry_rush</pre>
   <table class="keys">
     <thead><tr><th>Area</th><th>What was checked</th></tr></thead>
     <tr><td>Levels</td><td>An automatic check of goals, clues and jumps that can't be reached</td></tr>
+    <tr><td>Frosti Station's look</td><td>All eight heroes and the imposters in several poses, every deck across eight levels, a phone-sized screen, and a browser without WebGL, which gets a simpler drawn station</td></tr>
     <tr><td>Orbit and Dash balance</td><td>All 30 levels of both games played by a computer player</td></tr>
     <tr><td>Racing balance</td><td>Simulated races with careful and careless drivers on the later tracks</td></tr>
     <tr><td>Saving</td><td>30 levels saved in a row, then loaded after a refresh and moved to a second device with a throwaway wallet</td></tr>

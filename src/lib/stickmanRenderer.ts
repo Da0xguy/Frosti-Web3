@@ -87,6 +87,8 @@ export interface StickmanDrawOptions {
   /** Stable object identifying this character between frames; enables blended motion. */
   animKey?: object;
   hideNameplate?: boolean;
+  /** Paints the body some other way; returns false to have it drawn as usual. */
+  figure?: { draw(ctx: CanvasRenderingContext2D, rig: CharacterRig, spec: { look?: HeroLook | null; foe?: { body: string; accent: string; boss: boolean; seed: number } }): boolean } | null;
 }
 
 let nextSeed = 1;
@@ -864,7 +866,7 @@ export function drawStickmanCharacter(
   // The body's own shape, thrown along the ground away from the light and softer the further it falls
   if (pose !== 'jump' && pose !== 'apex' && pose !== 'fall' && pose !== 'down') {
     ctx.save();
-    ctx.transform(motion.face * scale, -0.02 * motion.face, 1.05 * scale, -0.13 * scale, 0, 0);
+    ctx.transform(motion.face * scale, 0, 0.5 * scale, -0.1 * scale, 0, 0);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     ctx.strokeStyle = 'rgba(2, 8, 23, 0.085)';
@@ -973,7 +975,9 @@ export function drawStickmanCharacter(
     flash: flashHit,
   };
 
-  if (look) {
+  if (opts.figure?.draw(ctx, rig, look ? { look } : { foe: { body: customStroke, accent: customAccent, boss: bossAura, seed: 1 } })) {
+    // Already painted
+  } else if (look) {
     drawHeroArt(ctx, rig, look);
   } else {
     drawFoe(ctx, rig, {

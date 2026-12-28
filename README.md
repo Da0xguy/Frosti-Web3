@@ -27,7 +27,7 @@ The website runs on Vercel, the backend on Render, and saves are kept in MongoDB
 | **Frosti Dash** | Outrun an avalanche on three lanes: jump, slide and run along sled roofs |
 | **Frosti Quest** | Fight wolves, help villagers and light the beacon in a side-scrolling adventure |
 | **Frosti Strike** | Raid guarded compounds with slow-motion dives |
-| **Frosti Station** | Find the clues and reach the airlock before the imposters reach you |
+| **Frosti Station** | Search twelve furnished, lamp-lit rooms for clues and reach the airlock before the imposters reach you |
 
 Each game has 30 levels with a boss every fifth level: 180 levels and 36 boss fights in all. **Play now** and **Launch game** both open one page with all six, and **Continue** takes returning players back to their level.
 
@@ -52,7 +52,10 @@ Every run in every game becomes a **Frost Tape**: a lofi track made from what ha
 
 ## What makes it work
 
-- **Eight heroes**, each with three weapons to choose from and a special move of their own.
+- **Eight heroes**, each with three weapons to choose from, a special move and their own finishing move for bosses.
+- **A story to finish:** every level starts quiet and good play brings the music back. Each of the 36 bosses returns a lost song that lights a star over the home page.
+- **Boss fights with weight:** entrances, clear warnings, a tougher second half and a slow-motion last hit.
+- **Worlds with real light:** rocky mountains, northern lights, soft shadows, cheering race crowds, and a Graphics setting for slower devices.
 - **Reasons to return:** daily missions, a seven-day streak, hero mastery, upgrades and a prize chest every third run.
 - **Power-ups made for each game:** oil slicks and snow chains in the races, a rocket pack in the chase, a cloak on the station.
 - **Try before you wear:** every hat, scarf, outfit and trail is shown on your own hero.

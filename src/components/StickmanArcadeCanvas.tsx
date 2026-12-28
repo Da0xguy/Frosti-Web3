@@ -83,7 +83,8 @@ import { ArenaGameOverOverlay } from './ArenaGameOverOverlay';
 import { GameScene } from './GameScene';
 import { ArcadeBriefingOverlay, ArcadeCountdownOverlay } from './ArcadeFlowOverlays';
 import { SongMeter } from './SongMeter';
-import { Cinema } from '../lib/cinema';
+import { Cinema, graphicsChoice } from '../lib/cinema';
+import type { StationView } from '../solid/station';
 import { BossShow, type BossView } from '../lib/bossShow';
 import { FINISH_AT, FinisherShow, getFinisher, type CutIn } from '../lib/finisher';
 import { BossBar, FinishPrompt } from './BossBar';
@@ -279,6 +280,9 @@ const STATION_ROOMS: StationRoom[] = [
 
 /** Ladders, ledges, walls and routes of the station map currently in play. */
 let stationMap: StationMap = buildStationMap(1);
+
+/** Set when this device cannot draw Station's solid rooms, so the painted ones stay. */
+let solidRetired = false;
 
 // Ground-level floor vents on Deck 1 (460), Deck 2 (940), Deck 3 (1420)
 const STATION_VENTS = [
@@ -4646,6 +4650,19 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     };
 
     const lens = new Cinema(selectedGameMode === 'stickman_brawl');
+    // Station's rooms and bodies are solid where the device allows it
+    let solid: StationView | null = null;
+    let left = false;
+    let solidAt = 0;
+    if (selectedGameMode === 'stickman_brawl' && graphicsChoice() !== 'light' && !solidRetired) {
+      import('../solid/station')
+        .then((m) => {
+          if (!left) solid = new m.StationView(STATION_ROOMS, canvas);
+        })
+        .catch(() => {
+          solidRetired = true;
+        });
+    }
     const drawScene = (nowMs: number) => {
       const st = stateRef.current;
       const mode = st ? st.mode : selectedGameMode;
@@ -4667,17 +4684,37 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
 
       if (mode === 'stickman_brawl') {
         // === SIDE-VIEW MULTI-ROOM STATION CUTAWAY ===
-        ctx.fillStyle = lvlTheme.skyTopHex;
-        ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        if (!solid?.ok) {
+          ctx.fillStyle = lvlTheme.skyTopHex;
+          ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+        }
 
         const camX = st ? st.cameraX : 330;
         const camY = st ? st.cameraY : 430;
         ctx.save();
         ctx.translate(-camX, -camY);
 
+        const clueCount = st ? st.escapeClues.filter((c) => c.collected).length : 0;
+        const built = Boolean(
+          solid?.draw(ctx, stationMap, { accent: lvlTheme.accentHex, sky: lvlTheme.skyBotHex }, {
+            deck2: DECK2_FLOOR,
+            wingOpen: clueCount >= WING_B_CLUES_REQUIRED,
+            lockOpen: clueCount >= (st ? st.escapeClues.length : 5),
+            time: nowMs * 0.001,
+          })
+        );
+        const figure = built && solid ? solid.figures : null;
+
         // Side-on room cutaways: tall back walls, overhead light rails and a
         // narrow deck strip establish a side view instead of a flat floor map.
         for (const r of STATION_ROOMS) {
+          if (built) {
+            ctx.fillStyle = 'rgba(255,255,255,0.3)';
+            ctx.font = '700 17px Oxanium, sans-serif';
+            ctx.textAlign = 'left';
+            ctx.fillText(r.name, r.x + 20, r.y + 34);
+            continue;
+          }
           ctx.fillStyle = r.floor;
           ctx.fillRect(r.x, r.y, r.w, r.h);
 
@@ -4747,10 +4784,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         const podY = AIRLOCK_POD_Y;
 
         // Built Room Interiors for all 12 Frost Station rooms (side-view cutaway)
-        drawStationRoomArchitecture(ctx, airlockOpen, nowMs * 0.001);
+        if (!built) drawStationRoomArchitecture(ctx, airlockOpen, nowMs * 0.001);
 
         // One-Way Elevated Mezzanine Catwalks
-        for (const cw of stationMap.catwalks) {
+        for (const cw of built ? [] : stationMap.catwalks) {
           ctx.fillStyle = '#0f2744';
           ctx.fillRect(cw.x, cw.y, cw.w, 10);
           ctx.fillStyle = '#38bdf8';
@@ -4781,8 +4818,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             ctx.fillStyle = wingBOpen ? 'rgba(56, 189, 248, 0.14)' : 'rgba(245, 158, 11, 0.72)';
             ctx.strokeStyle = wingBOpen ? '#38bdf8' : '#fbbf24';
             ctx.lineWidth = 3;
-            ctx.fillRect(w.x + 18, w.y, 24, w.h);
-            ctx.strokeRect(w.x + 18, w.y, 24, w.h);
+            if (!built) {
+              ctx.fillRect(w.x + 18, w.y, 24, w.h);
+              ctx.strokeRect(w.x + 18, w.y, 24, w.h);
+            }
             ctx.font = '700 11px Oxanium, sans-serif';
             ctx.textAlign = 'center';
             ctx.fillStyle = '#ffffff';
@@ -4793,7 +4832,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             ctx.fillStyle = airlockOpen ? 'rgba(52, 211, 153, 0.14)' : 'rgba(244, 63, 94, 0.76)';
             ctx.strokeStyle = airlockOpen ? '#34d399' : '#fb7185';
             ctx.lineWidth = 3;
-            if (isHorizontal) {
+            if (built) {
+              // The gate itself is already standing there
+            } else if (isHorizontal) {
               ctx.fillRect(w.x, w.y + 10, w.w, 24);
               ctx.strokeRect(w.x, w.y + 10, w.w, 24);
             } else {
@@ -4807,6 +4848,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             continue;
           }
 
+          if (built) continue;
           ctx.fillStyle = '#09111e';
           ctx.fillRect(w.x, w.y, w.w, w.h);
           ctx.strokeStyle = '#334155';
@@ -4819,7 +4861,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         }
 
         // Vertical Inter-Deck Ladder Shafts (drawn over open floor gaps)
-        for (const lad of stationMap.ladders) {
+        for (const lad of built ? [] : stationMap.ladders) {
           const maxB = lad.airlockGated && !airlockOpen ? DECK2_FLOOR : lad.bottomY;
           ctx.strokeStyle = '#94a3b8';
           ctx.lineWidth = 3;
@@ -4908,6 +4950,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           // Side-View Grounded Imposter Stickmen & Airlock Boss NPC (y = feetY)
           for (const imp of st.enemies) {
             drawStickmanCharacter(ctx, {
+              figure,
               animKey: imp,
               x: imp.x,
               y: imp.y,
@@ -4936,6 +4979,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           ctx.save();
           poseEnder(ctx, armsRef.current.ender, p.x, p.y, p.facing, 1.18);
           drawStickmanCharacter(ctx, {
+            figure,
             animKey: p,
             x: p.x,
             y: p.y,
@@ -5016,6 +5060,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
         } else {
           // Menu preview actor standing on Deck 2 floor
           drawStickmanCharacter(ctx, {
+            figure,
             x: 930,
             y: DECK2_FLOOR,
             facing: 1,
@@ -5043,6 +5088,16 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             drawNightVeil(ctx, st.player.x - camX, st.player.y - 45 - camY, CANVAS_W, CANVAS_H, st.physics.darkness);
           }
           drawGust(ctx, windGust(st.elapsed) * st.physics.windStrength, CANVAS_W, CANVAS_H, nowMs * 0.001);
+        }
+
+        if (built) solid?.finish();
+        // A device that falls behind goes back to the painted station
+        const waited = nowMs - solidAt;
+        solidAt = nowMs;
+        if (built && solid && waited < 400 && graphicsChoice() !== 'full' && solid.tooSlow(waited)) {
+          solidRetired = true;
+          solid.dispose();
+          solid = null;
         }
 
         // === SIDE-VIEW CUTAWAY MINI-MAP ===
@@ -5400,7 +5455,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       if (st && st.phase !== 'MENU') {
         shot.pan = Math.max(-1, Math.min(1, st.player.vx / 12)) * 0.4;
         const floors = mode === 'stickman_wrestling' ? [RAID_FLOOR] : mode === 'stickman_brawl' ? [DECK1_FLOOR, DECK2_FLOOR, DECK3_FLOOR].map((y) => y - st.cameraY) : [];
-        mirrorFloors(ctx, floors.map((y) => ({ x: 0, w: CANVAS_W, y })), mode === 'stickman_brawl' ? 0.3 : shine(lvlTheme), nowMs * 0.001);
+        if (!solid) mirrorFloors(ctx, floors.map((y) => ({ x: 0, w: CANVAS_W, y })), mode === 'stickman_brawl' ? 0.3 : shine(lvlTheme), nowMs * 0.001);
       }
 
       if (st && mode !== 'stickman_brawl') {
@@ -5478,7 +5533,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       for (let i = 0; i < steps; i++) stepPhysics((dt * pace) / steps);
       if (live?.phase === 'PLAYING') fxRef.current?.update(dt * pace);
       drawScene(ts);
-      if (stateRef.current && stateRef.current.phase !== 'MENU') lens.draw(ctx, activeLevelRef.current?.theme, CANVAS_W, CANVAS_H, ts / 1000);
+      if (!solid && stateRef.current && stateRef.current.phase !== 'MENU') lens.draw(ctx, activeLevelRef.current?.theme, CANVAS_W, CANVAS_H, ts / 1000);
       if (live?.phase === 'PLAYING') {
         show.overlay(ctx, CANVAS_W, CANVAS_H, ts / 1000);
         finisher.draw(ctx, CANVAS_W, CANVAS_H, ts / 1000);
@@ -5548,7 +5603,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
     };
 
     rafId = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(rafId);
+    return () => {
+      cancelAnimationFrame(rafId);
+      left = true;
+      solid?.dispose();
+      solid = null;
+    };
   }, [activeCharacterId, activeCustomColors, activeOutfitId, collectEscapeClue, finishMatch, playerName, selectedColorway, selectedGameMode, yeti?.equipped.hat, yeti?.equipped.scarf]);
 
   const handleClaim = async () => {
