@@ -14,11 +14,13 @@ export interface PowerUpInfo {
 
 /** Every game has its own power-ups, built around what that game asks of the player. */
 export const POWER_UPS: Record<PowerUp2DKind, PowerUpInfo> = {
-  chains: { mode: 'car_racing', name: 'Snow Chains', gives: 'Full grip on ice and bends', color: '#7dd3fc', lasts: 12 },
-  plow: { mode: 'car_racing', name: 'Snow Plow', gives: 'Smash through rocks and barrels', color: '#fdba74', lasts: 9 },
-  turbo: { mode: 'car_racing', name: 'Turbo Can', gives: 'Full nitro and a long boost', color: '#fb7185', lasts: 0 },
-  oil: { mode: 'car_racing', name: 'Oil Slick', gives: 'Drop it to spin out rivals behind', color: '#c4b5fd', lasts: 0, stored: true },
-  wrench: { mode: 'car_racing', name: 'Pit Wrench', gives: 'Repairs the buggy', color: '#4ade80', lasts: 0 },
+  snowball: { mode: 'car_racing', name: 'Homing Snowball', gives: 'Chases down the racer ahead', color: '#7dd3fc', lasts: 0, stored: true },
+  turbo: { mode: 'car_racing', name: 'Turbo Can', gives: 'A long burst of speed', color: '#fb7185', lasts: 0, stored: true },
+  oil: { mode: 'car_racing', name: 'Oil Slick', gives: 'Drop it to spin out racers behind', color: '#c4b5fd', lasts: 0, stored: true },
+  bubble: { mode: 'car_racing', name: 'Ice Bubble', gives: 'Stops the next hit', color: '#67e8f9', lasts: 10, stored: true },
+  plow: { mode: 'car_racing', name: 'Snow Plow', gives: 'Smash through rocks, barrels and racers', color: '#fdba74', lasts: 8, stored: true },
+  hail: { mode: 'car_racing', name: 'Hail Storm', gives: 'Hits every racer in front of you', color: '#fde047', lasts: 0, stored: true },
+  wrench: { mode: 'car_racing', name: 'Pit Wrench', gives: 'Repairs the buggy', color: '#4ade80', lasts: 0, stored: true },
 
   board: { mode: 'stickman_run', name: 'Snowboard', gives: 'Takes one crash for you', color: '#7dd3fc', lasts: 14 },
   boots: { mode: 'stickman_run', name: 'Spring Boots', gives: 'Jump over anything', color: '#a3e635', lasts: 10 },
@@ -54,4 +56,6 @@ export const POWER_UPS: Record<PowerUp2DKind, PowerUpInfo> = {
   glove: { mode: 'stickman_brawl', name: 'Magnet Glove', gives: 'Loose coins fly to you', color: '#fcd34d', lasts: 8 },
 };
 
-export type StoredPower = 'oil' | 'horn' | 'grenade' | 'emp';
+/** What item boxes on the race track can hold. */
+export type RaceItem = 'snowball' | 'turbo' | 'oil' | 'bubble' | 'plow' | 'hail' | 'wrench';
+export type StoredPower = RaceItem | 'horn' | 'grenade' | 'emp';

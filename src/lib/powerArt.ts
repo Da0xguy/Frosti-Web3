@@ -8,7 +8,7 @@ const TAU = Math.PI * 2;
 
 /** The mystic yeti who carries each item. */
 const CARRIER: Record<PowerUp2DKind, MysticKind> = {
-  chains: 'shield', plow: 'rage', turbo: 'mega_shot', oil: 'slow_mo', wrench: 'heal',
+  snowball: 'frost_blade', bubble: 'shield', hail: 'triple_shot', plow: 'rage', turbo: 'mega_shot', oil: 'slow_mo', wrench: 'heal',
   board: 'shield', boots: 'frost_blade', jetpack: 'rage', magnet: 'magnet', flare: 'heal',
   drones: 'triple_shot', spread: 'rage', field: 'shield', nova: 'mega_shot', bot: 'heal', tractor: 'slow_mo',
   cocoa: 'heal', lantern: 'rage', armor: 'shield', rune: 'slow_mo', horn: 'mega_shot',
@@ -77,13 +77,23 @@ function drawItem(c: Ctx, kind: PowerUp2DKind): void {
   };
 
   switch (kind) {
-    case 'chains':
-      ball(0, 0, 18, '#1e293b');
-      ball(0, 0, 8, '#cbd5e1');
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * TAU;
-        stroke([Math.cos(a) * 10, Math.sin(a) * 10, Math.cos(a + 0.35) * 19, Math.sin(a + 0.35) * 19], '#7dd3fc', 2.4);
-      }
+    case 'snowball':
+      stroke([-21, -9, -10, -5], '#7dd3fc', 3);
+      stroke([-23, 3, -12, 3], '#7dd3fc', 3);
+      stroke([-19, 14, -9, 10], '#7dd3fc', 3);
+      ball(5, 2, 15, '#f1f9ff');
+      arc(5, 2, 8, 0.4, 2, '#bae6fd', 2);
+      break;
+    case 'bubble':
+      ball(0, 0, 19, '#0e7490');
+      ball(0, 0, 14, '#a5f3fc');
+      ball(-5, -6, 4, '#ffffff', 3);
+      break;
+    case 'hail':
+      ball(-9, -6, 9, '#94a3b8');
+      ball(8, -7, 10, '#94a3b8');
+      box(-17, -7, 34, 10, 5, '#cbd5e1');
+      for (const [x, y] of [[-11, 11], [0, 16], [11, 10]] as const) ball(x, y, 4, '#e0f2fe');
       break;
     case 'plow':
       box(-6, -14, 12, 14, 2, '#64748b');

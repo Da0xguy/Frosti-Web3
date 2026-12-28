@@ -44,7 +44,7 @@ export const StageMapPreview: React.FC<{ mode: GameModeId; level: LevelConfig }>
               const y = lane(f.x, f.lane);
               if (f.kind === 'boost' || f.kind === 'gate') return <rect key={i} x={x - 18} y={y - 13} width={36} height={26} rx={5} fill={f.kind === 'gate' ? '#e879f9' : '#22d3ee'} />;
               if (f.kind === 'pick') return <rect key={i} x={x - 9} y={y - 36} width={18} height={72} rx={5} fill={(f.value ?? 0) > 0 ? '#38bdf8' : '#fb7185'} />;
-              if (f.kind === 'power') return <circle key={i} cx={x} cy={y} r={24} fill="#fde047" stroke="#ffffff" strokeWidth={6} />;
+              if (f.kind === 'power' || f.kind === 'box') return <circle key={i} cx={x} cy={y} r={f.kind === 'box' ? 15 : 24} fill="#fde047" stroke="#ffffff" strokeWidth={6} />;
               return <circle key={i} cx={x} cy={y} r={14} fill="#fb7185" />;
             })}
             <path d={`M${400 * k} ${mid(400) - 88}V${mid(400) + 88}`} stroke="#ffffff" strokeWidth={22} strokeDasharray="16 12" />

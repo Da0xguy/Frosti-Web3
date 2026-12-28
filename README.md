@@ -22,7 +22,7 @@ The website runs on Vercel, the backend on Render, and saves are kept in MongoDB
 
 | Game | What you do |
 | --- | --- |
-| **Frosti Drift** | Race snow buggies from the driver's seat, behind the buggy or the sky, with drifts that charge a speed burst |
+| **Frosti Drift** | Battle a full grid of snow buggies: smash item boxes, fire at rivals who fire back, and drift for bursts of speed |
 | **Frosti Orbit** | Fly your hero's own spaceship, grow your crew at the gates and take down boss ships |
 | **Frosti Dash** | Outrun an avalanche on three lanes: jump, slide and run along sled roofs |
 | **Frosti Quest** | Fight wolves, help villagers and light the beacon in a side-scrolling adventure |
@@ -35,7 +35,7 @@ Each game has 30 levels with a boss every fifth level: 180 levels and 36 boss fi
 
 | | |
 | --- | --- |
-| ![Frosti Drift from the driver's seat](docs/images/racing-driver.jpg) | ![Frosti Orbit](docs/images/orbit.jpg) |
+| ![Frosti Drift, racing for the item boxes](docs/images/racing-items.jpg) | ![Frosti Orbit](docs/images/orbit.jpg) |
 | ![Frosti Dash](docs/images/dash.jpg) | ![Frosti Quest](docs/images/frostwell.jpg) |
 | ![Frosti Strike](docs/images/shadow-bean.jpg) | ![Frosti Station](docs/images/frost-station.jpg) |
 
@@ -57,7 +57,7 @@ Every run in every game becomes a **Frost Tape**: a lofi track made from what ha
 - **Boss fights with weight:** entrances, clear warnings, a tougher second half and a slow-motion last hit.
 - **Worlds with real light:** solid scenery that runs back to the horizon, soft shadows, cheering race crowds, smooth outlined heroes and enemies in all six games, and a Graphics setting for slower devices.
 - **Reasons to return:** daily missions, a seven-day streak, hero mastery, upgrades and a prize chest every third run.
-- **Power-ups made for each game:** oil slicks and snow chains in the races, a rocket pack in the chase, a cloak on the station.
+- **Power-ups made for each game:** homing snowballs and oil slicks in the races, a rocket pack in the chase, a cloak on the station.
 - **Try before you wear:** every hat, scarf, outfit and trail is shown on your own hero.
 - **Phone and computer:** on-screen joystick or arrows on a phone, keyboard on a computer.
 - **Older devices:** built to open on phones and browsers from about 2020 on, even when private windows block storage.

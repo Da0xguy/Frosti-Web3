@@ -49,7 +49,7 @@ const ROWS: Record<GameKey, Row[]> = {
     ['Furnace Fortune', 'volcanic_vents', 'collect', 'steam_vents', 'Coins and Craters', 'Coins arc over the gaps. Take the ramp in their lane.', 'Furnace Bend', 'Vents and Gaps'],
     ['Last One Standing', 'ice_cave_tunnel', 'elimination', 'thin_ice', 'Ice Knockout', 'Four laps, four cuts. Save nitro for each line.', 'Echo Tunnel', 'Sheet Ice'],
     ['Phantom Returns', 'neon_arcade', 'chase', 'boss_chase', 'Boss · Phantom Prime', 'It learned your tricks. Hit it on ramps, where it cannot dodge.', 'Prime Circuit', 'Mines and Gates'],
-    ['Dawn Demolition', 'dawn_village', 'standard_race', 'none', 'Armed Grid', 'Everyone is armed. A shield is worth more than a coin.', 'Demolition Row', 'Armed Rivals'],
+    ['Dawn Demolition', 'dawn_village', 'standard_race', 'none', 'Armed Grid', 'Everyone is armed. Save an Ice Bubble for the last lap.', 'Demolition Row', 'Armed Rivals'],
     ['Midnight Minutes', 'blizzard_night', 'time_attack', 'night_visibility', 'Dark Clock', 'Learn lap one. Laps two to four are from memory.', 'Midnight Mile', 'Darkness'],
     ['Skyline Jackpot', 'aurora_ridge', 'collect', 'wind_gusts', 'Windy Jackpot', 'Wind drags you off coin lines. Correct early.', 'Skyline Bridge', 'Crosswinds', 1.3],
     ['Seven Down', 'frozen_lake', 'elimination', 'thin_ice', 'Seven-Car Knockout', 'Seven rivals, one survivor. Bump them on the ice.', 'Final Lake', 'Cracks and Ice'],

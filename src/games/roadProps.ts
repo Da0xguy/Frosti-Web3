@@ -17,6 +17,9 @@ function shape(ctx: Ctx, pts: number[], fill: string, stroke?: string): void {
 }
 
 /** Things on the road, seen from the chase camera. */
+/** One colour per lane, so a row of boxes reads from far off. */
+export const BOX_TONES = ['#0ea5e9', '#e879f9', '#f59e0b', '#22c55e'];
+
 export function drawRoadFeature(ctx: Ctx, f: RaceFeature, p: Spot, t: number, theme: LevelThemeSpec, live: boolean, roll: number): void {
   ctx.save();
   ctx.translate(p.x, p.y);
@@ -46,6 +49,20 @@ export function drawRoadFeature(ctx: Ctx, f: RaceFeature, p: Spot, t: number, th
     ctx.fillRect(-22, -230, 44, 230);
     ctx.scale(1.5, 1.5);
     drawPowerUpIcon(ctx, f.power, 0, -30, t);
+  } else if (f.kind === 'box') {
+    shadow(30);
+    const up = -44 + Math.sin(t * 3 + f.lane) * 5;
+    ctx.fillStyle = BOX_TONES[f.lane % 4];
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.roundRect(-28, up - 28, 56, 56, 10);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 44px Oxanium, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('?', 0, up + 16);
   } else if (f.kind === 'rock') {
     shadow(46);
     shape(ctx, [-42, 0, -36, -32, -14, -62, 8, -52, 24, -66, 40, -26, 44, 0], '#5b86b8', '#0f2440');

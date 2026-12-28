@@ -138,7 +138,7 @@ export function getControls(mode: GameModeId, id?: CharacterId | string): [key: 
   const move: [string, string] = ['L', getRosterCharacter(toRosterCharacterId(id)).abilities.special.name];
   switch (mode) {
     case 'car_racing':
-      return [['A/D', 'Steer'], ['W/S', 'Gas / brake'], ['S+A/D', 'Drift'], ['SPC', 'Nitro'], ['K', 'Hop, flip'], weapon, move, ['Q', 'Drop oil'], ['C', 'View']];
+      return [['A/D', 'Steer'], ['W/S', 'Gas / brake'], ['S+A/D', 'Drift'], ['SPC', 'Nitro'], ['K', 'Hop, flip'], weapon, move, ['Q', 'Use item'], ['C', 'View']];
     case 'frostwell_quest':
       return [['A/D', 'Move'], ['W', 'Jump'], weapon, ['SPC', 'Dash'], move, ['Q', 'War Horn'], ['E', 'Use']];
     case 'stickman_run':

@@ -484,7 +484,7 @@ export type LevelKind = 'regular' | 'boss' | 'bonus' | 'endless' | 'daily';
 
 /** Every game has its own set; see data/powerUps.ts. */
 export type PowerUp2DKind =
-  | 'chains' | 'plow' | 'turbo' | 'oil' | 'wrench'
+  | 'snowball' | 'bubble' | 'hail' | 'plow' | 'turbo' | 'oil' | 'wrench'
   | 'board' | 'boots' | 'jetpack' | 'magnet' | 'flare'
   | 'drones' | 'spread' | 'field' | 'nova' | 'bot' | 'tractor'
   | 'cocoa' | 'lantern' | 'armor' | 'rune' | 'horn'

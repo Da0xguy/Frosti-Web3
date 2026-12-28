@@ -573,6 +573,32 @@ export class RoadWorld {
     }, s, this.laneX(lane), h + Math.sin(this.f.t * 3 + s) * 5, 0.86);
     this.shape('ring', (m) => m.put(new THREE.TorusGeometry(36, 3.4, 8, 30), '#8fe3ff', 3, [0, 3, 0], [Math.PI / 2, 0, 0]), s, this.laneX(lane), h + 1);
   }
+  /** An item box: a bright ice cube, turning on one corner. */
+  itemBox(s: number, lane: number, h: number, color: string): void {
+    const x = this.laneX(lane);
+    const { t } = this.f;
+    const up = h + 46 + Math.sin(t * 3 + lane) * 5;
+    this.shadow(s, x, h, 30);
+    this.shape(`ibox:${color}`, (m) => {
+      m.box(46, 46, 46, color, 4, 0, -23);
+      for (const a of [-1, 1]) for (const b of [-1, 1]) m.box(54, 6, 6, '#ffffff', 3, 0, a * 24 - 3, b * 24).box(6, 54, 6, '#ffffff', 3, a * 24, -27, b * 24).box(6, 6, 54, '#ffffff', 3, a * 24, b * 24 - 3, 0);
+    }, s, x, up, 1, { yaw: t * 1.6 + lane, cap: 40 });
+    this.panel('ask', 64, 80, (c) => {
+      c.font = '900 76px Oxanium, sans-serif';
+      c.textAlign = 'center';
+      c.lineJoin = 'round';
+      c.lineWidth = 12;
+      c.strokeStyle = '#0b1f3a';
+      c.strokeText('?', 32, 66);
+      c.fillStyle = '#ffffff';
+      c.fillText('?', 32, 66);
+    }, s - 40, x, up - 24, 0.62);
+  }
+  snowball(s: number, lane: number, h: number): void {
+    const x = this.laneX(lane);
+    this.shadow(s, x, h, 26);
+    this.shape('snowball', (m) => m.stone(25, 25, 25, '#f4faff', 1, 0, 0, 0, 5, 2).put(new THREE.TorusGeometry(25, 3, 6, 24), '#7dd3fc', 3, [0, 0, 0], [0, Math.PI / 2, 0]), s, x, h + 26, 1, { pitch: -this.f.t * 14, cap: 12 });
+  }
   /** Things that stand in a lane, for both the race and the chase. */
   block(kind: string, s: number, lane: number, h: number, o: { roll?: number; live?: boolean; shift?: number } = {}): void {
     const { theme, f } = this;

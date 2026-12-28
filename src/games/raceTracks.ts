@@ -36,7 +36,7 @@ export interface RaceSpec {
 }
 
 export interface RaceFeature {
-  kind: 'rock' | 'barrel' | 'log' | 'vent' | 'boost' | 'gate' | 'coin' | 'power' | 'pick';
+  kind: 'rock' | 'barrel' | 'log' | 'vent' | 'boost' | 'gate' | 'coin' | 'power' | 'pick' | 'box';
   x: number;
   lane: number;
   /** Height above the road. */
@@ -46,7 +46,7 @@ export interface RaceFeature {
   /** Number gates: how the coins in hand change. A negative `mul` divides. */
   op?: 'add' | 'mul';
   value?: number;
-  power?: 'chains' | 'plow' | 'turbo' | 'oil' | 'wrench';
+  power?: 'turbo';
 }
 
 /** Most a doubling gate can add, so late laps stay honest. */
@@ -315,7 +315,8 @@ function rng(seed: number): () => number {
   };
 }
 
-const POWERS: NonNullable<RaceFeature['power']>[] = ['turbo', 'oil', 'plow', 'wrench', 'chains'];
+/** Fewest rivals on any grid: a race needs traffic. */
+const GRID = 5;
 const cache = new Map<string, RaceTrack>();
 
 export function buildRaceTrack(level: number, calm = false): RaceTrack {
@@ -338,10 +339,10 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
       features.push({ kind: 'coin', x: x + i * 46, lane: ln, z: 26 + arc * 4 * u * (1 - u) });
     }
   };
-  let power = n;
-  // A time trial has nobody to trip and nothing to smash
-  const icy = !calm && layout.beats.includes('ice');
-  const nextPower = () => (calm ? 'turbo' : icy && power++ % 2 ? 'chains' : POWERS[power++ % POWERS.length]);
+
+  const boxRow = (x: number) => {
+    for (let l = 0; l < LANES; l++) features.push({ kind: 'box', x: x + (l % 2) * 26, lane: l, z: 0 });
+  };
 
   beats.forEach((beat, i) => {
     const x = START_X + 500 + i * BEAT;
@@ -404,8 +405,9 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
       coins(at(0.3), 4, lane(), 70);
     } else if (beat === 'power') {
       const l = lane();
-      // One pickup per race, guarded from the second level on
-      features.push({ kind: 'power', x: at(0.25), lane: l, z: 26, power: nextPower() });
+      // Solo runs have nobody to hit, so they get a plain speed pick-up
+      if (calm) features.push({ kind: 'power', x: at(0.25), lane: l, z: 26, power: 'turbo' });
+      else boxRow(at(0.25));
       if (!calm && n > 1) features.push({ kind: 'rock', x: at(0.6), lane: l, z: 0 });
     }
   });
@@ -424,10 +426,28 @@ export function buildRaceTrack(level: number, calm = false): RaceTrack {
   });
 
   const length = START_X + 500 + beats.length * BEAT;
+  if (!calm) {
+    // Two more rows, spread round the lap on clear, flat road
+    const first = features.find((f) => f.kind === 'box')?.x ?? START_X + 900;
+    const clear = (x: number) => x > START_X + 700 && x < length - 300
+      && !features.some((f) => f.kind !== 'coin' && Math.abs(f.x - x) < 170)
+      && !zones.some((z) => x > z.x - 200 && x < z.x + z.w + 260)
+      && !ramps.some((r) => x > r.x - 160 && x < r.x + r.w + 420);
+    for (const part of [1 / 3, 2 / 3]) {
+      const goal = (first + length * part) % length;
+      for (let d = 0; d < length / 3; d += 20) {
+        const x = [goal + d, goal - d].find(clear);
+        if (x === undefined) continue;
+        boxRow(x);
+        break;
+      }
+    }
+  }
   const coinCount = features.filter((f) => f.kind === 'coin').length;
   const seconds = (length * layout.laps) / 540;
   const spec: RaceSpec = {
     ...layout,
+    rivals: Math.max(GRID, layout.rivals),
     level: n,
     timeLimitSec: Math.round(seconds * (1.4 - softLevel(n) * 0.022) * (layout.goal === 'clock' ? (n > 10 ? 0.92 : 0.8) : layout.goal === 'coins' && n <= 10 ? 0.92 : 1)),
     parTimeSec: Math.round(seconds * (n > 10 && layout.goal === 'clock' ? 1 : 1.06)),

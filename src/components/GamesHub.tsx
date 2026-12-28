@@ -8,7 +8,7 @@ import { nextLevelFor } from '../lib/journeyContext';
 import { GameScene } from './GameScene';
 
 const ABOUT: Partial<Record<GameModeId, { kind: string; line: string }>> = {
-  car_racing: { kind: 'Racing', line: 'Race snow buggies and knock rivals off the road.' },
+  car_racing: { kind: 'Racing', line: 'Grab item boxes, drift the bends and fight for first.' },
   shooting: { kind: 'Space battle', line: 'Fly your own ship and take down giant bosses.' },
   stickman_run: { kind: 'Endless chase', line: 'Jump, slide and outrun an avalanche.' },
   frostwell_quest: { kind: 'Adventure', line: 'Fight wolves and help the villagers.' },

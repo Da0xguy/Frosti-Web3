@@ -214,12 +214,12 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
     bonusCharge: masteryCharge(doc.journey?.heroes[toRosterCharacterId(selectedCharacterId ?? 'lofi_yeti')] ?? 0),
   }), [customColors, doc.journey, playerName, selectedCharacterId, selectedColorway, yeti]);
 
-  // Racing starts in the driver's seat; the choice is remembered on this device
+  // Racing starts behind the buggy; the choice is remembered on this device
   const [view, setView] = useState<RaceView>(() => {
     try {
-      return RACE_VIEWS.find((v) => v.id === localStorage.getItem(RACE_VIEW_KEY))?.id ?? 'inside';
+      return RACE_VIEWS.find((v) => v.id === localStorage.getItem(RACE_VIEW_KEY))?.id ?? 'behind';
     } catch {
-      return 'inside';
+      return 'behind';
     }
   });
   const viewRef = useRef(view);
@@ -668,10 +668,12 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
                   );
                 })}
                 {hud.stored && !showTouchControls && (
-                  <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300/60 bg-amber-500/20 px-2 py-1 text-[11px] font-bold text-amber-100">
-                    <span className="arcade-kbd">Q</span>
-                    <MysticYetiIcon kind={hud.stored} className="-my-1 h-7 w-7 shrink-0" />
-                    {POWER_UPS[hud.stored].name} ready
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border-2 border-amber-300/80 bg-[#0b1f3a]/90 py-1 pl-1 pr-3 text-sm font-bold text-amber-100">
+                    <MysticYetiIcon kind={hud.stored} className="h-14 w-14 shrink-0" />
+                    <span className="flex flex-col items-start gap-1">
+                      {POWER_UPS[hud.stored].name}
+                      <span className="arcade-kbd">Q</span>
+                    </span>
                   </span>
                 )}
               </div>

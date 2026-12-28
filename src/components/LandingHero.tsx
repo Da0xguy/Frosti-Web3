@@ -42,7 +42,7 @@ const WALLET_REASONS = [
 
 const GAME_COPY: Partial<Record<GameModeId, string>> = {
   frostwell_quest: 'Take your hero’s weapon, help the villagers and light the beacon over thirty quests.',
-  car_racing: 'Launch snow buggies over crevasses, flip for boost and knock rivals off the road.',
+  car_racing: 'Smash item boxes, drift for speed and fire at rivals who fire right back.',
   shooting: 'Fly your own ship, grow your crew at the gates and take down giant bosses.',
   stickman_run: 'Outrun the avalanche on three lanes. Jump, slide and run along sled roofs.',
   stickman_wrestling: 'Fight and slow-mo dive through thirty Syndicate compounds.',
