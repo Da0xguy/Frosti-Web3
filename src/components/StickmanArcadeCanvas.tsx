@@ -155,6 +155,7 @@ import {
   getRoomEscapeLevelSpec,
 } from '../data/difficultyCurves2D';
 import { BEAN_RAID_2D_CONFIG } from '../data/beanRaid2dConfig';
+import { enterFullscreen, isFullscreen as pageIsFullscreen, leaveFullscreen, watchFullscreen } from '../lib/fullscreen';
 import { ROOM_ESCAPE_2D_CONFIG } from '../data/roomEscape2dConfig';
 import { drawBolts } from '../lib/weaponArt';
 import { GLACIER_RUN_2D_CONFIG } from '../data/glacierRun2dConfig';
@@ -883,6 +884,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [isTheaterFullscreen, setIsTheaterFullscreen] = useState(false);
+  const leavingRef = useRef(false);
   const [togglesOpen, setTogglesOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [colorPopoverOpen, setColorPopoverOpen] = useState(false);
@@ -938,7 +940,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   const autoFireRef = useRef(mobilePrefs.autoFire);
 
   const isTouchUI = showTouchControls;
-  const activeFullscreen = isFullscreen || isTheaterFullscreen;
+  const activeFullscreen = (isFullscreen || isTheaterFullscreen) && (isMobileDevice || phase !== 'MENU');
   const isPortraitBlocked =
     phase === 'PLAYING' && isMobileDevice && isPortrait && mobilePrefs.requireLandscape;
   const isMobileInGame = isMobileDevice && phase !== 'MENU';
@@ -1445,19 +1447,13 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   }, [finishRun, onLevelComplete]);
 
   const enterFullscreenSafe = useCallback(async () => {
-    const el = containerRef.current;
-    if (!el || document.fullscreenElement) return true;
-    try {
-      await el.requestFullscreen();
-      return true;
-    } catch {
-      return false;
-    }
+    return enterFullscreen();
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen().catch(() => {});
+    if (pageIsFullscreen()) {
+      leavingRef.current = true;
+      await leaveFullscreen();
       setIsTheaterFullscreen(false);
       return;
     }
@@ -1466,23 +1462,28 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
       return;
     }
     const ok = await enterFullscreenSafe();
-    if (!ok || !document.fullscreenElement) {
+    if (!ok) {
       setIsTheaterFullscreen(true);
     }
   }, [enterFullscreenSafe, isTheaterFullscreen]);
 
   const handleExitToLanding = useCallback(async () => {
-    if (document.fullscreenElement) {
-      await document.exitFullscreen().catch(() => {});
-    }
+    await leaveFullscreen();
     setIsTheaterFullscreen(false);
     onReturnHome();
   }, [onReturnHome]);
 
   useEffect(() => {
-    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
+    setIsFullscreen(pageIsFullscreen());
+    return watchFullscreen((on) => {
+      setIsFullscreen(on);
+      // Esc drops out of full screen, so hold the run rather than play on in a smaller window
+      if (!on && !leavingRef.current && stateRef.current?.phase === 'PLAYING') {
+        stateRef.current.phase = 'PAUSED';
+        setPhase('PAUSED');
+      }
+      leavingRef.current = false;
+    });
   }, []);
 
   const handleStartFromMenu = useCallback(
@@ -1510,9 +1511,10 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   useEffect(() => {
     if (!quickStart || quickStart.mode !== selectedGameMode) return;
     const seen = Object.keys(journeyDocRef.current.progress[toProgressionGameKey(selectedGameMode)]?.levels ?? {}).length > 0;
+    if (!isMobileDevice) void enterFullscreen();
     initMatchState(selectedGameMode, quickStart.level, seen);
     quickStartHandled();
-  }, [initMatchState, quickStart, quickStartHandled, selectedGameMode]);
+  }, [initMatchState, isMobileDevice, quickStart, quickStartHandled, selectedGameMode]);
 
   const collectEscapeClue = useCallback((clue: EscapeClue) => {
     const st = stateRef.current;
@@ -5861,8 +5863,8 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
   return (
     <div
       className={
-        isTheaterFullscreen
-          ? 'fixed inset-0 z-50 flex flex-col justify-between bg-[#040c18] overflow-hidden mobile-game-lock'
+        isTheaterFullscreen || (activeFullscreen && !isMobileDevice)
+          ? 'fixed inset-0 z-40 flex flex-col justify-between bg-[#040c18] overflow-hidden mobile-game-lock'
           : isMobileInGame
           ? 'flex-1 min-h-0 flex flex-col overflow-hidden bg-[#040c18] mobile-game-lock'
           : 'space-y-3 sm:space-y-4'
@@ -6414,6 +6416,7 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
             moveControl={mobilePrefs.moveControl}
             onControls={() => setTogglesOpen(true)}
             onStart={() => {
+              if (!isMobileDevice) void enterFullscreen();
               if (stateRef.current) stateRef.current.phase = 'COUNTDOWN';
               setPhase('COUNTDOWN');
             }}

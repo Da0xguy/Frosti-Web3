@@ -4,10 +4,20 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Frosti — Lofi the Yeti on Sui</title>
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta name="theme-color" content="#081322" />
     <meta name="description" content="Six fast arcade games starring Lofi the Yeti and crew: buggy racing, spaceship battles, an avalanche chase and more. Free to play, with heroes you can own on Sui." />
     <meta property="og:title" content="Frosti — Lofi the Yeti on Sui" />
     <meta property="og:description" content="Race, fly and fight across frozen lakes, volcanic springs and aurora summits. Free to play in your browser." />
     <meta property="og:type" content="website" />
+    <!-- The picture shown when someone shares the link -->
+    <meta property="og:image" content="https://web3-frosti.vercel.app/share.jpg" />
+    <meta property="og:image:width" content="1280" />
+    <meta property="og:image:height" content="720" />
+    <meta property="og:image:alt" content="Frosti: Lofi the Yeti and the crew on floating ice" />
     <meta name="twitter:card" content="summary_large_image" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -19,6 +29,7 @@
     <div id="root">
       <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;text-align:center;color:#e0f2fe;background:#081322;font:600 18px/1.5 system-ui,sans-serif">
         <div>
+          <img src="/icon-192.png" alt="" width="96" height="96" style="display:block;margin:0 auto 18px;border-radius:22px" />
           <p id="boot-text" role="status" style="margin:0 auto;max-width:24em">Loading Frosti…</p>
           <button id="boot-reload" onclick="location.reload()" style="display:none;margin:20px auto 0;min-height:48px;padding:0 24px;border:0;border-radius:12px;background:#38bdf8;color:#071226;font:inherit">Try again</button>
         </div>

@@ -15,6 +15,7 @@ import {
   computeLevelStars, getLevelConfig, getNextRegularLevelId, getTodayUtcDateString, isLevelUnlocked, toProgressionGameKey,
 } from '../data/levelConfigs';
 import { DriftRace } from '../games/driftRace';
+import { enterFullscreen, isFullscreen, leaveFullscreen, watchFullscreen } from '../lib/fullscreen';
 import { DashRun } from '../games/dashRun';
 import { FrostwellQuest } from '../games/frostwellQuest';
 import { StarPilot } from '../games/starPilot';
@@ -121,6 +122,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const [muted, setMuted] = useState(soundEngine.muted);
   const [togglesOpen, setTogglesOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const leaving = useRef(false);
   const { isPortrait, isMobileDevice, isLandscapeMobile, showTouchControls, prefs, updatePrefs } = useMobileViewportPrefs();
   const lens = useRef<Cinema | null>(null);
   const [show] = useState(() => new BossShow());
@@ -138,7 +140,8 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const inGame = phase === 'COUNTDOWN' || phase === 'PLAYING' || phase === 'PAUSED';
   // On a phone everything from the briefing to the results fills the screen
   const fills = isMobileDevice && phase !== 'MENU';
-  const immersive = fullscreen || fills;
+  const filled = fullscreen && !isMobileDevice && phase !== 'MENU';
+  const immersive = filled || fullscreen && isMobileDevice || fills;
   const docked = showTouchControls && !immersive && !isLandscapeMobile;
   const askRotate = isMobileDevice && isPortrait && prefs.requireLandscape && inGame;
 
@@ -154,9 +157,13 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   }, [onPlayingStateChange]);
 
   useEffect(() => {
-    const onFs = () => setFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFs);
-    return () => document.removeEventListener('fullscreenchange', onFs);
+    setFullscreen(isFullscreen());
+    return watchFullscreen((on) => {
+      setFullscreen(on);
+      // Esc drops out of full screen, so hold the run rather than play on in a smaller window
+      if (!on && !leaving.current) setPhase((p) => (p === 'PLAYING' ? 'PAUSED' : p));
+      leaving.current = false;
+    });
   }, []);
 
   useEffect(() => {
@@ -255,13 +262,15 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   // "Play now", missions and challenge links skip the menus
   useEffect(() => {
     if (!quickStart || quickStart.mode !== mode) return;
+    if (!isMobileDevice) void enterFullscreen();
     const seen = Object.keys(doc.progress[gameKey]?.levels ?? {}).length > 0;
     prepare(getLevelConfig(gameKey, quickStart.level), seen ? 'COUNTDOWN' : 'BRIEFING');
     quickStartHandled();
-  }, [doc.progress, gameKey, mode, prepare, quickStart, quickStartHandled]);
+  }, [doc.progress, gameKey, isMobileDevice, mode, prepare, quickStart, quickStartHandled]);
 
   const openLevel = useCallback((lvl: LevelConfig) => {
     if (isMobileDevice) void requestLandscapeOrientation(frameRef.current);
+    else void enterFullscreen();
     // The opening scene is for the first visit; after that it's straight in
     prepare(lvl, (doc.progress[gameKey]?.levels?.[lvl.id]?.stars ?? 0) > 0 ? 'COUNTDOWN' : 'BRIEFING');
   }, [doc.progress, gameKey, isMobileDevice, prepare]);
@@ -273,13 +282,15 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   }, []);
 
   const goHome = useCallback(async () => {
-    if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
+    await leaveFullscreen();
     onReturnHome();
   }, [onReturnHome]);
 
   const toggleFullscreen = useCallback(async () => {
-    if (document.fullscreenElement) await document.exitFullscreen().catch(() => undefined);
-    else await frameRef.current?.requestFullscreen().catch(() => undefined);
+    if (isFullscreen()) {
+      leaving.current = true;
+      await leaveFullscreen();
+    } else await enterFullscreen();
   }, []);
 
   const toggleMute = useCallback(() => {
@@ -544,7 +555,7 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
   const pauseButton = 'inline-flex min-h-[46px] items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-900 px-3 text-sm font-bold text-slate-100 hover:border-sky-400 cursor-pointer';
 
   return (
-    <div className={fills ? 'mobile-game-lock flex min-h-0 flex-1 flex-col overflow-hidden bg-[#040c18]' : 'space-y-3 sm:space-y-4'}>
+    <div className={filled ? 'mobile-game-lock fixed inset-0 z-40 flex flex-col overflow-hidden bg-[#040c18]' : fills ? 'mobile-game-lock flex min-h-0 flex-1 flex-col overflow-hidden bg-[#040c18]' : 'space-y-3 sm:space-y-4'}>
       <div
         ref={frameRef}
         onPointerDown={() => {
@@ -695,7 +706,10 @@ export const Arcade2DStage: React.FC<Arcade2DStageProps> = ({
             isTouchUI={showTouchControls}
             moveControl={prefs.moveControl}
             onControls={() => setTogglesOpen(true)}
-            onStart={() => setPhase('COUNTDOWN')}
+            onStart={() => {
+              if (!isMobileDevice) void enterFullscreen();
+              setPhase('COUNTDOWN');
+            }}
             onBack={toMenu}
           />
         )}
