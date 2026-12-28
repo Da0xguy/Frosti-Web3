@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Award,
@@ -10,6 +10,9 @@ import {
   Trophy,
 } from 'lucide-react';
 import type { LevelConfig, SaveSyncStatus } from '../types';
+import { SONG_TOTAL, countSongs, endingDue, isLastBoss, songFor, songsBack } from '../data/songs';
+import { useJourney } from '../lib/journeyContext';
+import { EndingScene } from './EndingScene';
 import { nextStarHint } from '../data/levelConfigs';
 import { CountUp, RecordLine, RunRewards } from './RunRewards';
 import { SaveStatusBadge } from './SaveStatusBadge';
@@ -72,6 +75,11 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
   onChallenge,
 }) => {
   const hint = nextStarHint(level, { stars, coins: collectiblesFound });
+  const { doc } = useJourney();
+  const song = level.kind === 'boss' ? songFor(level.game, level.id) : null;
+  const songs = songsBack(doc, song ? level : undefined);
+  const [ending, setEnding] = useState(() => song !== null && endingDue(songs, level.id));
+  if (ending) return <EndingScene songs={songs} closeLabel="See results" onClose={() => setEnding(false)} />;
   return (
     <div
       className="absolute inset-0 z-30 flex bg-[#040B16]/88 p-2.5 sm:p-5 overflow-y-auto"
@@ -117,7 +125,14 @@ export const LevelCompleteOverlay: React.FC<LevelCompleteOverlayProps> = ({
               />
             ))}
           </div>
-          {level.kind === 'boss' && <p className="mt-1.5 text-sm font-semibold text-emerald-200">A stolen song is free again.</p>}
+          {song && (
+            <p className="mt-1.5 text-sm font-semibold text-emerald-200">
+              “{song}” is home. {countSongs(songs)} of {SONG_TOTAL} songs are back.
+              {isLastBoss(level.id) && (
+                <button type="button" onClick={() => setEnding(true)} className="ml-1 min-h-[32px] px-1 font-bold text-white underline underline-offset-4 cursor-pointer">Watch the ending</button>
+              )}
+            </p>
+          )}
           {hint && <p className="mt-1.5 text-sm font-semibold text-amber-200">{hint}</p>}
           <RecordLine />
         </div>

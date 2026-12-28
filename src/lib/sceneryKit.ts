@@ -1,4 +1,5 @@
 import type { LevelThemeSpec } from '../types';
+import { weather } from './naturalArt';
 
 /** Scenery pieces for every world, painted once and then stamped at any size. */
 
@@ -20,7 +21,7 @@ export function hash(i: number, salt = 0): number {
 }
 
 export type SceneryKind =
-  | 'pine' | 'pines' | 'cabin' | 'lamp' | 'rock' | 'crystal' | 'snowman' | 'igloo' | 'windmill' | 'crowd' | 'billboard'
+  | 'pine' | 'pines' | 'cabin' | 'lamp' | 'rock' | 'crystal' | 'snowman' | 'igloo' | 'windmill' | 'billboard'
   | 'neonTower' | 'palm' | 'lavaRock' | 'deadTree' | 'obelisk' | 'yetiStatue' | 'pylon' | 'berg' | 'ship' | 'dish' | 'dome'
   | 'rocket' | 'tower' | 'gargoyle' | 'brazier' | 'mushroom' | 'column' | 'boulder' | 'signs' | 'logs' | 'tent';
 
@@ -68,17 +69,46 @@ function windows(c: Ctx, x: number, y: number, cols: number, rows: number, dx: n
   }
 }
 
+/** A spruce built from hundreds of drooping boughs, each with its own snow. */
 function pineTree(c: Ctx, x: number, h: number, th: LevelThemeSpec, tone = '#1d5a45'): void {
-  box(c, x - h * 0.03, -h * 0.16, h * 0.06, h * 0.17, '#3b2818');
-  for (let k = 0; k < 5; k++) {
-    const y = -h * (0.1 + k * 0.165);
-    const w = h * (0.29 - k * 0.048);
-    const top = y - h * 0.27;
-    poly(c, [x - w, y, x - w * 0.5, y - h * 0.035, x, y + h * 0.012, x + w * 0.5, y - h * 0.035, x + w, y, x, top], mix(tone, '#061a1a', 0.42 - k * 0.07));
-    // Lit side, then snow resting on the boughs
-    poly(c, [x + w * 0.06, y, x + w, y, x, top], css(rgb(tone), 0.5));
-    poly(c, [x, top, x + w * 0.62, y - h * 0.09, x + w * 0.3, y - h * 0.115, x + w * 0.05, y - h * 0.07, x - w * 0.24, y - h * 0.12, x - w * 0.6, y - h * 0.08], mix(th.groundHex, '#ffffff', 0.35));
+  const snow = mix(th.groundHex, '#ffffff', 0.45);
+  const snowShade = mix(th.groundHex, th.fogHex, 0.42);
+  const dark = mix(tone, '#03110f', 0.68);
+  const lit = mix(tone, th.sunHex, 0.2);
+  c.save();
+  c.translate(x, 0);
+  c.lineCap = 'round';
+  poly(c, [-h * 0.026, 2, -h * 0.012, -h * 0.5, h * 0.012, -h * 0.5, h * 0.03, 2], '#2c1e14');
+  const tiers = 17;
+  const salt = Math.round(h + x);
+  for (let k = 0; k < tiers; k++) {
+    const f = k / (tiers - 1);
+    const y = -h * (0.09 + f * 0.86);
+    const reach = h * (0.29 * (1 - f) ** 0.82 + 0.014) * (0.86 + hash(k, salt) * 0.24);
+    const n = Math.max(5, Math.round(17 * (1 - f * 0.65)));
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < n; i++) {
+        const u = (i + hash(i + k * 20, salt + pass) * 0.8) / n * 2 - 1;
+        const tx = u * reach * (pass ? 0.9 : 1);
+        const ty = y + Math.abs(u) ** 1.4 * h * 0.052 + (hash(i, k + salt) - 0.5) * h * 0.016;
+        if (pass === 2 && hash(i * 3 + k, salt + 9) < 0.24) continue;
+        c.strokeStyle = pass === 0 ? dark : pass === 1 ? (u > -0.1 ? lit : css(rgb(tone))) : u > -0.25 ? snow : snowShade;
+        c.lineWidth = h * (pass === 0 ? 0.03 : pass === 1 ? 0.013 : 0.014) * (1 - f * 0.55);
+        c.beginPath();
+        c.moveTo(tx * 0.42, y - h * 0.034 - (pass === 2 ? h * 0.008 : 0));
+        c.quadraticCurveTo(tx * 0.8, y - h * 0.02 - (pass === 2 ? h * 0.012 : 0), tx * (pass === 2 ? 0.94 : 1), ty - (pass === 2 ? h * 0.012 : 0));
+        c.stroke();
+      }
+    }
   }
+  c.lineWidth = h * 0.009;
+  c.strokeStyle = dark;
+  c.beginPath();
+  c.moveTo(0, -h * 0.93);
+  c.lineTo(0, -h);
+  c.stroke();
+  ball(c, 0, 0, h * 0.17, h * 0.022, snow);
+  c.restore();
 }
 
 const PAINT: Record<SceneryKind, (c: Ctx, th: LevelThemeSpec) => void> = {
@@ -217,33 +247,6 @@ const PAINT: Record<SceneryKind, (c: Ctx, th: LevelThemeSpec) => void> = {
     }
     c.restore();
     ball(c, 0, -190, 9, 9, '#2b1a0e');
-  },
-  crowd: (c, th) => {
-    poly(c, [-165, 0, -150, -34, 150, -34, 165, 0], mix(th.groundHex, th.fogHex, 0.15));
-    const tones = ['#f4f8fc', '#83d9c9', '#ee2f5b', '#4da2ff', '#f97316', '#facc15', '#a78bfa', '#2d5bc4'];
-    for (let r = 1; r >= 0; r--) {
-      for (let i = 0; i < 8; i++) {
-        const x = -138 + i * 38 + r * 18;
-        const y = -34 - r * 32 - hash(i, r) * 12;
-        const tone = tones[(i * 3 + r * 5) % 8];
-        box(c, x - 13, y - 30, 26, 32, tones[(i + r * 3 + 2) % 8]);
-        ball(c, x, y - 42, 15, 15, tone);
-        ball(c, x - 5, y - 44, 2.4, 3, '#0f172a');
-        ball(c, x + 5, y - 44, 2.4, 3, '#0f172a');
-        if ((i + r) % 3 === 0) {
-          c.strokeStyle = tone;
-          c.lineWidth = 7;
-          c.beginPath();
-          c.moveTo(x + 10, y - 20);
-          c.lineTo(x + 22, y - 62);
-          c.stroke();
-          poly(c, [x + 22, y - 100, x + 54, y - 90, x + 22, y - 78], th.accentHex);
-          box(c, x + 20, y - 100, 3, 40, '#e2e8f0');
-        }
-      }
-    }
-    box(c, -165, -26, 330, 20, th.accentHex);
-    for (let i = 0; i < 11; i++) if (i % 2) box(c, -165 + i * 30, -26, 30, 20, '#ffffff');
   },
   billboard: (c, th) => {
     box(c, -92, -110, 9, 110, '#334155');
@@ -590,6 +593,7 @@ export const worldSet = (theme: LevelThemeSpec): WorldSet => WORLDS[theme.id] ??
 const FOG = [0, 0.24, 0.48, 0.7];
 /** Sheet for shapes silhouetted against the lens. */
 const SILHOUETTE = 4;
+const STONE = new Set<SceneryKind>(['rock', 'boulder', 'lavaRock', 'column', 'berg', 'obelisk', 'yetiStatue', 'tower', 'gargoyle']);
 const sheets = new Map<string, HTMLCanvasElement>();
 
 function sheet(theme: LevelThemeSpec, kind: SceneryKind, fog: number): HTMLCanvasElement {
@@ -606,6 +610,7 @@ function sheet(theme: LevelThemeSpec, kind: SceneryKind, fog: number): HTMLCanva
   c.translate(BOX_W / 2, BOX_H);
   c.lineJoin = 'round';
   PAINT[kind](c, theme);
+  weather(el, STONE.has(kind));
   if (fog) {
     c.globalCompositeOperation = 'source-atop';
     c.fillStyle = fog === SILHOUETTE ? css(blend(rgb(theme.fogHex), [2, 5, 12], 0.72), 0.94) : css(blend(rgb(theme.fogHex), rgb(theme.skyBotHex), 0.45), FOG[fog]);

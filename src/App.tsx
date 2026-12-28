@@ -539,8 +539,8 @@ export default function App() {
   }, [playerName, shareLink]);
 
   const journeyApi = useMemo<JourneyApi>(
-    () => ({ doc: progressDoc, report: runReport, challenge, quickStart, finishRun, clearReport, upgrade, quickStartHandled, shareChallenge, tape, saveTape, shareTape, connectWallet: resultReminder && !hasWallet ? openWallets : null }),
-    [challenge, clearReport, finishRun, hasWallet, openWallets, resultReminder, progressDoc, quickStart, quickStartHandled, runReport, saveTape, shareChallenge, shareTape, tape, upgrade]
+    () => ({ doc: progressDoc, hero: { characterId: activeHero, colorwayId: selectedColorway }, report: runReport, challenge, quickStart, finishRun, clearReport, upgrade, quickStartHandled, shareChallenge, tape, saveTape, shareTape, connectWallet: resultReminder && !hasWallet ? openWallets : null }),
+    [activeHero, selectedColorway, challenge, clearReport, finishRun, hasWallet, openWallets, resultReminder, progressDoc, quickStart, quickStartHandled, runReport, saveTape, shareChallenge, shareTape, tape, upgrade]
   );
   const streak = currentStreak(readJourney(progressDoc.journey), getTodayUtcDateString());
   const upNext = { mode: selectedGameMode, level: nextLevelFor(progressDoc, selectedGameMode) };

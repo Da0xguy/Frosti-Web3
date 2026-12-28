@@ -1,5 +1,6 @@
 import { drawPowerUpIcon, drawStickmanCharacter } from '../lib/stickmanRenderer';
 import { blend, css, drawScenery, hash, rgb, worldSet } from '../lib/sceneryKit';
+import { globe, mountains, nebula, textureRect, valley } from '../lib/naturalArt';
 import type { LevelThemeSpec } from '../types';
 import { VIEW_H, VIEW_W, type StageHero } from './engine';
 import { crewLabel, type CrewPick, type OrbitFoeKind, type OrbitPower } from './orbitMaps';
@@ -41,6 +42,8 @@ function halo(ctx: Ctx, x: number, y: number, r: number, hex: string, a: number)
   ctx.fillRect(x - r, y - r, r * 2, r * 2);
 }
 
+const blendHex = (a: string, b: string, k: number): string => `#${blend(rgb(a), rgb(b), k).map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
+
 const skies = new Map<string, HTMLCanvasElement>();
 
 /** Nebula, distant stars and a planet, painted once per world. */
@@ -57,11 +60,7 @@ function skyOf(theme: LevelThemeSpec): HTMLCanvasElement {
   g.addColorStop(1, tone(theme.skyBotHex, '#0a0f2c', 0.28));
   c.fillStyle = g;
   c.fillRect(0, 0, VIEW_W, VIEW_H);
-  for (let i = 0; i < 26; i++) {
-    const x = hash(i, 1) * VIEW_W;
-    const y = 80 + hash(i, 2) * 420 + (x - 600) * 0.12;
-    halo(c, x, y, 90 + hash(i, 3) * 190, i % 3 ? theme.accentHex : theme.ambientHex, 0.1);
-  }
+  c.drawImage(nebula(theme), 0, 0, VIEW_W, VIEW_H);
   for (let i = 0; i < 260; i++) {
     c.fillStyle = `rgba(255,255,255,${0.2 + hash(i, 6) * 0.6})`;
     const r = 0.5 + hash(i, 7) * 1.1;
@@ -81,21 +80,17 @@ function skyOf(theme: LevelThemeSpec): HTMLCanvasElement {
     }
   };
   ring(Math.PI, Math.PI * 2);
-  const ball = c.createRadialGradient(px - 48, py - 52, 12, px, py, 128);
-  ball.addColorStop(0, tone(theme.groundHex, '#ffffff', 0.25));
-  ball.addColorStop(0.45, tone(theme.accentHex, theme.groundHex, 0.45));
-  ball.addColorStop(1, tone(theme.skyTopHex, '#02040c', 0.45));
-  disc(c, px, py, 122, 122, ball);
+  c.drawImage(globe(`orbit:${theme.id}`, blendHex(theme.accentHex, theme.groundHex, 0.5), blendHex(theme.skyTopHex, theme.accentHex, 0.28), true), px - 124, py - 124, 248, 248);
+  // The rings throw a shadow across it
   c.save();
   c.beginPath();
   c.arc(px, py, 122, 0, Math.PI * 2);
   c.clip();
-  for (let i = 0; i < 7; i++) {
-    c.fillStyle = css(rgb(i % 2 ? theme.groundHex : theme.skyTopHex), 0.14);
-    c.beginPath();
-    c.ellipse(px, py - 100 + i * 32, 150, 9 + hash(i, 9) * 9, -0.28, 0, Math.PI * 2);
-    c.fill();
-  }
+  c.strokeStyle = 'rgba(2,4,12,0.34)';
+  c.lineWidth = 15;
+  c.beginPath();
+  c.ellipse(px + 8, py + 22, 196, 47, -0.28, 0, Math.PI);
+  c.stroke();
   c.restore();
   ring(0, Math.PI);
   skies.set(theme.id, el);
@@ -119,6 +114,11 @@ export function drawSpace(ctx: Ctx, theme: LevelThemeSpec, dist: number, t: numb
   ctx.globalAlpha = 1;
   // Frozen moon below, with this world's own landmarks
   const set = worldSet(theme);
+  const peaks = mountains(theme, false);
+  const slide = ((dist * 0.12) % 1500 + 1500) % 1500;
+  for (let x = -slide; x < VIEW_W; x += 1500) ctx.drawImage(peaks, Math.floor(x), 452, 1501, 190);
+  ctx.fillStyle = valley(theme, false);
+  ctx.fillRect(0, 641, VIEW_W, VIEW_H - 641);
   for (const [layer, speed, base, scale, depth] of [[0, 0.3, 636, 0.42, 0.72], [1, 0.62, 662, 0.62, 0.35]] as const) {
     const step = 210 - layer * 20;
     const off = dist * speed;
@@ -136,6 +136,7 @@ export function drawSpace(ctx: Ctx, theme: LevelThemeSpec, dist: number, t: numb
     for (let x = -10; x <= VIEW_W + 20; x += 24) ctx.lineTo(x, base + Math.sin((x + off) * 0.011) * 6 + Math.sin((x + off) * 0.029) * 3);
     ctx.lineTo(VIEW_W + 20, VIEW_H + 10);
     ctx.fill();
+    if (layer) textureRect(ctx, 0, base + 9, VIEW_W, VIEW_H - base, 0.6, 'stone', off);
   }
   ctx.fillStyle = css(rgb(theme.particleHex), 0.55);
   for (let i = 0; i < 26; i++) {

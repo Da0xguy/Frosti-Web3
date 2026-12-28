@@ -1,3 +1,4 @@
+import { mirrorFloors, shine, shot } from '../lib/surface';
 import type { CharacterId, LevelConfig, LevelThemeSpec, PowerUp2DKind } from '../types';
 import type { BossView } from '../lib/bossShow';
 import { EnderRun, getEnder, poseEnder, shotsToEnder } from '../lib/comboEnders';
@@ -6,7 +7,10 @@ import { getCharacterStatMultipliers, getRosterCharacter, toRosterCharacterId } 
 import { POWER_UPS } from '../data/powerUps';
 import { getHeroWeapon, type GunWeapon } from '../data/weapons';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
-import { drawForeground, drawGust, drawLampPost, drawNightVeil, drawStageBackdrop, drawWeather, mixHex, withAlpha } from '../lib/stageBackdrops';
+import { textureRect } from '../lib/naturalArt';
+import { drawGolem, drawKnightShield, drawSentry, drawWolf } from '../lib/foeArt';
+import { drawVillager } from '../lib/people';
+import { drawForeground, drawGust, drawLampPost, drawNightVeil, drawStageBackdrop, drawWeather, mixHex, occlude, withAlpha } from '../lib/stageBackdrops';
 import { drawScenery, hash, worldSet, type SceneryKind } from '../lib/sceneryKit';
 import { PLATFORMER, accelerateX, accelerateY, windGust } from '../lib/platformerPhysics';
 import { soundEngine } from '../lib/sound';
@@ -1771,13 +1775,9 @@ export class FrostwellQuest implements StageEngine {
 
     for (const n of map.npcs) {
       if (!seen(n.x) || this.calm || this.endless) continue;
-      drawStickmanCharacter(ctx, {
-        x: n.x, y: n.y, facing: this.x < n.x ? -1 : 1, pose: Math.abs(this.x - n.x) < 170 && !this.talked.has(n.id) ? 'wave' : 'idle',
-        animTime: t + n.x, animKey: n, scale: 1, isLofiYeti: true, characterId: n.look as CharacterId,
-        colorwayId: getRosterCharacter(toRosterCharacterId(n.look)).defaultColorway, hatId: 'hat_none', scarfId: 'scarf_lofi', outfitId: 'outfit_hoodie',
-        hp: 1, maxHp: 1, hideNameplate: true,
-      });
-      this.tag(ctx, n.name, n.x, n.y - 122, '#e0f2fe');
+      const talking = !!this.speech && Math.abs(this.speech.x - n.x) < 40;
+      drawVillager(ctx, theme, n.look, n.x, n.y, this.x < n.x ? -1 : 1, t, talking ? 'talk' : Math.abs(this.x - n.x) < 340 && !this.talked.has(n.id) ? 'wave' : 'idle');
+      this.tag(ctx, n.name, n.x, n.y - 134, '#e0f2fe');
     }
     for (const c of this.coinsAt) if (!c.got && seen(c.x, 40)) this.drawCoin(ctx, c.x, c.y, t);
     if (!this.calm && !this.endless) for (const i of this.items) if (!i.got && seen(i.x, 60)) this.drawItem(ctx, i.kind, i.x, i.y, t);
@@ -1807,6 +1807,8 @@ export class FrostwellQuest implements StageEngine {
     for (const q of this.shots) this.drawShot(ctx, q);
     for (const w of this.waves) this.drawWave(ctx, w, t);
     for (const m of this.meteors) this.drawMeteor(ctx, m);
+    mirrorFloors(ctx, map.blocks, shine(theme), t);
+    shot.pan = clamp(this.vx / 800, -1, 1) * (this.dashT > 0 ? 1 : 0.4);
     this.fx.draw(ctx);
     this.drawPointer(ctx, camX, camY, t);
     if (this.speech) this.drawSpeech(ctx);
@@ -1903,6 +1905,9 @@ export class FrostwellQuest implements StageEngine {
       ctx.fillStyle = g;
       ctx.fillRect(b.x, b.y, b.w, bottom - b.y);
       this.drawCliff(ctx, b, bottom, camX);
+      const left = Math.max(b.x, camX - 40);
+      textureRect(ctx, left, b.y, Math.min(b.x + b.w, camX + VIEW_W + 40) - left, bottom - b.y, 0.9);
+      occlude(ctx, left, b.y + 10, Math.min(b.x + b.w, camX + VIEW_W + 40) - left);
       // Snow cap with drips over the edge
       ctx.fillStyle = theme.groundHex;
       ctx.beginPath();
@@ -1912,8 +1917,13 @@ export class FrostwellQuest implements StageEngine {
       for (let x = b.x + b.w; x > b.x; x -= 34) ctx.quadraticCurveTo(x - 9, b.y + 16 + Math.abs(Math.sin(x * 0.7)) * 14, x - 34 < b.x ? b.x - 5 : x - 34, b.y + 12);
       ctx.closePath();
       ctx.fill();
-      ctx.fillStyle = withAlpha(theme.accentHex, 0.28);
-      ctx.fillRect(b.x - 5, b.y, b.w + 10, 3);
+      // Snow turns blue where it curls out of the light
+      const drift = ctx.createLinearGradient(0, b.y, 0, b.y + 26);
+      drift.addColorStop(0, withAlpha(theme.sunHex, 0.3));
+      drift.addColorStop(0.35, withAlpha(theme.skyTopHex, 0));
+      drift.addColorStop(1, withAlpha(theme.skyTopHex, 0.55));
+      ctx.fillStyle = drift;
+      ctx.fill();
     }
   }
 
@@ -2357,60 +2367,10 @@ export class FrostwellQuest implements StageEngine {
     ctx.strokeStyle = 'rgba(8,16,30,0.75)';
     const shade = mixHex(theme.fogHex, '#ffffff', 0.12);
     if (kind === 'pine') {
-      const sway = Math.sin(t * 1.1 + x) * 0.014;
-      ctx.fillStyle = '#3b2a1c';
-      ctx.fillRect(-7, -34, 14, 36);
-      ctx.rotate(sway);
-      for (let i = 0; i < 4; i++) {
-        const w = 66 - i * 13;
-        const top = -78 - i * 40;
-        ctx.fillStyle = mixHex('#14532d', theme.fogHex, 0.35 - i * 0.05);
-        ctx.beginPath();
-        ctx.moveTo(-w, top + 54);
-        ctx.quadraticCurveTo(0, top + 40, w, top + 54);
-        ctx.lineTo(0, top - 16);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = theme.groundHex;
-        ctx.beginPath();
-        ctx.moveTo(-w * 0.62, top + 28);
-        ctx.quadraticCurveTo(-w * 0.2, top + 22, 0, top + 30);
-        ctx.quadraticCurveTo(w * 0.15, top + 12, w * 0.3, top + 14);
-        ctx.lineTo(0, top - 16);
-        ctx.closePath();
-        ctx.fill();
-      }
+      ctx.rotate(Math.sin(t * 1.1 + x) * 0.01);
+      drawScenery(ctx, theme, 'pine', 0, 3, 0.82, 0, Math.sin(x) > 0);
     } else if (kind === 'cabin') {
-      ctx.fillStyle = '#5b3a20';
-      ctx.fillRect(-92, -104, 184, 106);
-      ctx.strokeRect(-92, -104, 184, 106);
-      ctx.fillStyle = '#6f4828';
-      for (let i = 0; i < 5; i++) ctx.fillRect(-92, -100 + i * 21, 184, 13);
-      ctx.fillStyle = '#2b190c';
-      ctx.fillRect(-20, -70, 42, 72);
-      ctx.fillStyle = '#fde68a';
-      for (const wx of [-72, 42]) {
-        ctx.fillRect(wx, -72, 34, 32);
-        ctx.strokeRect(wx, -72, 34, 32);
-        ctx.beginPath();
-        ctx.moveTo(wx + 17, -72);
-        ctx.lineTo(wx + 17, -40);
-        ctx.moveTo(wx, -56);
-        ctx.lineTo(wx + 34, -56);
-        ctx.stroke();
-      }
-      ctx.fillStyle = '#475569';
-      ctx.fillRect(48, -190, 24, 60);
-      ctx.fillStyle = theme.groundHex;
-      ctx.beginPath();
-      ctx.moveTo(-116, -98);
-      ctx.lineTo(0, -178);
-      ctx.lineTo(116, -98);
-      ctx.quadraticCurveTo(60, -112, 0, -146);
-      ctx.quadraticCurveTo(-60, -112, -116, -98);
-      ctx.fill();
-      ctx.stroke();
+      drawScenery(ctx, theme, 'cabin', 0, 3, 0.95);
       for (let i = 0; i < 4; i++) {
         const u = (t * 0.28 + i / 4) % 1;
         ctx.fillStyle = `rgba(226,232,240,${0.34 * (1 - u)})`;
@@ -2544,28 +2504,11 @@ export class FrostwellQuest implements StageEngine {
       drawStickmanCharacter(ctx, {
         x: f.x, y: f.y, facing: f.facing, animKey: f.key, animTime: t, runPhase: f.run, scale: f.scale,
         pose: f.state === 'dead' ? 'down' : f.state === 'stun' ? 'hurt' : f.state === 'attack' || f.state === 'tell' ? 'slash1' : Math.abs(f.vx) > 20 ? 'run' : 'guard',
-        actionProgress: cut, weapon: 'sword', customStroke: f.type === 'warden' ? '#64748b' : '#7e22ce', customAccent: f.type === 'warden' ? '#fbbf24' : '#e879f9',
+        actionProgress: cut, weapon: 'sword', foe: f.type === 'warden' ? 'knight' : 'stalker', customStroke: f.type === 'warden' ? '#64748b' : '#7e22ce', customAccent: f.type === 'warden' ? '#fbbf24' : '#e879f9',
         flashHit: f.flash > 0, hp: f.hp, maxHp: f.maxHp, hideNameplate: true,
       });
       if (f.type === 'warden' && f.state !== 'dead' && f.state !== 'attack') {
-        ctx.save();
-        ctx.translate(f.x + f.facing * 26, f.y - 52);
-        ctx.scale(f.facing, 1);
-        ctx.fillStyle = f.state === 'stun' || f.state === 'rest' ? '#475569' : '#94a3b8';
-        ctx.strokeStyle = '#0b1220';
-        ctx.lineWidth = 3;
-        ctx.beginPath();
-        ctx.moveTo(-9, -34);
-        ctx.quadraticCurveTo(16, -30, 16, 0);
-        ctx.quadraticCurveTo(14, 30, -5, 40);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = '#fbbf24';
-        ctx.beginPath();
-        ctx.arc(5, 0, 6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+        drawKnightShield(ctx, f.x + f.facing * 26, f.y - 50, f.facing, f.state !== 'stun' && f.state !== 'rest');
       }
     } else {
       drawGolem(ctx, f.x, f.y, f.facing, f.scale, f.run, f.state, f.t, warn, f.flash > 0, f.type === 'boss' ? this.level.boss?.accentHex ?? '#38bdf8' : f.type === 'guardian' ? '#c084fc' : '#38bdf8', f.type === 'boss', t);
@@ -2700,254 +2643,4 @@ export class FrostwellQuest implements StageEngine {
     ctx.fill();
     ctx.restore();
   }
-}
-
-/** Frost wolf, about 90 px nose to tail, standing on y. */
-export function drawWolf(
-  ctx: CanvasRenderingContext2D, x: number, y: number, facing: number, run: number, state: string, warn: number, flash: boolean, t: number
-): void {
-  const leap = state === 'attack';
-  const crouch = warn * 9;
-  const moving = state === 'chase' || state === 'idle';
-  const bob = moving ? Math.abs(Math.sin(run)) * 4 : Math.sin(t * 3) * 1;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(2,8,23,0.3)';
-  ctx.beginPath();
-  ctx.ellipse(0, 1, 40, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.scale(facing, 1);
-  if (leap) ctx.rotate(-0.2);
-  ctx.translate(0, -bob);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  const fur = flash ? '#ffffff' : '#7f9cc4';
-  const dark = flash ? '#ffffff' : '#3d5478';
-  const legs = (offset: number, color: string) => {
-    ctx.strokeStyle = color;
-    ctx.lineWidth = 8;
-    for (const [hx, ph] of [[-24, 0], [20, Math.PI * 0.8]] as const) {
-      const sw = leap ? (hx > 0 ? 0.9 : -0.9) : moving ? Math.sin(run + ph + offset) * 0.75 : 0;
-      const kx = hx + Math.sin(sw) * 13;
-      const ky = -17 + crouch * 0.4;
-      const lift = moving ? Math.max(0, Math.cos(run + ph + offset)) * 7 : 0;
-      ctx.beginPath();
-      ctx.moveTo(hx, -30 + crouch);
-      ctx.lineTo(kx + (hx > 0 ? 3 : -5), ky);
-      ctx.lineTo(kx + Math.sin(sw) * 9, -2 + bob - lift);
-      ctx.stroke();
-    }
-  };
-  legs(Math.PI, dark);
-  // Tail
-  ctx.strokeStyle = dark;
-  ctx.lineWidth = 12;
-  ctx.beginPath();
-  ctx.moveTo(-32, -38 + crouch);
-  ctx.quadraticCurveTo(-54, -44 + Math.sin(t * 6) * 6, -62, -28 + Math.sin(t * 6) * 8);
-  ctx.stroke();
-  ctx.fillStyle = fur;
-  ctx.strokeStyle = '#0f1c33';
-  ctx.lineWidth = 2.5;
-  ctx.beginPath();
-  ctx.moveTo(-36, -40 + crouch);
-  ctx.quadraticCurveTo(-12, -52 + crouch, 14, -52 + crouch);
-  ctx.lineTo(20, -60 + crouch);
-  ctx.lineTo(26, -50 + crouch);
-  ctx.quadraticCurveTo(36, -36 + crouch, 24, -23 + crouch);
-  ctx.quadraticCurveTo(0, -20 + crouch, -22, -25 + crouch);
-  ctx.quadraticCurveTo(-40, -26 + crouch, -36, -40 + crouch);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  // Icy hackles
-  ctx.fillStyle = '#e0f2fe';
-  for (let i = 0; i < 5; i++) {
-    const bx = -24 + i * 9;
-    ctx.beginPath();
-    ctx.moveTo(bx, -45 - i + crouch);
-    ctx.lineTo(bx - 4, -57 - i - warn * 6 + crouch);
-    ctx.lineTo(bx + 8, -47 - i + crouch);
-    ctx.fill();
-  }
-  legs(0, fur);
-  // Head
-  ctx.translate(30, -48 + crouch * 1.3);
-  ctx.rotate(leap ? -0.15 : warn * 0.2);
-  const jaw = leap ? 0.5 : warn * 0.3;
-  ctx.fillStyle = dark;
-  ctx.beginPath();
-  ctx.moveTo(4, 6);
-  ctx.lineTo(26, 9 + jaw * 14);
-  ctx.lineTo(8, 14 + jaw * 6);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = fur;
-  ctx.beginPath();
-  ctx.moveTo(-13, 3);
-  ctx.lineTo(-9, -13);
-  ctx.lineTo(-4, -26);
-  ctx.lineTo(4, -13);
-  ctx.quadraticCurveTo(16, -9, 31, 1);
-  ctx.lineTo(29, 7);
-  ctx.lineTo(8, 9);
-  ctx.quadraticCurveTo(-8, 12, -13, 3);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#0b1220';
-  ctx.beginPath();
-  ctx.arc(30, 2, 3, 0, Math.PI * 2);
-  ctx.fill();
-  if (jaw > 0.05) {
-    ctx.fillStyle = '#ffffff';
-    for (const fx of [16, 22]) {
-      ctx.beginPath();
-      ctx.moveTo(fx - 2, 7);
-      ctx.lineTo(fx, 13);
-      ctx.lineTo(fx + 2, 7);
-      ctx.fill();
-    }
-  }
-  ctx.fillStyle = warn > 0 || leap ? '#f43f5e' : '#fde047';
-  ctx.beginPath();
-  ctx.ellipse(7, -4, 3.6, 2, 0.35, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-function drawSentry(ctx: CanvasRenderingContext2D, x: number, y: number, warn: number, flash: boolean, t: number): void {
-  ctx.save();
-  ctx.translate(x, y);
-  const glow = ctx.createRadialGradient(0, 0, 6, 0, 0, 62);
-  glow.addColorStop(0, warn > 0 ? 'rgba(251,113,133,0.6)' : 'rgba(56,189,248,0.4)');
-  glow.addColorStop(1, 'rgba(56,189,248,0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(-62, -62, 124, 124);
-  for (let i = 0; i < 4; i++) {
-    const a = t * (1.6 + warn * 7) + (i / 4) * Math.PI * 2;
-    const r = 34 - warn * 9;
-    ctx.save();
-    ctx.translate(Math.cos(a) * r, Math.sin(a) * r * 0.5);
-    ctx.fillStyle = '#bae6fd';
-    ctx.beginPath();
-    ctx.moveTo(0, -9);
-    ctx.lineTo(4, 0);
-    ctx.lineTo(0, 9);
-    ctx.lineTo(-4, 0);
-    ctx.fill();
-    ctx.restore();
-  }
-  ctx.strokeStyle = '#0f2440';
-  ctx.lineWidth = 2.5;
-  ctx.fillStyle = flash ? '#ffffff' : '#60a5fa';
-  ctx.beginPath();
-  ctx.moveTo(0, -32);
-  ctx.lineTo(19, -6);
-  ctx.lineTo(0, 32);
-  ctx.lineTo(-19, -6);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = flash ? '#ffffff' : '#dbeafe';
-  ctx.beginPath();
-  ctx.moveTo(0, -32);
-  ctx.lineTo(0, 32);
-  ctx.lineTo(-19, -6);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#0b1220';
-  ctx.beginPath();
-  ctx.ellipse(0, -5, 10, 7, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = warn > 0 ? '#fb7185' : '#fde047';
-  ctx.beginPath();
-  ctx.arc(0, -5, 4 + warn * 2, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
-}
-
-/** Stacked ice boulders around a lit core; the boss wears a crown of spikes. */
-function drawGolem(
-  ctx: CanvasRenderingContext2D, x: number, y: number, facing: number, scale: number, run: number,
-  state: string, age: number, warn: number, flash: boolean, core: string, crowned: boolean, t: number
-): void {
-  const slam = state === 'attack' ? Math.min(1, age / 0.12) : 0;
-  const raise = state === 'tell' ? warn : state === 'attack' ? 1 - slam : 0;
-  const breathe = Math.sin(t * 2.2) * 1.6;
-  const step = Math.sin(run) * 9;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.fillStyle = 'rgba(2,8,23,0.32)';
-  ctx.beginPath();
-  ctx.ellipse(0, 2, 56 * scale, 9 * scale, 0, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.scale(facing * scale, scale);
-  ctx.lineJoin = 'round';
-  const rock = (cx: number, cy: number, rx: number, ry: number, seed: number, tone = 0) => {
-    ctx.beginPath();
-    for (let i = 0; i < 9; i++) {
-      const a = (i / 9) * Math.PI * 2;
-      const k = 0.9 + Math.sin(i * 2.7 + seed) * 0.12;
-      ctx.lineTo(cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k);
-    }
-    ctx.closePath();
-    const g = ctx.createLinearGradient(cx - rx, cy - ry, cx + rx, cy + ry);
-    g.addColorStop(0, flash ? '#ffffff' : '#e0f2fe');
-    g.addColorStop(0.5, flash ? '#ffffff' : tone ? '#5b7ba6' : '#7ea6d6');
-    g.addColorStop(1, flash ? '#ffffff' : '#223d63');
-    ctx.fillStyle = g;
-    ctx.fill();
-    ctx.strokeStyle = '#0f2440';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-  };
-  const arm = (front: boolean) => {
-    const sway = Math.sin(run + (front ? 0 : Math.PI)) * 0.25;
-    const a = front ? 0.5 + sway + raise * 2.5 - slam * 0.1 : 0.25 - sway + raise * 2.3;
-    const sx = front ? 24 : -20;
-    const sy = -76 + breathe;
-    const ex = sx + Math.sin(a) * 24;
-    const ey = sy + Math.cos(a) * 24;
-    rock(ex, ey, 12, 14, front ? 1 : 2, front ? 0 : 1);
-    rock(ex + Math.sin(a + 0.35) * 26, ey + Math.cos(a + 0.35) * 26, 17, 17, front ? 5 : 6, front ? 0 : 1);
-  };
-  const lean = slam ? 0.2 : -raise * 0.12;
-  rock(-16 - step, -13, 15, 14, 3, 1);
-  rock(17 + step, -13, 16, 14, 4);
-  ctx.save();
-  ctx.rotate(lean);
-  arm(false);
-  rock(0, -38 + breathe * 0.4, 28, 20, 7, 1);
-  rock(0, -68 + breathe, 38, 30, 8);
-  const pulse = 0.65 + Math.sin(t * 4) * 0.2 + warn * 0.4;
-  const glow = ctx.createRadialGradient(6, -66, 2, 6, -66, 26);
-  glow.addColorStop(0, '#ffffff');
-  glow.addColorStop(0.35, core);
-  glow.addColorStop(1, withAlpha(core, 0));
-  ctx.globalAlpha *= Math.min(1, pulse);
-  ctx.fillStyle = glow;
-  ctx.fillRect(-20, -92, 52, 52);
-  ctx.globalAlpha = 1;
-  rock(12, -104 + breathe, 17, 15, 9);
-  if (crowned) {
-    ctx.fillStyle = core;
-    ctx.strokeStyle = '#0f2440';
-    for (let i = 0; i < 5; i++) {
-      const cx = -2 + i * 7;
-      ctx.beginPath();
-      ctx.moveTo(cx - 5, -114 + breathe);
-      ctx.lineTo(cx, -134 - (i === 2 ? 10 : 0) + breathe);
-      ctx.lineTo(cx + 5, -114 + breathe);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    }
-  }
-  ctx.fillStyle = warn > 0 ? '#fb7185' : core;
-  ctx.fillRect(12, -107 + breathe, 6, 4);
-  ctx.fillRect(21, -107 + breathe, 6, 4);
-  arm(true);
-  ctx.restore();
-  ctx.restore();
 }

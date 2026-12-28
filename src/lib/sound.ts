@@ -707,6 +707,11 @@ class ArcticSoundEngine {
     this.setReturned(0);
   }
 
+  /** Sets how much of the song plays, for scenes that lead it themselves. */
+  public setSong(value: number): void {
+    if (this.song && Math.abs(value - this.returned) > 0.008) this.setReturned(value);
+  }
+
   /** Something the player did gives a little of the song back. */
   public wakeSong(kind: 'coin' | 'move' | 'strike' | 'boom' | 'power'): void {
     if (!this.song || this.outro) return;

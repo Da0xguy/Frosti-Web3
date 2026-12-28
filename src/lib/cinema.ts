@@ -1,6 +1,8 @@
 import type { LevelThemeSpec } from '../types';
 import { soundEngine } from './sound';
 import { hash } from './sceneryKit';
+import { Lens } from './lens';
+import { shot } from './surface';
 import { withAlpha } from './stageBackdrops';
 
 type Ctx = CanvasRenderingContext2D;
@@ -11,6 +13,21 @@ const sheet = (w: number, h: number): [HTMLCanvasElement, Ctx | null] => {
   c.height = h;
   return [c, c.getContext('2d')];
 };
+
+export type Graphics = 'auto' | 'full' | 'light';
+const GRAPHICS_KEY = 'frosti_graphics';
+export function graphicsChoice(): Graphics {
+  try {
+    const v = localStorage.getItem(GRAPHICS_KEY);
+    return v === 'full' || v === 'light' ? v : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+export function setGraphics(v: Graphics): void {
+  try { localStorage.setItem(GRAPHICS_KEY, v); } catch { /* Lasts for this visit only */ }
+  Cinema.choose(v);
+}
 
 /**
  * The camera lens laid over every game: glow around bright things, light
@@ -25,8 +42,9 @@ export class Cinema {
   private last = 0;
   private slow = 0;
   private hush = 1;
-  /** 2 everything, 1 no glow, 0 colour and corners only. */
-  private quality = 2;
+  /** 3 graphics card, 2 painted light, 1 no glow. Remembered between games. */
+  private static quality = graphicsChoice() === 'light' ? 1 : 3;
+  private static lens: Lens | null = null;
   private readonly calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
   constructor(private readonly indoors = false) {}
@@ -34,29 +52,74 @@ export class Cinema {
   draw(ctx: Ctx, theme: LevelThemeSpec | undefined, w: number, h: number, t: number): void {
     if (!theme) return;
     this.pace(t);
-    ctx.save();
-    if (this.quality > 1) this.glow(ctx, theme, w, h);
-    if (this.quality > 0 && !this.indoors) this.shafts(ctx, theme, w, h, t);
     // Colour comes back into the world together with the song
     this.hush += (1 - soundEngine.songReturned - this.hush) * 0.04;
+    if (Cinema.quality > 2) {
+      const lens = (Cinema.lens ??= new Lens(this.calm));
+      if (!lens.draw(ctx, theme, w, h, t, this.hush > 0.03 ? this.hush : 0, this.indoors)) Cinema.quality = 2;
+    }
+    if (Cinema.quality < 3) this.paint(ctx, theme, w, h, t);
+    if (Cinema.quality > 0 && !this.calm) {
+      ctx.save();
+      this.near(ctx, theme, w, h, t);
+      ctx.restore();
+    }
+    shot.sun = null;
+    shot.pan = 0;
+    shot.rush = 0;
+  }
+
+  private paint(ctx: Ctx, theme: LevelThemeSpec, w: number, h: number, t: number): void {
+    ctx.save();
+    if (Cinema.quality > 1) this.glow(ctx, theme, w, h);
+    if (Cinema.quality > 0 && !this.indoors) this.shafts(ctx, theme, w, h, t);
     if (this.hush > 0.03) {
       ctx.globalCompositeOperation = 'saturation';
       ctx.fillStyle = `rgba(128,128,128,${this.hush * 0.55})`;
       ctx.fillRect(0, 0, w, h);
     }
     this.colour(ctx, theme, w, h);
-    if (this.quality > 0 && !this.calm) this.near(ctx, theme, w, h, t);
     ctx.restore();
   }
+
+  /** Set while the effects are briefly off to learn whether they are what is slow. */
+  private static trial: { was: number; before: number; left: number; time: number; frames: number } | null = null;
+  private static settled = graphicsChoice() !== 'auto';
+
+  static choose(v: Graphics): void {
+    Cinema.quality = v === 'light' ? 1 : 3;
+    Cinema.settled = v !== 'auto';
+    Cinema.trial = null;
+  }
+
+  private gapNow = 0.016;
 
   private pace(t: number): void {
     const gap = t - this.last;
     this.last = t;
     if (gap <= 0 || gap > 0.25) return;
-    this.slow = Math.max(0, this.slow + (gap > 0.024 ? gap : -gap * 0.5));
-    if (this.slow > 1.6 && this.quality > 0) {
-      this.quality -= 1;
+    this.gapNow += (gap - this.gapNow) * 0.05;
+    const { trial } = Cinema;
+    if (trial) {
+      trial.left -= gap;
+      // The first moments still carry work from before the switch
+      if (trial.left < 1.6) {
+        trial.time += gap;
+        trial.frames += 1;
+      }
+      if (trial.left > 0) return;
+      // Turning them off has to buy a good deal of speed, or they come straight back
+      if (trial.time / Math.max(1, trial.frames) > trial.before * 0.8) Cinema.quality = trial.was;
+      Cinema.trial = null;
+      Cinema.settled = true;
       this.slow = 0;
+      return;
+    }
+    if (Cinema.settled) return;
+    this.slow = Math.max(0, this.slow + (gap > 0.038 ? gap : -gap * 0.7));
+    if (this.slow > 3 && Cinema.quality > 1) {
+      Cinema.trial = { was: Cinema.quality, before: this.gapNow, left: 2, time: 0, frames: 0 };
+      Cinema.quality = 1;
     }
   }
 
@@ -145,6 +208,15 @@ export class Cinema {
       const x = ((((hash(i, 12) * w + t * vx + Math.sin(t * 0.8 + i) * 30) % (w + 160)) + w + 160) % (w + 160)) - 80;
       const y = ((((hash(i, 13) * h + t * vy) % (h + 160)) + h + 160) % (h + 160)) - 80;
       ctx.globalAlpha = 0.13 + hash(i, 14) * 0.15;
+      ctx.drawImage(this.flake!, x, y, size, size);
+    }
+    // Fine flakes further off, each on its own drift
+    const drift = rise ? -34 : theme.id === 'orbital_space' ? 0 : 52;
+    for (let i = 0; i < 38; i++) {
+      const size = 3 + hash(i, 21) * 6;
+      const x = ((((hash(i, 22) * w + t * (storm ? -260 : -26) * (0.5 + size / 8) + Math.sin(t * (0.5 + hash(i, 25)) + i * 2) * 22) % w) + w) % w);
+      const y = ((((hash(i, 23) * h + t * drift * (0.5 + size / 8)) % h) + h) % h);
+      ctx.globalAlpha = 0.3 + 0.4 * Math.abs(Math.sin(t * 1.4 + i));
       ctx.drawImage(this.flake!, x, y, size, size);
     }
     ctx.globalAlpha = 1;

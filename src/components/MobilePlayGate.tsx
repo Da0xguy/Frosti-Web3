@@ -1,3 +1,4 @@
+import { graphicsChoice, setGraphics } from '../lib/cinema';
 import { TOUCH_PREFS_CHANGED, notePrefsChanged } from '../lib/prefsSync';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -242,6 +243,31 @@ const MoveControlPicker: React.FC<{ value: MoveControl; onChange: (value: MoveCo
   </fieldset>
 );
 
+/** Lets a player insist on the full look, or drop it for speed. */
+const GraphicsPicker: React.FC = () => {
+  const [value, setValue] = useState(graphicsChoice);
+  return (
+    <fieldset className="rounded-xl border border-slate-700/80 bg-slate-900/90 p-3.5">
+      <legend className="sr-only">Graphics</legend>
+      <span aria-hidden="true" className="block text-xs font-bold text-white">Graphics</span>
+      <span className="block text-[11px] text-slate-400">Pick Light if a game stutters</span>
+      <div className="mt-2.5 grid grid-cols-3 gap-2">
+        {([['auto', 'Auto'], ['full', 'Full'], ['light', 'Light']] as const).map(([id, label]) => (
+          <label
+            key={id}
+            className={`flex min-h-11 cursor-pointer items-center justify-center rounded-xl border-2 text-sm font-bold transition-colors focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-sky-300 ${
+              value === id ? 'border-sky-300 bg-sky-500/20 text-white' : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-sky-400/60'
+            }`}
+          >
+            <input type="radio" name="graphics" className="sr-only" checked={value === id} onChange={() => { setValue(id); setGraphics(id); }} />
+            {label}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+};
+
 interface MobileRotatePromptProps {
   gameName: string;
   prefs: MobilePlayPrefs;
@@ -337,6 +363,7 @@ export const MobileRotateOverlay: React.FC<MobileRotatePromptProps> = ({
               }
             />
             <MoveControlPicker value={prefs.moveControl} onChange={(moveControl) => onUpdatePrefs({ moveControl })} />
+            <GraphicsPicker />
             <SwitchRow
               label="Swap Sides"
               description="Move thumb pad to right and actions to left"
@@ -432,6 +459,7 @@ export const MobileTogglesDrawer: React.FC<MobileTogglesDrawerProps> = ({
             }
           />
           <MoveControlPicker value={prefs.moveControl} onChange={(moveControl) => onUpdatePrefs({ moveControl })} />
+          <GraphicsPicker />
           <SwitchRow
             label="Sideways Rotate Prompt"
             description="Remind to rotate phone sideways when launched vertically"

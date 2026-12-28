@@ -1,4 +1,6 @@
+import { placeSun } from './surface';
 import type { LevelThemeSpec } from '../types';
+import { cloudBank, globe, mountains, textureFill, textureRect, valley } from './naturalArt';
 import { drawScenery, worldSet } from './sceneryKit';
 
 /** Parallax scenery for each level theme, plus the ledges the runner lands on. */
@@ -13,6 +15,11 @@ export function mixHex(a: string, b: string, t: number): string {
   const y = toRgb(b);
   return `rgb(${x.map((v, i) => Math.round(v + (y[i] - v) * t)).join(',')})`;
 }
+
+const mixHexTo = (a: string, b: string, t: number): string => {
+  const y = toRgb(b);
+  return `#${toRgb(a).map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('')}`;
+};
 
 export function withAlpha(hex: string, alpha: number): string {
   return `rgba(${toRgb(hex).join(',')},${alpha})`;
@@ -32,56 +39,14 @@ function eachTile(scroll: number, speed: number, span: number, w: number, draw: 
   for (let i = first; i * span - pos < w + span; i++) draw(i * span - pos, i);
 }
 
-function range(
-  ctx: Ctx, scroll: number, speed: number, w: number, h: number,
-  base: number, height: number, span: number, salt: number, fill: string, cap?: string
-): void {
-  const pts: { x: number; y: number; peak: boolean }[] = [];
-  eachTile(scroll, speed, span, w + span, (x, i) => {
-    pts.push({ x, y: base - height * (0.45 + hash(i, salt) * 0.55), peak: true });
-    pts.push({ x: x + span * 0.52, y: base - height * (0.12 + hash(i, salt + 5) * 0.2), peak: false });
-  });
-  ctx.fillStyle = fill;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, h);
-  for (const p of pts) ctx.lineTo(p.x, p.y);
-  ctx.lineTo(pts[pts.length - 1].x, h);
-  ctx.closePath();
-  ctx.fill();
-  // Shaded faces give every peak a lit and a dark side
-  ctx.fillStyle = 'rgba(3,8,22,0.2)';
-  for (let i = 0; i < pts.length - 1; i++) {
-    const p = pts[i];
-    if (!p.peak) continue;
-    const r = pts[i + 1];
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(r.x, r.y);
-    ctx.lineTo(r.x + span * 0.1, h);
-    ctx.lineTo(p.x - span * 0.1, h);
-    ctx.lineTo(p.x + span * 0.08, p.y + (h - p.y) * 0.3);
-    ctx.lineTo(p.x - span * 0.03, p.y + (h - p.y) * 0.14);
-    ctx.closePath();
-    ctx.fill();
-  }
-  if (!cap) return;
-  ctx.fillStyle = cap;
-  for (let i = 1; i < pts.length - 1; i++) {
-    const p = pts[i];
-    if (!p.peak) continue;
-    const l = pts[i - 1];
-    const r = pts[i + 1];
-    const k = 0.34;
-    ctx.beginPath();
-    ctx.moveTo(p.x, p.y);
-    ctx.lineTo(p.x + (r.x - p.x) * k, p.y + (r.y - p.y) * k);
-    ctx.lineTo(p.x + (r.x - p.x) * k * 0.45, p.y + (r.y - p.y) * k * 0.72);
-    ctx.lineTo(p.x, p.y + height * 0.13);
-    ctx.lineTo(p.x + (l.x - p.x) * k * 0.45, p.y + (l.y - p.y) * k * 0.7);
-    ctx.lineTo(p.x + (l.x - p.x) * k, p.y + (l.y - p.y) * k);
-    ctx.closePath();
-    ctx.fill();
-  }
+/** Stamps a repeating mountain range with its foot on `base`. */
+function range(ctx: Ctx, theme: LevelThemeSpec, near: boolean, scroll: number, speed: number, w: number, h: number, base: number, height: number): void {
+  const img = mountains(theme, near);
+  const span = near ? 1500 : 1900;
+  const top = Math.round(base - height);
+  eachTile(scroll, speed, span, w, (x) => ctx.drawImage(img, Math.floor(x), top, span + 1, height + 1));
+  ctx.fillStyle = valley(theme, near);
+  ctx.fillRect(0, base, w, Math.max(0, h - base));
 }
 
 function stars(ctx: Ctx, w: number, h: number, t: number, count: number): void {
@@ -106,47 +71,55 @@ function disc(ctx: Ctx, x: number, y: number, r: number, color: string): void {
   ctx.fill();
 }
 
+let ray: Map<string, HTMLCanvasElement> | null = null;
+/** One soft column of light, stretched into a curtain. */
+function rayOf(color: string): HTMLCanvasElement {
+  ray ??= new Map();
+  let el = ray.get(color);
+  if (el) return el;
+  el = document.createElement('canvas');
+  el.width = 16;
+  el.height = 128;
+  const c = el.getContext('2d')!;
+  const g = c.createLinearGradient(0, 0, 0, 128);
+  g.addColorStop(0, withAlpha(color, 0));
+  g.addColorStop(0.55, withAlpha(color, 0.3));
+  g.addColorStop(0.9, withAlpha(mixTo(color), 0.62));
+  g.addColorStop(1, withAlpha(color, 0));
+  c.fillStyle = g;
+  c.fillRect(0, 0, 16, 128);
+  c.globalCompositeOperation = 'destination-in';
+  const side = c.createLinearGradient(0, 0, 16, 0);
+  side.addColorStop(0, 'rgba(0,0,0,0)');
+  side.addColorStop(0.5, '#000');
+  side.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = side;
+  c.fillRect(0, 0, 16, 128);
+  ray.set(color, el);
+  return el;
+}
+const mixTo = (hex: string): string => `#${toRgb(hex).map((v) => Math.round(v + (255 - v) * 0.35).toString(16).padStart(2, '0')).join('')}`;
+
+/** Curtains of fine rays that fold and ripple. */
 function aurora(ctx: Ctx, w: number, t: number, colors: string[]): void {
   ctx.save();
   ctx.globalCompositeOperation = 'lighter';
   colors.forEach((c, k) => {
-    const top = 50 + k * 34;
-    const g = ctx.createLinearGradient(0, top, 0, top + 210);
-    g.addColorStop(0, withAlpha(c, 0));
-    g.addColorStop(0.35, withAlpha(c, 0.26));
-    g.addColorStop(1, withAlpha(c, 0));
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    for (let x = 0; x <= w; x += 40) ctx.lineTo(x, top + Math.sin(x * 0.006 + t * 0.35 + k * 1.8) * 34);
-    for (let x = w; x >= 0; x -= 40) ctx.lineTo(x, top + 190 + Math.sin(x * 0.005 + t * 0.28 + k) * 46);
-    ctx.closePath();
-    ctx.fill();
+    const img = rayOf(c);
+    for (let x = -20; x < w + 20; x += 13) {
+      const fold = Math.sin(x * 0.0052 + t * 0.16 + k * 2.1) + 0.45 * Math.sin(x * 0.0137 - t * 0.21 + k);
+      const glint = 0.45 + 0.35 * Math.sin(x * 0.071 + t * 0.9 + k * 3) + 0.2 * Math.sin(x * 0.19 - t * 1.3);
+      const foot = 190 + k * 34 + fold * 38;
+      const tall = 130 + 70 * Math.sin(x * 0.009 + t * 0.12 + k * 1.3) + glint * 50;
+      ctx.globalAlpha = Math.max(0, glint) * (0.35 + 0.4 * (0.5 + 0.5 * Math.sin(x * 0.0041 - t * 0.09 + k * 1.7)));
+      ctx.drawImage(img, x + fold * 16, foot - tall, 34, tall);
+    }
   });
   ctx.restore();
 }
 
-function pine(ctx: Ctx, x: number, y: number, s: number, fill: string, snow: string): void {
-  ctx.fillStyle = fill;
-  ctx.fillRect(x - s * 0.05, y - s * 0.18, s * 0.1, s * 0.18);
-  for (let k = 0; k < 3; k++) {
-    const by = y - s * (0.14 + k * 0.25);
-    const hw = s * (0.3 - k * 0.07);
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.moveTo(x - hw, by);
-    ctx.lineTo(x, by - s * 0.42);
-    ctx.lineTo(x + hw, by);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = snow;
-    ctx.beginPath();
-    ctx.moveTo(x, by - s * 0.42);
-    ctx.lineTo(x + hw * 0.5, by - s * 0.21);
-    ctx.lineTo(x + hw * 0.1, by - s * 0.26);
-    ctx.lineTo(x - hw * 0.4, by - s * 0.19);
-    ctx.closePath();
-    ctx.fill();
-  }
+function pine(ctx: Ctx, theme: LevelThemeSpec, x: number, y: number, s: number): void {
+  drawScenery(ctx, theme, 'pine', x, y, s / 290, 0.62, Math.round(x) % 2 === 0);
 }
 
 function litWindows(ctx: Ctx, x: number, y: number, cols: number, rows: number, i: number, color: string): void {
@@ -159,18 +132,13 @@ function litWindows(ctx: Ctx, x: number, y: number, cols: number, rows: number, 
   }
 }
 
-function clouds(ctx: Ctx, scroll: number, w: number, top: number, t: number, color: string, alpha: number): void {
-  ctx.fillStyle = withAlpha(color, alpha);
-  eachTile(scroll + t * 90, 0.05, 420, w + 200, (x, i) => {
-    const y = top + hash(i, 21) * 120;
-    const s = 0.7 + hash(i, 22) * 0.9;
-    ctx.beginPath();
-    for (const [dx, dy, r] of [[0, 0, 34], [38, -16, 42], [86, -8, 36], [126, 4, 26], [-34, 6, 22]] as const) {
-      ctx.moveTo(x + dx * s + r * s, y + dy * s);
-      ctx.ellipse(x + dx * s, y + dy * s, r * s, r * s * 0.62, 0, 0, Math.PI * 2);
-    }
-    ctx.fill();
-  });
+function clouds(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, top: number, t: number, alpha: number): void {
+  const img = cloudBank(theme);
+  ctx.globalAlpha = alpha * 0.7;
+  eachTile(scroll + t * 60, 0.03, 1500, w, (x) => ctx.drawImage(img, x, top - 70, 1501, 190));
+  ctx.globalAlpha = alpha;
+  eachTile(scroll + t * 110 + 700, 0.06, 2100, w, (x) => ctx.drawImage(img, x, top - 90, 2101, 330));
+  ctx.globalAlpha = 1;
 }
 
 function flock(ctx: Ctx, w: number, t: number, color: string, count: number, y0: number): void {
@@ -204,6 +172,7 @@ function wonder(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, grou
       ctx.quadraticCurveTo(-90, -130, 0, -136);
       ctx.quadraticCurveTo(110, -130, 280, 0);
       ctx.fill();
+      textureFill(ctx, 0.6);
       for (const [bx, bw, bh] of [[-74, 34, 92], [-34, 62, 70], [34, 38, 118]] as const) {
         ctx.fillStyle = far;
         ctx.fillRect(bx, -130 - bh, bw, bh + 10);
@@ -243,6 +212,7 @@ function wonder(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, grou
         ctx.quadraticCurveTo(150, -250, 190, -160);
         ctx.lineTo(230, 0);
         ctx.fill();
+        textureFill(ctx, 0.75);
         ctx.fillStyle = 'rgba(3,10,22,0.35)';
         ctx.beginPath();
         ctx.ellipse(0, -284, 58, 48, 0, 0, Math.PI * 2);
@@ -275,6 +245,7 @@ function wonder(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, grou
       ctx.lineTo(210, -288);
       ctx.lineTo(262, 0);
       ctx.fill();
+      textureFill(ctx, 0.85);
       const g = ctx.createLinearGradient(0, -310, 0, 0);
       g.addColorStop(0, 'rgba(224,247,255,0.85)');
       g.addColorStop(1, 'rgba(150,215,245,0.4)');
@@ -332,6 +303,7 @@ function wonder(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, grou
       ctx.lineTo(54, -250);
       ctx.lineTo(310, 0);
       ctx.fill();
+      textureFill(ctx, 0.9);
       ctx.fillStyle = 'rgba(255,120,30,0.9)';
       for (const [dx, bw] of [[-24, 14], [10, 22]] as const) {
         ctx.beginPath();
@@ -432,18 +404,7 @@ function landmarks(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, g
         if (hash(i, 9) < 0.55) {
           const bw = 104 + hash(i) * 40;
           const bh = 56 + hash(i, 1) * 26;
-          ctx.fillStyle = body;
-          ctx.fillRect(x + 30, ground - bh, bw, bh);
-          ctx.fillStyle = snow;
-          ctx.beginPath();
-          ctx.moveTo(x + 18, ground - bh);
-          ctx.lineTo(x + 30 + bw / 2, ground - bh - 48);
-          ctx.lineTo(x + 42 + bw, ground - bh);
-          ctx.closePath();
-          ctx.fill();
-          litWindows(ctx, x + 46, ground - bh + 16, 4, 1, i, '#ffd27a');
-          ctx.fillStyle = body;
-          ctx.fillRect(x + 30 + bw * 0.7, ground - bh - 48, 12, 30);
+          drawScenery(ctx, theme, 'cabin', x + 30 + bw / 2, ground + 3, (bw + 24) / 270, 0.55, true);
           for (let p = 0; p < 4; p++) {
             const k = (t * 0.22 + p / 4) % 1;
             ctx.fillStyle = `rgba(255,255,255,${0.2 * (1 - k)})`;
@@ -452,8 +413,8 @@ function landmarks(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, g
             ctx.fill();
           }
         }
-        pine(ctx, x + 226, ground + 4, 96 + hash(i, 4) * 60, body, snow);
-        pine(ctx, x + 268, ground + 4, 70 + hash(i, 5) * 40, body, snow);
+        pine(ctx, theme, x + 226, ground + 4, 96 + hash(i, 4) * 60);
+        pine(ctx, theme, x + 268, ground + 4, 70 + hash(i, 5) * 40);
       });
       break;
     case 'storm_canyon':
@@ -484,7 +445,7 @@ function landmarks(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, g
         ctx.beginPath();
         ctx.arc(x + 92, ground - h - 5, 5, 0, Math.PI * 2);
         ctx.fill();
-        pine(ctx, x + 230, ground + 4, 90 + hash(i, 6) * 40, body, snow);
+        pine(ctx, theme, x + 230, ground + 4, 90 + hash(i, 6) * 40);
       });
       break;
     case 'neon_arcade':
@@ -593,8 +554,8 @@ function landmarks(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, g
         ctx.beginPath();
         ctx.ellipse(x + 95, ground - 4, 40, 8, 0, 0, Math.PI * 2);
         ctx.fill();
-        pine(ctx, x + 210, ground + 4, 110 + hash(i, 4) * 50, body, snow);
-        pine(ctx, x + 262, ground + 4, 76, body, snow);
+        pine(ctx, theme, x + 210, ground + 4, 110 + hash(i, 4) * 50);
+        pine(ctx, theme, x + 262, ground + 4, 76);
       });
       break;
     case 'frozen_lake':
@@ -698,7 +659,7 @@ function landmarks(ctx: Ctx, theme: LevelThemeSpec, scroll: number, w: number, g
           ctx.fill();
           litWindows(ctx, x + 22, ground - 36, 4, 1, i, '#ffc66b');
         } else {
-          pine(ctx, x + 56, ground + 4, 110 + hash(i) * 96, body, snow);
+          pine(ctx, theme, x + 56, ground + 4, 110 + hash(i) * 96);
         }
       });
   }
@@ -717,20 +678,33 @@ export function drawStageBackdrop(
   const cave = theme.id === 'ice_cave_tunnel';
   if (theme.isNight && !cave) stars(ctx, w, ground * 0.6, t, theme.id === 'orbital_space' ? 130 : 60);
   if (theme.id === 'orbital_space') {
-    disc(ctx, 880 - scroll * 0.012, 160, 84, '#7c8cf0');
+    placeSun(ctx, 880 - scroll * 0.012, 160);
+    disc(ctx, 880 - scroll * 0.012, 160, 78, '#4c5cc0');
+    ctx.drawImage(globe('giant', '#c7d2fe', '#4338ca', true), 794 - scroll * 0.012, 74, 172, 172);
     ctx.strokeStyle = 'rgba(199,210,254,0.65)';
     ctx.lineWidth = 7;
     ctx.beginPath();
     ctx.ellipse(880 - scroll * 0.012, 160, 150, 30, -0.28, -0.25, Math.PI + 0.25);
     ctx.stroke();
   } else if (!cave) {
-    disc(ctx, 930 - scroll * 0.012, theme.isNight ? 112 : 215, theme.isNight ? 30 : 44, theme.sunHex);
+    const sx = 930 - scroll * 0.012;
+    const sy = theme.isNight ? 112 : 215;
+    placeSun(ctx, sx, sy);
+    // Light spreads through the air along the horizon
+    const air = ctx.createRadialGradient(sx, sy + 40, 10, sx, sy + 40, 620);
+    air.addColorStop(0, withAlpha(theme.sunHex, theme.isNight ? 0.24 : 0.55));
+    air.addColorStop(0.35, withAlpha(theme.sunHex, theme.isNight ? 0.08 : 0.2));
+    air.addColorStop(1, withAlpha(theme.sunHex, 0));
+    ctx.fillStyle = air;
+    ctx.fillRect(0, 0, w, ground);
+    if (theme.isNight) ctx.drawImage(globe(`moon:${theme.id}`, theme.sunHex, mixHexTo(theme.sunHex, theme.skyTopHex, 0.5), false), sx - 34, sy - 34, 68, 68);
+    else disc(ctx, sx, sy, 36, theme.sunHex);
   }
   if (theme.id === 'aurora_ridge') aurora(ctx, w, t, ['#34d399', '#22d3ee', '#a78bfa']);
   if (theme.id === 'frozen_lake') aurora(ctx, w, t, ['#38bdf8', '#818cf8']);
 
   if (!cave && theme.id !== 'orbital_space') {
-    clouds(ctx, scroll, w, Math.max(20, ground - 440), t, theme.id === 'volcanic_vents' ? '#3a1a14' : theme.isNight ? theme.fogHex : '#ffffff', theme.isNight ? 0.5 : 0.36);
+    clouds(ctx, theme, scroll, w, Math.max(20, ground - 440), t, theme.isNight ? 0.72 : 0.9);
   }
   if (theme.isNight && !cave) {
     // A shooting star every few seconds
@@ -749,10 +723,9 @@ export function drawStageBackdrop(
       ctx.stroke();
     }
   }
-  const cap = withAlpha(theme.particleHex, cave ? 0.12 : 0.62);
-  range(ctx, scroll, 0.07, w, h, ground, 330, 330, 1, mixHex(theme.skyBotHex, theme.fogHex, 0.45), cap);
+  range(ctx, theme, false, scroll, 0.07, w, h, ground, 372);
   wonder(ctx, theme, scroll, w, ground, t);
-  range(ctx, scroll, 0.17, w, h, ground, 150, 250, 2, mixHex(theme.skyBotHex, theme.fogHex, 0.8), cap);
+  range(ctx, theme, true, scroll, 0.17, w, h, ground, 210);
   landmarks(ctx, theme, scroll, w, ground, t);
   if (theme.id === 'dawn_village' || theme.id === 'frozen_lake') flock(ctx, w, t, 'rgba(20,34,58,0.6)', 9, Math.max(40, ground - 380));
   else if (theme.id === 'monarch_citadel' || cave) flock(ctx, w, t * 1.7, 'rgba(6,8,18,0.75)', 12, Math.max(40, ground - 330));
@@ -785,6 +758,16 @@ export function drawStageBackdrop(
   }
 }
 
+/** Light cannot reach under an overhang: darkness that fades away below it. */
+export function occlude(ctx: Ctx, x: number, y: number, w: number, depth = 54): void {
+  const g = ctx.createLinearGradient(0, y, 0, y + depth);
+  g.addColorStop(0, 'rgba(2,6,16,0.5)');
+  g.addColorStop(0.35, 'rgba(2,6,16,0.2)');
+  g.addColorStop(1, 'rgba(2,6,16,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(x, y, w, depth);
+}
+
 /** Compound ground: solid deck with a lit edge and seams. */
 export function drawRaidGround(ctx: Ctx, theme: LevelThemeSpec, x0: number, x1: number, floorY: number, h: number): void {
   const g = ctx.createLinearGradient(0, floorY, 0, h);
@@ -792,8 +775,14 @@ export function drawRaidGround(ctx: Ctx, theme: LevelThemeSpec, x0: number, x1: 
   g.addColorStop(1, mixHex(theme.fogHex, '#03070f', 0.6));
   ctx.fillStyle = g;
   ctx.fillRect(x0, floorY, x1 - x0, h - floorY);
-  ctx.fillStyle = mixHex(theme.groundHex, theme.accentHex, 0.15);
-  ctx.fillRect(x0, floorY, x1 - x0, 7);
+  textureRect(ctx, x0, floorY, x1 - x0, h - floorY, 0.85);
+  ctx.fillStyle = mixHex(theme.groundHex, theme.accentHex, 0.08);
+  ctx.beginPath();
+  ctx.moveTo(x0, floorY);
+  ctx.lineTo(x1, floorY);
+  for (let x = Math.floor(x1 / 26) * 26; x > x0 - 26; x -= 26) ctx.lineTo(x, floorY + 9 + Math.abs(Math.sin(x * 0.37)) * 7);
+  ctx.fill();
+  occlude(ctx, x0, floorY + 12, x1 - x0);
   ctx.fillStyle = 'rgba(3,8,16,0.35)';
   for (let x = Math.ceil(x0 / 120) * 120; x < x1; x += 120) {
     ctx.fillRect(x, floorY + 7, 3, h);
@@ -936,4 +925,87 @@ export function drawGust(ctx: Ctx, gust: number, w: number, h: number, t: number
     ctx.quadraticCurveTo(x - dir * 45, y + 7, x - dir * (80 + hash(i, 3) * 70), y);
   }
   ctx.stroke();
+}
+
+/** Worn wall plates, ceiling light, and a window onto the mountains outside. */
+export function drawStationWall(ctx: Ctx, theme: LevelThemeSpec, x: number, y: number, w: number, h: number, accent: string, camX: number, t: number): void {
+  textureRect(ctx, x, y, w, h - 42, 0.7, 'grain');
+  // Bolted plates, each catching the light on one edge
+  for (let i = 0; i <= 4; i++) {
+    const px = Math.round(x + (w * i) / 4);
+    ctx.fillStyle = 'rgba(2,6,14,0.45)';
+    ctx.fillRect(px - 1, y, 3, h - 42);
+    ctx.fillStyle = 'rgba(214,232,255,0.1)';
+    ctx.fillRect(px + 2, y, 1.5, h - 42);
+    for (let k = 0; k < 4; k++) {
+      ctx.fillStyle = 'rgba(3,8,16,0.55)';
+      ctx.fillRect(px + 7, y + 44 + k * 88, 4, 4);
+      // Rust running down from the bolts
+      ctx.fillStyle = 'rgba(120,62,28,0.13)';
+      ctx.fillRect(px + 7.5, y + 48 + k * 88, 3, 16 + hash(i + k * 5, x) * 34);
+    }
+  }
+  ctx.fillStyle = 'rgba(2,6,14,0.4)';
+  ctx.fillRect(x, y + h * 0.56, w, 3);
+  ctx.fillStyle = 'rgba(214,232,255,0.09)';
+  ctx.fillRect(x, y + h * 0.56 + 3, w, 1.5);
+  // Window
+  const wx = x + w * 0.3;
+  const wy = y + 52;
+  const ww = w * 0.4;
+  const wh = 92;
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(wx, wy, ww, wh, 16);
+  ctx.clip();
+  const sky = ctx.createLinearGradient(0, wy, 0, wy + wh);
+  sky.addColorStop(0, theme.skyTopHex);
+  sky.addColorStop(1, theme.skyBotHex);
+  ctx.fillStyle = sky;
+  ctx.fillRect(wx, wy, ww, wh);
+  ctx.drawImage(cloudBank(theme), wx - 300 + (camX * 0.06) % 200, wy - 26, 900, 90);
+  ctx.drawImage(mountains(theme, false), wx - 420 + (camX * 0.12) % 400, wy + 8, 760, 96);
+  ctx.fillStyle = 'rgba(255,255,255,0.7)';
+  for (let i = 0; i < 22; i++) {
+    const fx = wx + ((hash(i, 3) * ww + t * (14 + hash(i, 4) * 20)) % ww);
+    const fy = wy + ((hash(i, 5) * wh + t * (18 + hash(i, 6) * 26)) % wh);
+    ctx.fillRect(fx, fy, 2, 2);
+  }
+  ctx.fillStyle = 'rgba(255,255,255,0.1)';
+  ctx.beginPath();
+  ctx.moveTo(wx + ww * 0.16, wy);
+  ctx.lineTo(wx + ww * 0.34, wy);
+  ctx.lineTo(wx + ww * 0.2, wy + wh);
+  ctx.lineTo(wx + ww * 0.02, wy + wh);
+  ctx.fill();
+  ctx.restore();
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = '#1b2638';
+  ctx.beginPath();
+  ctx.roundRect(wx, wy, ww, wh, 16);
+  ctx.stroke();
+  ctx.lineWidth = 1.6;
+  ctx.strokeStyle = 'rgba(190,212,240,0.4)';
+  ctx.beginPath();
+  ctx.roundRect(wx - 3, wy - 3, ww + 6, wh + 6, 18);
+  ctx.stroke();
+  // Two ceiling lamps, one of them tired
+  for (const [i, at] of [0.16, 0.84].entries()) {
+    const lx = x + w * at;
+    const on = i && Math.sin(t * 23 + x) * Math.sin(t * 3.1 + x) > 0.82 ? 0.35 : 1;
+    const cone = ctx.createLinearGradient(0, y + 20, 0, y + h - 42);
+    cone.addColorStop(0, withAlpha('#fff3d6', 0.26 * on));
+    cone.addColorStop(1, withAlpha(accent, 0.02));
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(lx - 20, y + 24);
+    ctx.lineTo(lx + 20, y + 24);
+    ctx.lineTo(lx + 98, y + h - 42);
+    ctx.lineTo(lx - 98, y + h - 42);
+    ctx.fill();
+    ctx.fillStyle = '#1b2638';
+    ctx.fillRect(lx - 26, y + 12, 52, 9);
+    ctx.fillStyle = `rgba(255,246,222,${0.95 * on})`;
+    ctx.fillRect(lx - 21, y + 21, 42, 4);
+  }
 }

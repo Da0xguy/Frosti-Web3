@@ -1,6 +1,6 @@
 import { REGULAR_LEVELS } from '../data/levelCount';
 import { createContext, useContext } from 'react';
-import type { GameModeId, LevelId, PlayerProgressDoc, ProgressionGameKey } from '../types';
+import type { CharacterId, GameModeId, LevelId, PlayerProgressDoc, ProgressionGameKey, YetiColorId } from '../types';
 import type { GearKind, RunReport, RunStats } from '../data/journey';
 import { readTape } from '../data/tapes';
 import { GAME_MODES } from '../data/gameCatalog';
@@ -24,6 +24,8 @@ export interface QuickStart {
 
 export interface JourneyApi {
   doc: PlayerProgressDoc;
+  /** Who the player is out with. */
+  hero: { characterId: CharacterId; colorwayId: YetiColorId };
   /** What the run that just ended earned; null while playing. */
   report: RunReport | null;
   challenge: Challenge | null;

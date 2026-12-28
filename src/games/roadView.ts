@@ -1,5 +1,7 @@
 import type { LevelThemeSpec } from '../types';
 import { blend, css, drawScenery, hash, rgb, worldSet, type SceneryKind } from '../lib/sceneryKit';
+import { drawCrowd } from '../lib/people';
+import { shine, shot, skyMirror } from '../lib/surface';
 import { drawStageBackdrop } from '../lib/stageBackdrops';
 import { VIEW_H, VIEW_W, clamp, type RaceView } from './engine';
 import { LANES, bendAt, hillAt, roadAt, type RaceTrack } from './raceTracks';
@@ -33,6 +35,8 @@ export class RoadView {
   private camH = 0;
   private pitch = 0;
   private s = 0;
+  private pace = 0;
+  private mirror: CanvasPattern | null = null;
   private bend = { c: 0, m: 0 };
   private ready = false;
   private readonly cave: boolean;
@@ -81,6 +85,7 @@ export class RoadView {
     const x = this.lapX(p.s);
     const hill = hillAt(this.track, x);
     this.s = p.s;
+    this.pace = clamp(p.speed / 1300, 0, 1) * 0.6 + (p.boost ? 0.4 : 0);
     this.bend = bendAt(this.track, x);
     const boost = p.boost ? 1 : 0;
     // Each camera: eye height, horizon, distance back, zoom, how closely it tracks, and its lean
@@ -132,6 +137,9 @@ export class RoadView {
     drawStageBackdrop(ctx, theme, 9000 + this.bend.m * 2600 + this.s * 0.03, (VIEW_W + 80) / z, (VIEW_H + 60) / z, Math.max(120, level) / z, t);
     ctx.restore();
 
+    this.mirror = skyMirror(ctx, Math.max(60, level), VIEW_W);
+    shot.rush = this.pace;
+    shot.eye = { x: 0.5, y: clamp(level / VIEW_H, 0, 1) };
     this.drawCourse(ctx, t, lap, items);
     this.drawRush(ctx, t);
     ctx.restore();
@@ -151,7 +159,7 @@ export class RoadView {
     const set = worldSet(theme);
     let q = 0;
     const fill = (tone: Tone, fog: number, a = 1) => css(blend(tone, this.haze, fog), a);
-    const quad = (a: Spot, b: Spot, l: number, r: number, color: string) => {
+    const quad = (a: Spot, b: Spot, l: number, r: number, color: string | CanvasPattern) => {
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.moveTo(a.x + l * a.k, a.y + 1);
@@ -161,6 +169,20 @@ export class RoadView {
       ctx.closePath();
       ctx.fill();
     };
+
+    // Strips of one colour go down as a single shape
+    const strips = (a: Spot, b: Spot, from: number[], wide: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      for (const l of from) {
+        ctx.moveTo(a.x + l * a.k, a.y + 1);
+        ctx.lineTo(b.x + l * b.k, b.y);
+        ctx.lineTo(b.x + (l + wide) * b.k, b.y);
+        ctx.lineTo(a.x + (l + wide) * a.k, a.y + 1);
+      }
+      ctx.fill();
+    };
+    const seams = this.lines.map((e) => e * this.shape.laneW - 3);
 
     for (let i = last; i >= first; i--) {
       const s0 = Math.max(i * SEG, this.s - this.back + 64);
@@ -223,22 +245,28 @@ export class RoadView {
         }
         if (a.y > b.y - 0.5) {
           const kerb = (i >> 1) & 1;
-          quad(a, b, -this.half - 40, this.half + 40, fill(blend(this.ground[0], [255, 255, 255], 0.35), fog));
+          // Slices a pixel or two tall have no room for detail
+          const tall = a.y - b.y;
+          if (tall > 1) quad(a, b, -this.half - 40, this.half + 40, fill(blend(this.ground[0], [255, 255, 255], 0.35), fog));
           quad(a, b, -this.half - 13, this.half + 13, fill(kerb ? this.accent : [246, 250, 255], fog));
           const x = this.lapX(s0 + SEG / 2);
           const ice = track.zones.some((zn) => zn.kind === 'ice' && x >= zn.x && x < zn.x + zn.w);
           const ramp = track.ramps.some((r) => x >= r.x && x < r.x + r.w);
           quad(a, b, -this.half, this.half, fill(ramp ? (kerb ? [30, 58, 110] : [40, 74, 134]) : ice ? (band ? [140, 212, 244] : [168, 228, 252]) : this.road[band], fog));
+          if (this.mirror && !ramp && tall > 1.6) {
+            ctx.globalAlpha = clamp((ice ? 0.62 : shine(theme) * 0.8) * (1 - fog) * (0.88 + Math.sin(i * 1.9 + t * 2) * 0.12), 0, 1);
+            quad(a, b, -this.half, this.half, this.mirror);
+            ctx.globalAlpha = 1;
+          }
           if (ramp) {
             // Chevrons point up the kicker
             for (const lane of this.mids) if (kerb) quad(a, b, lane * this.shape.laneW - 26, lane * this.shape.laneW + 26, fill([253, 224, 71], fog, 0.92));
           } else {
             const line: Tone = theme.id === 'neon_arcade' ? this.accent : [255, 255, 255];
-            if (i % 4 < 2) for (const e of this.lines) quad(a, b, e * this.shape.laneW - 3, e * this.shape.laneW + 3, fill(line, fog, 0.62));
+            if (i % 4 < 2 && tall > 0.8) strips(a, b, seams, 6, fill(line, fog, 0.62));
             // Tyre ruts hold loose snow
-            if (!ice) for (const lane of this.mids) {
-              const drift = Math.sin(i * 0.31 + lane * 4) * 5;
-              for (const w of [-24, 24]) quad(a, b, lane * this.shape.laneW + w - 5 + drift, lane * this.shape.laneW + w + 5 + drift, fill([16, 26, 46], fog, 0.13));
+            if (!ice) {
+              if (tall > 2.5) strips(a, b, this.mids.flatMap((lane) => [-29, 19].map((w) => lane * this.shape.laneW + w + Math.sin(i * 0.31 + lane * 4) * 5)), 10, fill([16, 26, 46], fog, 0.13));
             } else if (i % 3 === 0) quad(a, b, -this.half + hash(i) * this.half * 1.6, -this.half + hash(i) * this.half * 1.6 + 26, fill([255, 255, 255], fog, 0.6));
           }
           const crack = track.zones.find((zn) => zn.kind === 'crack' && lap < 1 && x >= zn.x && x < zn.x + zn.w);
@@ -324,11 +352,17 @@ export class RoadView {
         const p = this.at(s0, dx, h);
         if (p && p.x > -300 * p.k - 200 && p.x < VIEW_W + 300 * p.k + 200) drawScenery(ctx, theme, kind, p.x, p.y + 4 * p.k, p.k * size, depth, flip);
       };
-      const grid = x < 1500;
+      // Everyone turns out for the start, the finish and a few good corners in between
+      const patch = Math.floor(x / 1690);
+      const busy = x < 1500 || x > track.length - 1050 ? 2 : x % 1690 < 650 && hash(patch, 17) > 0.35 ? 1 : 0;
+      const watched = (side: number) => slot % 2 === 0 && (busy === 2 || (busy === 1 && side === (hash(patch, 18) > 0.5 ? 1 : -1)));
       for (const side of [-1, 1]) {
         const n = slot * 2 + (side > 0 ? 1 : 0);
         put(set.big[Math.floor(hash(n, 3) * set.big.length)], side * (720 + hash(n, 1) * 520), 1.7 + hash(n, 2) * 1.1, side > 0);
-        if (grid && slot % 2 === 0) put('crowd', side * 420, 1.15, false);
+        if (watched(side)) {
+          const p = this.at(s0, side * 430, h);
+          if (p && p.x > -240 * p.k && p.x < VIEW_W + 240 * p.k) drawCrowd(ctx, theme, p.x, p.y + 4 * p.k, p.k * 1.1, t, n, near);
+        }
         else if (theme.id === 'neon_arcade' && n % 11 === 3) put('billboard', side * 430, 1, false);
         else if (hash(n, 5) > 0.3) put(set.small[Math.floor(hash(n, 6) * set.small.length)], side * (300 + hash(n, 7) * 130), 0.78 + hash(n, 8) * 0.35, side > 0);
       }

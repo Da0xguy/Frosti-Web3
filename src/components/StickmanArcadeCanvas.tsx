@@ -1,3 +1,4 @@
+import { mirrorFloors, shine, shot } from '../lib/surface';
 import { clampLevel, lateGame, softLevel } from '../data/levelCount';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
@@ -141,6 +142,7 @@ import {
   drawRaidGround,
   drawRunnerLedges,
   drawStageBackdrop,
+  drawStationWall,
   withAlpha,
 } from '../lib/stageBackdrops';
 import { LEVEL_THEMES } from '../data/levelThemesAndVariety';
@@ -255,6 +257,10 @@ interface StationRoom {
   floor: string;
   accent: string;
 }
+
+const GUARD_NAMES: Record<string, string> = {
+  guard_bean: 'Gate Guard', shield_bean: 'Shield Guard', heavy_gunner: 'Heavy Gunner', grenadier_bean: 'Grenadier', shadow_assassin: 'Shadow Assassin',
+};
 
 const STATION_ROOMS: StationRoom[] = [
   { id: 'cryo_bay', name: 'CRYO BAY', x: 80, y: 80, w: 540, h: 380, floorY: 460, floor: '#0d2238', accent: '#38bdf8' },
@@ -608,7 +614,7 @@ function buildRaidStage(lvl: LevelConfig, specLevel: number, withBoss: boolean) 
           speed: spec.enemySpeed,
           damage: spec.enemyDamage,
           fireRate: spec.fireRateSec,
-          name: type.replace(/_/g, ' '),
+          name: GUARD_NAMES[type] ?? 'Gate Guard',
           stroke: i % 2 === 0 ? '#fb7185' : '#fb923c',
           aiCooldown: 0.7 + (i % 3) * 0.25,
           // Guards hold their ledge instead of walking off it
@@ -4689,6 +4695,9 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           ctx.fillStyle = wash;
           ctx.fillRect(r.x, r.y, r.w, r.h);
 
+          if (r.x > camX + CANVAS_W || r.x + r.w < camX || r.y > camY + CANVAS_H || r.y + r.h < camY) continue;
+          drawStationWall(ctx, lvlTheme, r.x, r.y, r.w, r.h, r.accent, camX, nowMs * 0.001);
+
           ctx.fillStyle = 'rgba(148, 163, 184, 0.08)';
           ctx.fillRect(r.x + 12, r.y + 12, r.w - 24, 8);
           ctx.fillStyle = r.accent;
@@ -5386,6 +5395,12 @@ export const StickmanArcadeCanvas: React.FC<StickmanArcadeCanvasProps> = ({
           ctx.globalAlpha = 1;
           fxRef.current?.draw(ctx);
         }
+      }
+
+      if (st && st.phase !== 'MENU') {
+        shot.pan = Math.max(-1, Math.min(1, st.player.vx / 12)) * 0.4;
+        const floors = mode === 'stickman_wrestling' ? [RAID_FLOOR] : mode === 'stickman_brawl' ? [DECK1_FLOOR, DECK2_FLOOR, DECK3_FLOOR].map((y) => y - st.cameraY) : [];
+        mirrorFloors(ctx, floors.map((y) => ({ x: 0, w: CANVAS_W, y })), mode === 'stickman_brawl' ? 0.3 : shine(lvlTheme), nowMs * 0.001);
       }
 
       if (st && mode !== 'stickman_brawl') {

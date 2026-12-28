@@ -14,7 +14,7 @@ import { getYetiColorway } from '../data/gameCatalog';
 import { drawDashThing, drawRunner, drawSled } from '../games/dashArt';
 import type { DashItem } from '../games/dashCourse';
 import { drawCrewGate, drawOrbitFoe, drawShip, drawSpace, drawSpaceCoin, drawWingman } from '../games/starPilotArt';
-import { drawWolf } from '../games/frostwellQuest';
+import { drawWolf } from '../lib/foeArt';
 import { StrikeFx } from '../lib/strikeFx';
 import { useCanvasLoop } from './useCanvasLoop';
 

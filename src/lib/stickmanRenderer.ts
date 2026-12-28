@@ -8,7 +8,6 @@ import { getRosterCharacter, toRosterCharacterId } from '../data/characterRoster
 import { resolveCharacterId, resolveCharacterPalette } from '../data/gameCatalog';
 import { COSMETICS_CATALOG } from '../data/moveContracts';
 import {
-  drawFoeArt,
   drawHeroArt,
   mixHex,
   type CharacterRig,
@@ -17,6 +16,7 @@ import {
   type Limb,
   type Mood,
 } from './characterArt';
+import { drawFoe, roleOf, type FoeRole } from './foeArt';
 
 export type StickmanPose =
   | 'idle'
@@ -73,6 +73,8 @@ export interface StickmanDrawOptions {
   /** 'hero' draws whatever that hero carries. */
   weapon?: 'hero' | 'sword' | 'blaster' | 'pistols';
   imposterVisor?: boolean;
+  /** What kind of enemy this is; worked out from the label when left out. */
+  foe?: FoeRole;
   bossAura?: boolean;
   hp: number;
   maxHp: number;
@@ -85,6 +87,16 @@ export interface StickmanDrawOptions {
   /** Stable object identifying this character between frames; enables blended motion. */
   animKey?: object;
   hideNameplate?: boolean;
+}
+
+let nextSeed = 1;
+const seeds = new WeakMap<object, number>();
+/** Keeps one enemy's face the same from frame to frame. */
+function seedOf(key?: object): number {
+  if (!key) return 1;
+  let n = seeds.get(key);
+  if (n === undefined) seeds.set(key, (n = nextSeed++));
+  return n;
 }
 
 function lerp(a: number, b: number, t: number): number {
@@ -437,6 +449,7 @@ export function drawStickmanCharacter(
     finisherReady = false,
     weapon: held,
     imposterVisor = false,
+    foe,
     bossAura = false,
     hp,
     maxHp,
@@ -848,6 +861,36 @@ export function drawStickmanCharacter(
   ctx.fill();
   ctx.restore();
 
+  // The body's own shape, thrown along the ground away from the light and softer the further it falls
+  if (pose !== 'jump' && pose !== 'apex' && pose !== 'fall' && pose !== 'down') {
+    ctx.save();
+    ctx.transform(motion.face * scale, -0.02 * motion.face, 1.05 * scale, -0.13 * scale, 0, 0);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(2, 8, 23, 0.085)';
+    for (const soft of [0, 7, 15]) {
+      for (const l of [leftLeg, rightLeg]) {
+        ctx.lineWidth = 11 + soft * 0.7;
+        ctx.beginPath();
+        ctx.moveTo(l.a.x, l.a.y);
+        ctx.lineTo(l.b.x, l.b.y);
+        ctx.lineTo(l.c.x, l.c.y);
+        ctx.stroke();
+      }
+      ctx.lineWidth = 24 + soft;
+      ctx.beginPath();
+      ctx.moveTo(hipX, hipY);
+      ctx.lineTo(shoulderX, shoulderY);
+      ctx.stroke();
+      ctx.lineWidth = 27 + soft * 1.3;
+      ctx.beginPath();
+      ctx.moveTo(shoulderX, shoulderY - 17);
+      ctx.lineTo(shoulderX + 1, shoulderY - 19);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
   ctx.save();
   const impact = Math.max(0, Math.min(1, landingImpact));
   const squash = Math.sin(impact * Math.PI) * 0.12;
@@ -933,11 +976,12 @@ export function drawStickmanCharacter(
   if (look) {
     drawHeroArt(ctx, rig, look);
   } else {
-    drawFoeArt(ctx, rig, {
-      kind: imposterVisor ? 'imposter' : 'bean',
+    drawFoe(ctx, rig, {
+      role: foe ?? (imposterVisor ? 'impostor' : roleOf(label)),
       body: customStroke,
       accent: customAccent,
       boss: bossAura,
+      seed: seedOf(animKey),
     });
   }
 
