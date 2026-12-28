@@ -35,6 +35,8 @@ export interface RoadFrame {
   curve: (s: number) => number;
   bendC: number;
   bendM: number;
+  /** Camera heading added by steering. */
+  yaw?: number;
   /** Sideways drift of the road at s, against the camera. */
   drift: (s: number) => number;
   turn: (s: number) => number;
@@ -193,7 +195,7 @@ export class RoadWorld {
     this.camera.projectionMatrixInverse.copy(this.camera.projectionMatrix).invert();
     this.mat.uniforms.time.value = this.flat.uniforms.time.value = f.t;
     const level = hz + f.pitch * z;
-    this.sky.set(f.t, 1 - (M.b * 600 + M.d * level + M.f) / height, f.turn(f.s) * 2.4 + f.s * 0.000012, Math.atan2(M.b, M.a));
+    this.sky.set(f.t, 1 - (M.b * 600 + M.d * level + M.f) / height, (f.turn(f.s) + (f.yaw ?? 0) * 0.35) * 2.4 + f.s * 0.000012, Math.atan2(M.b, M.a));
     for (const c of this.crowds.values()) c.clear();
     this.shade.clear();
     for (const list of this.kept.values()) for (const k of list) k.root.visible = false;

@@ -87,6 +87,13 @@ interface Mine { s: number; lane: number; y: number; life: number }
 
 const HELD_NONE: HeldInput = { left: false, right: false, up: false, down: false, attack: false };
 
+/** Seconds of drift for each speed burst, with the sparks' colour and the burst's length. */
+const DRIFT_TIERS = [
+  { at: 0.5, color: '#7dd3fc', burst: 0.55, name: 'Drift' },
+  { at: 1.15, color: '#fdba74', burst: 0.95, name: 'Big drift' },
+  { at: 2, color: '#e879f9', burst: 1.5, name: 'Perfect drift' },
+];
+
 /** Seconds between the red lanes and the blast. */
 const BLAST_TELL = 1;
 
@@ -108,6 +115,17 @@ export class DriftRace implements StageEngine {
   private readonly boss: Racer | null = null;
   private blast: { left: number; lanes: number[] } | null = null;
   private blastCd = 5;
+  /** Way the buggy is sliding, how long it has charged, and the angle on screen. */
+  private drift = 0;
+  private driftT = 0;
+  private driftYaw = 0;
+  private hopHeld = false;
+  private sparkIn = 0;
+  /** Time spent in a rival's wake, and whether it is pulling now. */
+  private wakeT = 0;
+  private wake = false;
+  private rub = 0;
+  private taught = false;
   private furious = false;
   private readonly fx = new RoadFx((s, lane, up) => this.view.onLane(s, lane, up));
   readonly banner = new Banner();
@@ -285,6 +303,7 @@ export class DriftRace implements StageEngine {
     if (this.ending > 0 || this.result) return;
     const me = this.me;
     if (button === 'jump') {
+      this.hopHeld = true;
       if (!me.air) this.hop(me);
       else if (me.flip === 0 && me.airTime > 0.05) {
         me.flip = 0.001;
@@ -297,6 +316,7 @@ export class DriftRace implements StageEngine {
   }
 
   release(button: StageButton): void {
+    if (button === 'jump') this.hopHeld = false;
     if (button === 'jump' && this.me.air && this.me.vy > 160 && this.me.flip === 0) this.me.vy *= 0.6;
   }
 
@@ -538,9 +558,10 @@ export class DriftRace implements StageEngine {
     this.held = held;
     this.fx.update(dt);
     this.banner.update(dt);
+    // Heavy hits slow the race for a blink; it never stops
     if (this.freeze > 0) {
       this.freeze -= dt;
-      return;
+      dt *= 0.3;
     }
     this.time += dt;
     if (this.ending > 0) {
@@ -558,6 +579,10 @@ export class DriftRace implements StageEngine {
     this.chainT -= dt;
     if (this.chainT <= 0) this.chain = 0;
     if (this.held.attack || this.held.auto) this.attack(this.me);
+    if (!this.taught && this.time > 7 && this.track.spec.level <= 4 && this.me.boost <= 0) {
+      this.taught = true;
+      this.banner.show('Try a drift', 'Brake while steering, then let go for a burst', '#7dd3fc', 2.6);
+    }
     this.runOverdrive(dt);
     this.stepMove(dt);
 
@@ -584,7 +609,7 @@ export class DriftRace implements StageEngine {
     const { me } = this;
     // Step outside to watch a win
     this.view.use(this.cam === 'inside' && ((this.ending > 0 && this.endWon) || this.result?.won) ? 'behind' : this.cam);
-    this.view.follow({ s: me.s, lane: me.lane, y: me.y, steer: clamp(me.laneV / 3.2, -1, 1), boost: me.boost > 0, speed: me.v, flip: me.flip }, dt);
+    this.view.follow({ s: me.s, lane: me.lane, y: me.y, steer: clamp(me.laneV / 3.2, -1, 1), boost: me.boost > 0, speed: me.v, flip: me.flip, turn: this.driftYaw }, dt);
   }
 
   private drive(r: Racer, dt: number): void {
@@ -606,6 +631,13 @@ export class DriftRace implements StageEngine {
     if (r.isPlayer && !done) {
       gas = this.held.down ? -1 : this.held.up ? 1 : 0.86;
       steer = (this.held.right ? 1 : 0) - (this.held.left ? 1 : 0);
+      this.stepDrift(steer, dt, bendAt(this.track, x).k);
+      this.stepWake(dt);
+      if (this.drift) {
+        // Sliding holds its speed: lean in to tighten, counter to run wide
+        gas = 1;
+        steer = this.drift * 0.42 + steer * 0.4;
+      }
     } else if (done) {
       gas = -0.3;
     } else {
@@ -621,11 +653,13 @@ export class DriftRace implements StageEngine {
 
     // Close races: rivals ease off far ahead and push when dropped
     const lead = r.isPlayer ? 0 : (r.s - this.me.s) / 1500;
-    const band = r.isPlayer ? 1 : clamp(1 - lead * 0.07, 0.93, 1.12);
-    const top = r.topSpeed * band * (r.boost > 0 ? 1.42 : 1);
+    const band = r.isPlayer ? 1 : clamp(1 - lead * 0.08, 0.94, 1.15);
+    const top = r.topSpeed * band * (r.boost > 0 ? 1.42 : r.isPlayer && this.wake ? 1.1 : 1);
+    // Quick off the line and out of a crash, then a long pull to the top
+    const punch = r.isPlayer ? 1.12 + 0.9 * clamp(1 - r.v / (top * 0.62), 0, 1) : 1;
 
     if (!r.air) {
-      if (gas > 0) r.v += (r.boost > 0 ? 1500 : icy ? 420 : 760) * gas * Math.max(-0.4, 1 - r.v / (top * Math.max(0.62, gas))) * dt;
+      if (gas > 0) r.v += (r.boost > 0 ? 1700 : icy ? 420 : 760) * punch * gas * Math.max(-0.4, 1 - r.v / (top * Math.max(0.62, gas))) * dt;
       else r.v += (gas < 0 ? 980 * gas * (icy ? 0.35 : 1) : -190) * dt;
       r.v -= 420 * m * dt;
     }
@@ -633,14 +667,24 @@ export class DriftRace implements StageEngine {
     const gust = this.wind ? windGust(this.time) * this.wind : 0;
     r.v = Math.max(done ? 0 : 60, r.v + gust * 60 * dt);
 
-    const grip = icy ? 3.2 : r.air ? 4 : 13;
+    // The player's wheel has weight: it bites in, then centres a touch faster
+    const grip = icy ? 3.2 : r.air ? 4 : !r.isPlayer ? 13 : this.drift ? 6 : steer === 0 || steer * r.laneV < 0 ? 12 : 8.5;
     r.laneV += (steer * 3.5 - r.laneV) * (1 - Math.exp(-grip * dt)) + gust * 2.2 * dt;
     r.lane += r.laneV * dt * clamp(r.v / 260, 0.35, 1);
     // Bends throw the buggy outward, twice as hard on ice
-    if (!r.air) r.lane -= ((bendAt(this.track, x).k * r.v * r.v) / LANE_W) * (icy ? 0.4 : r.chainsT > 0 ? 0.05 : 0.2) * dt;
+    if (!r.air) r.lane -= ((bendAt(this.track, x).k * r.v * r.v) / LANE_W) * (r.isPlayer && this.drift ? 0.03 : icy ? 0.4 : r.chainsT > 0 ? 0.05 : r.isPlayer ? 0.3 : 0.2) * dt;
     if (r.lane < 0 || r.lane > LANES - 1) {
       r.lane = clamp(r.lane, 0, LANES - 1);
       r.laneV *= -0.2;
+      // Scraping the snowbank costs a little speed
+      if (r.isPlayer && !r.air && !this.drift && r.v > 260) {
+        r.v -= 210 * dt;
+        this.rub -= dt;
+        if (this.rub <= 0) {
+          this.rub = 0.09;
+          this.fx.dust(r.s, r.lane + (r.lane > 1 ? 0.5 : -0.5), r.y + 6, 3, '#f0f9ff');
+        }
+      }
     }
     if (icy && r.isPlayer && Math.abs(r.laneV) > 2.2 && Math.random() < dt * 5) soundEngine.playSkid();
 
@@ -682,6 +726,70 @@ export class DriftRace implements StageEngine {
       this.fx.dust(r.s - 40, r.lane, r.y, 1, r.boost > 0 ? '#fdba74' : withAlpha(this.theme.groundHex, 0.8));
     }
     this.cut(r);
+  }
+
+  /** Hold brake or hop while steering to slide; let go for a burst of speed. */
+  private stepDrift(steer: number, dt: number, bend: number): void {
+    const { me } = this;
+    const grab = this.held.down || this.hopHeld;
+    if (!this.drift) {
+      if (grab && steer && !me.air && me.v > 280 && me.spin <= 0) {
+        this.drift = steer;
+        this.taught = true;
+        this.driftT = 0;
+        this.sparkIn = 0;
+        me.squash = -0.1;
+        soundEngine.playSkid();
+      }
+    } else if (me.spin > 0 || me.v < 200) this.drift = 0;
+    else if (!grab && steer !== this.drift) this.endDrift();
+    else if (!me.air) {
+      const was = this.driftTier();
+      // Sliding into a bend charges faster than sliding on a straight
+      this.driftT += dt * (bend * this.drift > 0 ? 1.45 : 0.85) * (steer === this.drift ? 1.1 : 0.9);
+      const tier = this.driftTier();
+      if (tier > was) {
+        soundEngine.playChain(tier * 2 + 1);
+        this.fx.ring(me.s - 20, me.lane, me.y + 10, 70 + tier * 14, DRIFT_TIERS[tier - 1].color, 0.3);
+      }
+      this.sparkIn -= dt;
+      if (this.sparkIn <= 0) {
+        this.sparkIn = 0.055;
+        const color = tier ? DRIFT_TIERS[tier - 1].color : '#f0f9ff';
+        for (const side of [-0.34, 0.34]) {
+          if (tier) this.fx.shards(me.s - 30, me.lane + side, me.y + 6, color, 2, 170);
+          this.fx.dust(me.s - 34, me.lane + side, me.y + 4, 1, color);
+        }
+        if (Math.random() < 0.1) soundEngine.playSkid();
+      }
+    }
+    this.driftYaw += (this.drift - this.driftYaw) * (1 - Math.exp(-(this.drift ? 9 : 7) * dt));
+  }
+
+  private driftTier(): number {
+    return DRIFT_TIERS.filter((d) => this.driftT >= d.at).length;
+  }
+
+  private endDrift(): void {
+    const tier = this.driftTier();
+    this.drift = 0;
+    if (!tier) return;
+    const { burst, name } = DRIFT_TIERS[tier - 1];
+    this.boostRacer(this.me, burst);
+    this.trick(name, 40 * tier, 4 * tier);
+  }
+
+  /** Tuck in close behind a rival and the still air pulls you along. */
+  private stepWake(dt: number): void {
+    const { me } = this;
+    const tow = !me.air && me.v > 300 && this.racers.some((o) => o !== me && !o.out && o.s - me.s > 70 && o.s - me.s < 430 && Math.abs(o.lane - me.lane) < 0.5);
+    this.wakeT = clamp(this.wakeT + (tow ? dt : -dt * 1.6), 0, 1.4);
+    const was = this.wake;
+    this.wake = this.wakeT > (was ? 0.2 : 0.55);
+    if (this.wake && !was) {
+      this.fx.label(me.s, me.lane, me.y + 100, 'Slipstream', '#bae6fd', 20);
+      soundEngine.playDash();
+    }
   }
 
   private land(r: Racer, h: number): void {
@@ -739,8 +847,9 @@ export class DriftRace implements StageEngine {
       soundEngine.playClash();
       return;
     }
-    r.v *= keep;
-    r.spin = Math.max(r.spin, 0.42);
+    r.v *= r.isPlayer ? keep + 0.08 : keep;
+    r.spin = Math.max(r.spin, r.isPlayer ? 0.34 : 0.42);
+    if (r.isPlayer) this.drift = 0;
     r.invuln = 0.9;
     r.flash = 0.18;
     this.fx.impact(r.s + 30, r.lane, r.y + 34, '#fde68a', 0.8);
@@ -871,7 +980,7 @@ export class DriftRace implements StageEngine {
       this.hits += 1;
       this.score += 60;
       this.charge = Math.min(100, this.charge + 14);
-      this.freeze = heavy ? 0.075 : 0.045;
+      this.freeze = heavy ? 0.13 : 0.05;
       this.fx.impact(to.s - dir * 18, to.lane, to.y + 34, blade ? '#bae6fd' : '#fde68a', heavy ? 1.3 : 0.9);
       this.fx.label(to.s, to.lane, to.y + 86, String(dealt), heavy ? '#fde047' : '#ffffff', heavy ? 26 : 20);
       if (blade) soundEngine.playBladeHit(heavy);
@@ -973,12 +1082,18 @@ export class DriftRace implements StageEngine {
         if (this.guardT > 0 && (a.isPlayer || b.isPlayer) && !a.out && !b.out && Math.abs(a.s - b.s) < 105 && Math.abs(a.lane - b.lane) < 1.1) {
           this.hitWith(a.isPlayer ? b : a, 40);
         }
-        if (a.out || b.out || Math.abs(a.s - b.s) > 82 || Math.abs(a.lane - b.lane) > 0.72 || Math.abs(a.y - b.y) > 44) continue;
+        if (a.out || b.out || Math.abs(a.s - b.s) > 82 || Math.abs(a.lane - b.lane) > 0.94 || Math.abs(a.y - b.y) > 44) continue;
         const [front, back] = a.s > b.s ? [a, b] : [b, a];
         if (Math.abs(a.lane - b.lane) > 0.3) {
+          // Door to door: they lean on each other but never pass through
           const side = Math.sign(a.lane - b.lane) || 1;
-          a.laneV += side * 0.8;
-          b.laneV -= side * 0.8;
+          const push = (0.94 - Math.abs(a.lane - b.lane)) * 0.09;
+          const near = Math.abs(a.lane - b.lane) < 0.72 ? 0.5 : 0.12;
+          a.lane = clamp(a.lane + side * push, 0, LANES - 1);
+          b.lane = clamp(b.lane - side * push, 0, LANES - 1);
+          a.laneV += side * near;
+          b.laneV -= side * near;
+          if ((a.isPlayer || b.isPlayer) && near === 0.5 && Math.random() < 0.12) this.fx.shards((a.s + b.s) / 2, (a.lane + b.lane) / 2, a.y + 26, '#fde68a', 3, 200);
         } else if (back.v > front.v) {
           const shove = (back.v - front.v) * 0.5;
           front.v += shove;
@@ -1320,7 +1435,7 @@ export class DriftRace implements StageEngine {
     const { hero } = this;
     w.buggy(r.isPlayer ? 'me' : `${r.name}:${r.color}`, {
       paint: r.color, boss: r.boss, wheel: r.wheel, steer: clamp(r.laneV / 3.2, -1, 1), boost: r.boost > 0, brake: r.isPlayer && this.held.down,
-      plow: r.plowT > 0, slide: r.spin > 0 ? Math.sin(r.spin * 22) * 0.24 : 0, flip: r.flip, squash: r.squash, hurt: r.pose === 'hurt',
+      plow: r.plowT > 0, slide: r.spin > 0 ? Math.sin(r.spin * 22) * 0.24 : r.isPlayer ? this.driftYaw * -0.24 : 0, flip: r.flip, squash: r.squash, hurt: r.pose === 'hurt',
     }, r.s, r.lane, r.y, roadAt(this.track, this.lapX(r.s)).h, this.zoneAt(r.s, this.lapOf(r.s)) !== 'gap', 0.84 * (r.boss ? 1.28 : 1), {
       x: 0, y: 0, facing: 1, pose: r.pose === 'idle' || r.pose === 'run' ? 'guard' : r.pose, animTime: t, actionProgress: act, footing: 'planted', animKey: r,
       isLofiYeti: true, characterId: r.characterId, colorwayId: r.colorway, customColors: r.isPlayer ? hero.customColors : undefined,
@@ -1432,7 +1547,9 @@ export class DriftRace implements StageEngine {
 
     if (this.night) this.drawHeadlights(ctx);
     if (this.wind) drawGust(ctx, windGust(this.time) * this.wind, VIEW_W, VIEW_H, t);
-    if (me.boost > 0) this.drawSpeedLines(ctx, t);
+    // Air streaks fade in towards top speed, and a wake or a boost brings them all
+    const rush = me.boost > 0 ? 1 : Math.max(this.wake ? 0.6 : 0, clamp((me.v / me.topSpeed - 0.72) * 1.3, 0, 0.36));
+    if (rush > 0.03) this.drawSpeedLines(ctx, t, rush);
     if (inside) this.drawInside(ctx, t);
     else this.drawPursuers(ctx, t);
     const low = me.hp / me.maxHp;
@@ -1473,7 +1590,7 @@ export class DriftRace implements StageEngine {
       const turn = Math.cos(r.flip * Math.PI * 2);
       ctx.scale(1, Math.sign(turn || 1) * Math.max(0.22, Math.abs(turn)));
     }
-    const slide = r.spin > 0 ? Math.sin(r.spin * 22) * 0.24 : 0;
+    const slide = r.spin > 0 ? Math.sin(r.spin * 22) * 0.24 : r.isPlayer ? this.driftYaw * 0.12 : 0;
     ctx.rotate(slide + clamp(r.laneV * 0.035, -0.13, 0.13));
     ctx.scale(1 + r.squash * 0.5, 1 - r.squash);
     ctx.translate(0, 34);
@@ -1611,8 +1728,8 @@ export class DriftRace implements StageEngine {
     ctx.restore();
   }
 
-  private drawSpeedLines(ctx: CanvasRenderingContext2D, t: number): void {
-    ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+  private drawSpeedLines(ctx: CanvasRenderingContext2D, t: number, rush: number): void {
+    ctx.strokeStyle = `rgba(255,255,255,${0.5 * rush})`;
     ctx.lineWidth = 2.4;
     ctx.beginPath();
     for (let i = 0; i < 34; i++) {

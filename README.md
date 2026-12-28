@@ -22,7 +22,7 @@ The website runs on Vercel, the backend on Render, and saves are kept in MongoDB
 
 | Game | What you do |
 | --- | --- |
-| **Frosti Drift** | Race snow buggies from the driver's seat, behind the buggy or the sky |
+| **Frosti Drift** | Race snow buggies from the driver's seat, behind the buggy or the sky, with drifts that charge a speed burst |
 | **Frosti Orbit** | Fly your hero's own spaceship, grow your crew at the gates and take down boss ships |
 | **Frosti Dash** | Outrun an avalanche on three lanes: jump, slide and run along sled roofs |
 | **Frosti Quest** | Fight wolves, help villagers and light the beacon in a side-scrolling adventure |

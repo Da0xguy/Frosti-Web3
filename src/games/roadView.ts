@@ -23,7 +23,7 @@ export interface RoadItem { s: number; lane: number; up: number; draw: (ctx: Ctx
   solid?: (w: RoadWorld) => boolean }
 /** Lane count and lane width, for courses that are not the four-lane circuits. */
 export interface RoadShape { lanes: number; laneW: number }
-export interface RoadSubject { s: number; lane: number; y: number; steer: number; boost: boolean; speed: number; /** 0..1 through a flip. */ flip?: number }
+export interface RoadSubject { s: number; lane: number; y: number; steer: number; boost: boolean; speed: number; /** 0..1 through a flip. */ flip?: number; turn?: number }
 
 type Tone = [number, number, number];
 
@@ -38,6 +38,8 @@ export class RoadView {
   private horizon = 228;
   private eye = 189;
   private roll = 0;
+  /** Heading of the camera against the road, from steering and sliding. */
+  private yaw = 0;
   private camX = 0;
   private camH = 0;
   private pitch = 0;
@@ -93,17 +95,21 @@ export class RoadView {
     const hill = hillAt(this.track, x);
     this.s = p.s;
     this.pace = clamp(p.speed / 1300, 0, 1) * 0.6 + (p.boost ? 0.4 : 0);
-    this.bend = bendAt(this.track, x);
     const boost = p.boost ? 1 : 0;
+    // Faster means further back and a wider lens
+    const u = clamp(p.speed / 620, 0, 1.2);
+    this.yaw += (this.onFoot ? 0 : (p.steer * 0.07 + (p.turn ?? 0) * 0.12) - this.yaw) * ease(5);
+    const bend = bendAt(this.track, x);
+    this.bend = { c: bend.c, m: bend.m + this.yaw };
     // Each camera: eye height, horizon, distance back, zoom, how closely it tracks, and its lean
     const rig = this.cam === 'inside'
       // A flip throws the horizon down and back up
-      ? { eye: 92, horizon: 262 + Math.sin((p.flip ?? 0) * Math.PI * 2) * 150, back: 96, zoom: 530 - boost * 75, side: 1, lift: 1, rate: 16, roll: 0.045 }
+      ? { eye: 92, horizon: 262 + Math.sin((p.flip ?? 0) * Math.PI * 2) * 150, back: 96, zoom: 566 - u * 46 - boost * 60, side: 1, lift: 1, rate: 16, roll: 0.045 }
       : this.cam === 'sky'
-        ? { eye: 760, horizon: -250, back: 620 + boost * 70, zoom: 620, side: 0.55, lift: 0.1, rate: 6, roll: 0.012 }
+        ? { eye: 760, horizon: -250, back: 610 + u * 26 + boost * 60, zoom: 636 - u * 26, side: 0.55, lift: 0.1, rate: 6, roll: 0.012 }
         : this.onFoot
           ? { eye: 246, horizon: 186, back: 336 + boost * 40, zoom: 512 - boost * 36, side: 0.7, lift: 0.4, rate: 7, roll: 0.018 }
-          : { eye: 189, horizon: 228, back: 240 + boost * 46, zoom: 520 - boost * 50, side: 0.74, lift: 0.5, rate: 7, roll: 0.026 };
+          : { eye: 208, horizon: 206, back: 268 + u * 26 + boost * 46, zoom: 540 - u * 34 - boost * 48, side: 0.74, lift: 0.5, rate: 7, roll: 0.026 };
     this.eye = rig.eye;
     this.horizon = rig.horizon;
     this.camX += ((p.lane - (this.shape.lanes - 1) / 2) * this.shape.laneW * rig.side - this.camX) * ease(rig.rate);
@@ -111,7 +117,7 @@ export class RoadView {
     this.pitch += (hill.m * 0.72 - this.pitch) * ease(5);
     this.back += (rig.back - this.back) * ease(4);
     this.zoom += (rig.zoom - this.zoom) * ease(4);
-    this.roll += (p.steer * rig.roll - this.roll) * ease(6);
+    this.roll += ((p.steer + (p.turn ?? 0) * 0.8) * rig.roll - this.roll) * ease(6);
     this.ready = true;
   }
 
@@ -172,7 +178,7 @@ export class RoadView {
       ctx, t, s: this.s, back: this.back, zoom: this.zoom, horizon: this.horizon, eye: this.eye + this.camH, pitch: this.pitch, camX: this.camX,
       sky: this.cam === 'sky', half: this.half, laneW: this.shape.laneW, lanes: this.shape.lanes, length, hot: this.hot,
       lapX: (s) => this.lapX(s),
-      curve: (s) => bendAt(track, this.lapX(s)).c, bendC: this.bend.c, bendM: this.bend.m,
+      curve: (s) => bendAt(track, this.lapX(s)).c, bendC: this.bend.c, bendM: this.bend.m, yaw: this.yaw,
       drift: (s) => bendAt(track, this.lapX(s)).c - this.bend.c - this.bend.m * (s - this.s),
       turn: (s) => bendAt(track, this.lapX(s)).m - (s === this.s ? 0 : this.bend.m),
       hill: (s) => hillAt(track, this.lapX(s)).h,
